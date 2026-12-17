@@ -26,6 +26,9 @@ import type { NativeEvent, NativeSession } from '../src/binding.ts';
 import { selfSigned } from './certificate.ts';
 import { readAll } from './support.ts';
 
+/** Whether a path names a named pipe here, as it does on Windows. */
+const windows = process.platform === 'win32';
+
 // Both classes implement the one interface, and the test session has every
 // member of the session: a member missing on either, or of another type,
 // fails to compile here.
@@ -311,11 +314,11 @@ describe('a test session', () => {
       exposure: 'localNetwork',
     });
     const server = createServer({ session: strict });
-    server.listen('/tmp/underneath-test.sock');
+    server.listen(windows ? '\\\\.\\pipe\\underneath-test' : '/tmp/underneath-test.sock');
     const [refused] = (await once(server, 'error')) as [
       NodeJS.ErrnoException & { exposure: string },
     ];
-    assert.equal(refused.exposure, 'unixSocket');
+    assert.equal(refused.exposure, windows ? 'namedPipe' : 'unixSocket');
     await using refusing = new TestSession({ refuse: ['localNetwork'] });
     const local = connect({ host: '10.0.0.1', port: 80, session: refusing });
     const [other] = (await once(local, 'error')) as [NodeJS.ErrnoException & { exposure: string }];
@@ -323,17 +326,21 @@ describe('a test session', () => {
   });
 
   it('connects to a Unix socket in memory, and fails with ENOENT where nothing listens', async () => {
+    // On Windows a path is a named pipe's, as the core takes it there.
+    const [path, nothing] = windows
+      ? ['\\\\.\\pipe\\underneath-memory', '\\\\.\\pipe\\underneath-nothing']
+      : ['/tmp/underneath-memory.sock', '/tmp/underneath-nothing.sock'];
     await using session = new TestSession();
     const server = createServer({ session }, (socket) => socket.resume().end('unix'));
-    server.listen('/tmp/underneath-memory.sock');
+    server.listen(path);
     await once(server, 'listening');
-    assert.equal(server.address(), '/tmp/underneath-memory.sock');
-    const socket = connect({ path: '/tmp/underneath-memory.sock', session });
+    assert.equal(server.address(), path);
+    const socket = connect({ path, session });
     assert.equal(await readAll(socket), 'unix');
-    const missing = connect({ path: '/tmp/underneath-nothing.sock', session });
+    const missing = connect({ path: nothing, session });
     const [error] = (await once(missing, 'error')) as [NodeJS.ErrnoException];
     assert.equal(error.code, 'ENOENT');
-    assert.equal(error.message, 'connect ENOENT /tmp/underneath-nothing.sock');
+    assert.equal(error.message, `connect ENOENT ${nothing}`);
     await server[Symbol.asyncDispose]();
   });
 
