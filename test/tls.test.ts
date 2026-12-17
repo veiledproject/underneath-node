@@ -43,6 +43,59 @@ describe('underneath/tls', () => {
     await session.close();
   });
 
+  it('ignores its closing message failing after the connection ended, and no other error', async () => {
+    const socket = connect({
+      host: '127.0.0.1',
+      port,
+      session,
+      ca: credentials.cert,
+      servername: 'localhost',
+    });
+    await once(socket, 'secureConnect');
+    const raw = (
+      socket as unknown as {
+        _handle: {
+          _parentWrap: { stream: NodeJS.EventEmitter & { end(): void; writableEnded: boolean } };
+        };
+      }
+    )._handle._parentWrap.stream;
+    const seen: string[] = [];
+    socket.on('error', (error: NodeJS.ErrnoException) => seen.push(error.code ?? ''));
+    raw.end();
+    const late = Object.assign(new Error('write after end'), {
+      code: 'ERR_STREAM_WRITE_AFTER_END',
+    });
+    raw.emit('error', late);
+    raw.emit('error', Object.assign(new Error('reset'), { code: 'ECONNRESET' }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(seen, ['ECONNRESET']);
+    socket.destroy();
+  });
+
+  it('closes the connection under it when destroyed, and passes on no error after', async () => {
+    const socket = connect({
+      host: '127.0.0.1',
+      port,
+      session,
+      ca: credentials.cert,
+      servername: 'localhost',
+    });
+    await once(socket, 'secureConnect');
+    const raw = (
+      socket as unknown as {
+        _handle: { _parentWrap: { stream: NodeJS.EventEmitter & { destroyed: boolean } } };
+      }
+    )._handle._parentWrap.stream;
+    const seen: unknown[] = [];
+    socket.on('error', (error) => seen.push(error));
+    socket.destroy();
+    await once(socket, 'close');
+    assert.equal(raw.destroyed, true);
+    raw.emit('error', Object.assign(new Error('reset'), { code: 'ECONNRESET' }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(seen, []);
+  });
+
   it('runs Node’s TLS over a connection of the session, both ends', async () => {
     const socket = connect({
       host: 'localhost',

@@ -78,6 +78,25 @@ export function bridge(tls: nodeTls.TLSSocket, raw: Socket): void {
     raw.remoteAddress === undefined
       ? {}
       : { address: raw.remoteAddress, port: raw.remotePort, family: raw.remoteFamily };
+  // Node's TLS hears of `raw`'s errors through the wrapper it runs over,
+  // and passes them on as its own even once destroyed, where an HTTP client
+  // done with the socket no longer listens for them. Over a socket of its
+  // own, Node's TLS meets neither of two: an error after the TLS socket is
+  // destroyed, since destroying it closes the socket under it, as `raw` is
+  // closed here; and TLS's closing message failing as a write after end,
+  // written in the moment after `raw` ended its own side because the other
+  // end ended. Every other error passes on.
+  tls.once('close', () => raw.destroy());
+  const passOn = raw.listeners('error') as ((error: Error) => void)[];
+  raw.removeAllListeners('error');
+  raw.on('error', (error: Error & { code?: string }) => {
+    if (tls.destroyed || (error.code === 'ERR_STREAM_WRITE_AFTER_END' && raw.writableEnded)) {
+      return;
+    }
+    for (const listener of passOn) {
+      listener.call(raw, error);
+    }
+  });
   const ref = tls.ref.bind(tls);
   const unref = tls.unref.bind(tls);
   Object.defineProperties(tls, {
