@@ -442,7 +442,7 @@
       "digest": "c655702ebe75ed51"
     },
     "Keep::Nothing": {
-      "offered": "persist: false, the default",
+      "offered": "persist: false",
       "digest": "2c0978bf514898db"
     },
     "Keep::State": {
