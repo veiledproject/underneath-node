@@ -138,7 +138,9 @@ it('exports what the loader declares, and nothing else', () => {
   assert.deepEqual(Object.keys(native).sort(), [...exported].sort());
   for (const [name, declared] of Object.entries(statics)) {
     const own = Object.getOwnPropertyNames(native[name]).filter(
-      (member) => !['length', 'name', 'prototype'].includes(member),
+      // A function's own properties; Node.js 22 also gives a native
+      // constructor the legacy `arguments` and `caller`.
+      (member) => !['length', 'name', 'prototype', 'arguments', 'caller'].includes(member),
     );
     assert.deepEqual(own.sort(), [...declared].sort(), name);
   }
