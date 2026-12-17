@@ -838,9 +838,17 @@ describe('underneath/dgram against node:dgram', { skip: locked }, () => {
     await againstNode(connected);
   });
 
-  it('fails in the same form as node:dgram for misuse', async () => {
-    await againstNode(misuse);
-  });
+  it(
+    'fails in the same form as node:dgram for misuse',
+    // With loopback alone, node:dgram's dropMembership finds no interface
+    // for multicast and says ENODEV, where it otherwise says EADDRNOTAVAIL.
+    {
+      skip: process.env['UNDERNEATH_TEST_OFFLINE'] === '1' && 'node:dgram differs with no network',
+    },
+    async () => {
+      await againstNode(misuse);
+    },
+  );
 
   it('binds on its first send as node:dgram does', async () => {
     await againstNode(implicit);
