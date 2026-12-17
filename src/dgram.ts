@@ -1020,10 +1020,15 @@ export class Socket extends EventEmitter {
     }
     this.#healthCheck();
     if (this.#native === undefined) {
-      // Node's own error, word for word.
+      // Node's own error, word for word: libuv on Windows says ENOTSOCK
+      // for a socket that is not yet bound, and EBADF elsewhere.
+      const cause =
+        process.platform === 'win32'
+          ? 'ENOTSOCK (socket operation on non-socket)'
+          : 'EBADF (bad file descriptor)';
       const error = codedError(
         'ERR_SOCKET_BUFFER_SIZE',
-        `Could not get or set buffer size: ${syscall} returned EBADF (bad file descriptor)`,
+        `Could not get or set buffer size: ${syscall} returned ${cause}`,
         { syscall },
       );
       error.name = 'SystemError';
