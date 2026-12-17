@@ -96,9 +96,11 @@ jobs:
           path: dist/native/*.node
           if-no-files-found: error
 
-  # The addons for Linux with glibc, built against glibc 2.17 with napi-rs's
-  # cross toolchains, so they load on every Linux that Node.js's own builds
-  # run on; the step after the build refuses an addon that needs more.
+  # The addons for Linux with glibc, built against glibc 2.17, so they load
+  # on every Linux that Node.js's own builds run on; the step after the
+  # build refuses an addon that needs more. napi-rs's cross toolchains build
+  # four of them; their GCC 4.8 cannot compile liblzma's CLMUL code for
+  # x86_64, which Zig's clang builds through cargo-zigbuild instead.
   build-glibc:
     name: build (${{ matrix.target }})
     needs: gate
@@ -107,14 +109,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - x86_64-unknown-linux-gnu
-          - aarch64-unknown-linux-gnu
-          - armv7-unknown-linux-gnueabihf
-          - powerpc64le-unknown-linux-gnu
-          - s390x-unknown-linux-gnu
+        include:
+          - { target: x86_64-unknown-linux-gnu, zig: true }
+          - { target: aarch64-unknown-linux-gnu, zig: false }
+          - { target: armv7-unknown-linux-gnueabihf, zig: false }
+          - { target: powerpc64le-unknown-linux-gnu, zig: false }
+          - { target: s390x-unknown-linux-gnu, zig: false }
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    env:
+      # Neither has a manifest Dependabot reads; check both at each release.
+      ZIG_VERSION: 0.17.1
+      ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+      CARGO_ZIGBUILD_VERSION: 0.25.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,7 +134,24 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
       - run: npm ci
-      - run: >-
+      - name: Zig and cargo-zigbuild
+        if: matrix.zig
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" \
+            "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+          echo "$ZIG_SHA256  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components 1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+          cargo install --locked "cargo-zigbuild@$CARGO_ZIGBUILD_VERSION"
+      - if: matrix.zig
+        run: >-
+          npx napi build --manifest-path native/Cargo.toml --platform --release
+          --target "$TARGET.2.17" -x --output-dir dist/native --no-js
+        env:
+          TARGET: ${{ matrix.target }}
+      - if: ${{ !matrix.zig }}
+        run: >-
           npx napi build --manifest-path native/Cargo.toml --platform --release
           --target "$TARGET" --use-napi-cross --output-dir dist/native --no-js
         env:

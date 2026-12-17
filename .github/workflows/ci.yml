@@ -70,9 +70,10 @@ jobs:
           fi
       # The type tests against the declarations of Node.js 24 and 26 as
       # well, which users may have installed. Last, since npm install
-      # removes the addon that link:native put in place.
+      # removes the addon that link:native put in place. The lockfile holds
+      # the types of Node.js 22 alone, so these two come from outside it.
       - name: The type tests with the types of Node.js 24 and 26
-        run: |
+        run: | # zizmor: ignore[adhoc-packages]
           npm install --no-save @types/node@24
           npm run typecheck:types
           npm install --no-save @types/node@26
