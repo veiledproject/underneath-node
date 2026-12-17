@@ -383,6 +383,9 @@ describe('a server of underneath/net', () => {
     const { port } = server.address() as { port: number };
     const client = connect({ port, host: '127.0.0.1', session });
     const [accepted] = (await once(server, 'connection')) as [Socket];
+    // Either end may see the other's close as a reset, as with node:net.
+    client.on('error', () => undefined);
+    accepted.on('error', () => undefined);
     // Every wait is set up before anything is done, since the three may
     // close in any order.
     const closed = Promise.all([
@@ -402,6 +405,9 @@ describe('a server of underneath/net', () => {
     await once(server, 'listening');
     const { port } = server.address() as { port: number };
     const client = connect({ port, host: '127.0.0.1', session });
+    // A dropped connection may reach the client as a reset, as it may
+    // with node:net.
+    client.on('error', () => undefined);
     client.resume();
     await once(server, 'drop');
     await once(client, 'close');
