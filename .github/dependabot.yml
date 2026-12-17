@@ -6,6 +6,14 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # Held back on purpose: typescript at 6, which typescript-eslint and
+    # TypeDoc accept (TypeScript 7 typechecks as typescript7), and
+    # @types/node at 22, the oldest Node.js the package supports.
+    ignore:
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
     groups:
       npm:
         patterns: ['*']
