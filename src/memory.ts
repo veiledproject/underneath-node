@@ -2326,8 +2326,9 @@ export class MemorySession implements NativeSession {
         kind: 'connectFailed',
         to: at,
         // The core names the address a failed connection was from, where it
-        // had one: on loopback, this machine's.
-        ...(exposure === 'loopback'
+        // had one: on loopback, this machine's. Windows tells no local
+        // address of a connection that was refused.
+        ...(exposure === 'loopback' && process.platform !== 'win32'
           ? { from: endpoint(isIP(address) === 6 ? '::1' : '127.0.0.1', this.#nextPort()) }
           : {}),
       });
