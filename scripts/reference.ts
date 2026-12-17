@@ -9,7 +9,8 @@
 // from the repository, which TypeDoc copies into the reference, and with
 // the README's links to the guide on GitHub turned into links to the
 // guide's pages in the reference; a link to the guide that has no page
-// there fails the build. `check`
+// there fails the build. The README's badges, images from other hosts
+// that show the package's state on GitHub and npm, are left out. `check`
 // fails on anything the built reference would load from another host: an
 // image, script, frame or stylesheet in its pages, and a url() in its
 // stylesheets. Links to other sites are not loads, and are left alone.
@@ -118,6 +119,11 @@ export function remoteLoads(text: string, stylesheet: boolean): string[] {
   return found;
 }
 
+/** Returns `markdown` without its badges: lines of linked images alone. */
+export function withoutBadges(markdown: string): string {
+  return markdown.replaceAll(/^(?:\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)\s*)+\n(?:\n)?/gm, '');
+}
+
 if (process.argv[1] === import.meta.filename) {
   const step = process.argv[2];
   if (step === 'front') {
@@ -138,7 +144,7 @@ if (process.argv[1] === import.meta.filename) {
       process.exit(1);
     }
     const logo = relative(join(root, 'dist', 'reference'), join(root, 'assets', 'underneath.svg'));
-    writeFileSync(front, text.replaceAll(remoteLogo, logo.split('\\').join('/')));
+    writeFileSync(front, withoutBadges(text).replaceAll(remoteLogo, logo.split('\\').join('/')));
   } else if (step === 'check') {
     const problems = files(built).flatMap((file) => {
       const stylesheet = file.endsWith('.css');

@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { guidePages, localGuideLinks, remoteLoads } from '../scripts/reference.ts';
+import { guidePages, localGuideLinks, remoteLoads, withoutBadges } from '../scripts/reference.ts';
 
 describe("the reference's check of remote loads", () => {
   it('finds images, scripts, stylesheets and icons from another host', () => {
@@ -47,6 +47,31 @@ describe("the reference's check of remote loads", () => {
 });
 
 describe("the reference's front page", () => {
+  it('leaves out the badges, and nothing else', () => {
+    const readme = [
+      '# Title',
+      '',
+      '[![npm](https://img.shields.io/npm/v/x)](https://www.npmjs.com/package/x)',
+      '[![CI](https://img.shields.io/ci.svg)](https://github.com/o/r/actions)',
+      '',
+      '**Website: [site](https://example.com)**',
+      '',
+      'See [the guide](docs/a.md).',
+    ].join('\n');
+    assert.equal(
+      withoutBadges(readme),
+      [
+        '# Title',
+        '',
+        '**Website: [site](https://example.com)**',
+        '',
+        'See [the guide](docs/a.md).',
+      ].join('\n'),
+    );
+    const real = withoutBadges(readFileSync(join(import.meta.dirname, '..', 'README.md'), 'utf8'));
+    assert.doesNotMatch(real, /img\.shields\.io/);
+  });
+
   const guide = 'https://github.com/veiledproject/underneath-node/blob/main/docs/';
   const pages = guidePages(
     readFileSync(join(import.meta.dirname, '..', 'docs', 'README.md'), 'utf8'),

@@ -2,6 +2,9 @@
 
 # Underneath for Node.js
 
+[![npm](https://img.shields.io/npm/v/underneath?style=flat-square)](https://www.npmjs.com/package/underneath)
+[![CI](https://img.shields.io/github/actions/workflow/status/veiledproject/underneath-node/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/veiledproject/underneath-node/actions/workflows/ci.yml)
+
 **Website: [underneath.dev/node](https://underneath.dev/node)**
 
 Underneath for Node.js gives Node.js programs networking in which every
