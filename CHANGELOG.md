@@ -7,7 +7,7 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-17
 
 Built on Underneath 0.1.2.
 
@@ -63,13 +63,17 @@ The first release.
   memory, with routes, lookups, faults, events and onion services.
 - Errors in Node's form, with Node's own codes where they fit.
 - A default export for every module, the package's root included, as
-  Node's own modules have.
+  Node's own modules have, which is also a namespace of the module's
+  types, so code typed for Node's modules compiles with only its imports
+  changed. The values of Node's modules that open no connection, such as
+  `tls.getCACertificates()` and the `dns` constants, are there too.
 - Examples: fetching a page over plain HTTP with `underneath/net`, an
   echo server, and an onion service with its client, which match
   Underneath's own, and fetching a page over HTTPS with `fetch`.
 - Prebuilt addons for Linux (glibc 2.17 or later: x64, arm64, ppc64le, s390x, and
   armv7 on Node.js 22; musl: x64, arm64), macOS (arm64, x64) and
-  Windows (x64, arm64), installed by npm with nothing to compile.
+  Windows (x64, arm64), installed by npm, pnpm or Yarn, Plug'n'Play
+  included, with nothing to compile.
 - Node.js 22.19 or later on the 22 line, or 24 or later; the lock needs Node.js 25 or later.
 
 [0.1.0]: https://github.com/veiledproject/underneath-node/releases/tag/v0.1.0
