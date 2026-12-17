@@ -1,0 +1,24 @@
+# cargo deny for the addon: what it adds to Underneath. Underneath answers
+# for every crate it brings in, in its own checks, so its subtree is left
+# out here, as its guide asks of every application built on it.
+
+[graph]
+exclude = ["underneath"]
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+ignore = []
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "ISC"]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

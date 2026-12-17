@@ -1,0 +1,30 @@
+{
+  "name": "@veiledproject/underneath-linux-s390x-gnu",
+  "version": "0.1.0",
+  "cpu": [
+    "s390x"
+  ],
+  "main": "underneath.linux-s390x-gnu.node",
+  "files": [
+    "underneath.linux-s390x-gnu.node",
+    "LICENSE",
+    "THIRD-PARTY-LICENCES.md"
+  ],
+  "description": "The native addon of Underneath for Node.js for Linux on s390x with glibc. Install underneath, which depends on it, not this package.",
+  "homepage": "https://underneath.dev/node",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/veiledproject/underneath-node.git",
+    "directory": "npm/linux-s390x-gnu"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": "^22.19.0 || >=24"
+  },
+  "os": [
+    "linux"
+  ],
+  "libc": [
+    "glibc"
+  ]
+}

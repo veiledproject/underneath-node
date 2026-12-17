@@ -1,0 +1,27 @@
+{
+  "name": "@veiledproject/underneath-darwin-x64",
+  "version": "0.1.0",
+  "cpu": [
+    "x64"
+  ],
+  "main": "underneath.darwin-x64.node",
+  "files": [
+    "underneath.darwin-x64.node",
+    "LICENSE",
+    "THIRD-PARTY-LICENCES.md"
+  ],
+  "description": "The native addon of Underneath for Node.js for macOS on x64. Install underneath, which depends on it, not this package.",
+  "homepage": "https://underneath.dev/node",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/veiledproject/underneath-node.git",
+    "directory": "npm/darwin-x64"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": "^22.19.0 || >=24"
+  },
+  "os": [
+    "darwin"
+  ]
+}

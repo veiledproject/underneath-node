@@ -1,0 +1,52 @@
+// `npm run proof [name]`: the traced proof through the live Tor network,
+// in its Linux container. Builds the image, then runs every scenario, or
+// those whose names contain `name`, with the checkout mounted read-only.
+// Needs Docker and the network.
+//
+// The container's downloads and builds are kept in Docker volumes of the
+// proof's own, so a second run builds only what changed. Tracing another
+// process needs the `SYS_PTRACE` capability. With `--init`, the command is
+// not the container's first process, which would ignore the signal a
+// stopped `docker run` forwards and leave the container running.
+
+import { spawnSync } from 'node:child_process';
+
+import { chosen } from './scenarios.ts';
+
+const IMAGE = 'underneath-node-proof';
+
+/** Runs `docker` with `args`, and returns whether it succeeded. */
+function docker(args: string[]): boolean {
+  const { status, error } = spawnSync('docker', args, { stdio: 'inherit' });
+  if (error !== undefined) {
+    throw error;
+  }
+  return status === 0;
+}
+
+const only = process.argv[2];
+// A name that matches no scenario fails before anything starts.
+chosen(only);
+const proved =
+  docker(['build', '--tag', IMAGE, 'proof']) &&
+  docker([
+    'run',
+    '--rm',
+    '--init',
+    '--cap-add',
+    'SYS_PTRACE',
+    '--volume',
+    `${process.cwd()}:/src:ro`,
+    '--volume',
+    'underneath-node-proof-registry:/usr/local/cargo/registry',
+    '--volume',
+    'underneath-node-proof-target:/target',
+    '--volume',
+    'underneath-node-proof-npm:/root/.npm',
+    '--env',
+    'CARGO_TARGET_DIR=/target',
+    IMAGE,
+    '/src/proof/container.sh',
+    ...(only === undefined ? [] : [only]),
+  ]);
+process.exitCode = proved ? 0 : 1;

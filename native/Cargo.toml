@@ -1,0 +1,27 @@
+[package]
+name = "underneath-node"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3.17", default-features = false, features = ["napi9", "async"] }
+napi-derive = "3"
+tokio = { version = "1", features = ["io-util", "macros", "sync", "time"] }
+underneath = { version = "=0.1.2", default-features = false, features = ["static-sqlite"] }
+# Clears an onion key's secret from the buffers it passes through. The core
+# already depends on it.
+zeroize = { version = "1.9", default-features = false }
+
+[build-dependencies]
+napi-build = "2"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

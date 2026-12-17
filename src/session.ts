@@ -1,0 +1,1383 @@
+/**
+ * Sessions: the Tor client every connection of this package goes through,
+ * with the rules for what may go around it.
+ *
+ * @packageDocumentation
+ */
+
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { isAbsolute } from 'node:path';
+
+import {
+  binding,
+  type NativeClientKey,
+  type NativeEvent,
+  type NativeScope,
+  type NativeSession,
+  type NativeSessionOptions,
+} from './binding.ts';
+import { codedError, fromNative, invalidArgType, invalidArgValue } from './errors.ts';
+import { isIP } from './ip.ts';
+import { isNetworkLocked } from './lock.ts';
+import { ClientKey, nativeClientKey, type OnionKey, onionKeyOf } from './onion.ts';
+
+/**
+ * Something that leaves Tor's protection, which the gate admits and
+ * reports unless the session refuses it.
+ *
+ * - `loopback`: a connection or listener on a loopback address. It stays
+ *   on this machine.
+ * - `localNetwork`: one on a local network address. The local network
+ *   sees it, and a VPN or a gateway can carry it further.
+ * - `unixSocket`: a Unix socket, which leads wherever the process at the
+ *   other end takes it.
+ * - `namedPipe`: a named pipe on this machine.
+ * - `pluggableTransport`: a program the Tor client starts, which makes
+ *   its own connections.
+ */
+export type Exposure =
+  'loopback' | 'localNetwork' | 'unixSocket' | 'namedPipe' | 'pluggableTransport';
+
+const EXPOSURES: readonly Exposure[] = [
+  'loopback',
+  'localNetwork',
+  'unixSocket',
+  'namedPipe',
+  'pluggableTransport',
+];
+
+/** A pluggable transport the Tor client starts to reach bridges. */
+export interface Transport {
+  /** The program's full path. */
+  path: string;
+  /** The transport names it provides, such as `obfs4`. */
+  protocols: readonly string[];
+  /** The arguments the program is started with, after its path. Default: none. */
+  args?: readonly string[];
+}
+
+/** What a session starts with. Every option has a default. */
+export interface SessionOptions {
+  /**
+   * The application's name, which keeps its state apart from other
+   * applications'. It is folded to lower case, and must be a plain file
+   * name on every system: letters, digits, `-`, `_` and `.`, at most 64
+   * bytes, not starting or ending with a dot, and not a name Windows
+   * reserves for a device, such as `con`. One session of a name is open in
+   * a process at a time; every `Session` of that name, in any worker,
+   * shares it, and must be given the same options. Default: `'default'`.
+   */
+  name?: string;
+  /**
+   * What is kept between runs so the next one connects faster: `true` keeps
+   * what the session learned of the Tor network; `'freshGuards'` keeps it
+   * but chooses the relays it enters the network through afresh; `false`
+   * keeps nothing. Default: `true`.
+   */
+  persist?: boolean | 'freshGuards';
+  /** Refuses every exposure. Default: `false`. */
+  strict?: boolean;
+  /** The exposures to refuse. Default: none. */
+  refuse?: readonly Exposure[];
+  /**
+   * The hosts file to read in place of the system's, or `false` to read
+   * none. Default: the system's.
+   */
+  hostsFile?: string | false;
+  /** Bridge lines, as Tor writes them, for a network that blocks Tor. */
+  bridges?: readonly string[];
+  /** The pluggable transports the bridges need. */
+  transports?: readonly Transport[];
+  /**
+   * Refuses to start unless Node's permission model locks Node's own
+   * networking (`node --permission --allow-addons`, Node.js 25 or later),
+   * so that nothing in the process can connect around Tor through Node.js.
+   * Default: `false`.
+   */
+  requireLock?: boolean;
+  /**
+   * The folder the state and its onion keys are kept in, a full path, in
+   * place of the user's cache folder: for a host whose home folder cannot
+   * be written, such as AWS Lambda, where only `/tmp` can. Default: the
+   * user's cache folder.
+   */
+  stateDir?: string;
+  /**
+   * The folder, a full path that exists, that the session's working folder
+   * is made in, in place of memory or the system's temporary folder.
+   * Default: chosen by the session.
+   */
+  workDir?: string;
+  /**
+   * The identity the state and onion keys are sealed for, 16 bytes to
+   * 1 KiB, in place of the one the session detects from the user and the
+   * machine. With it, the same identity and name open the kept onion keys
+   * on any machine. A secret is better than an identifier: 32 random bytes
+   * kept in the platform's key store. Default: the detected identity.
+   */
+  identity?: Uint8Array;
+  /**
+   * The keys for onion services that require client authorization, from
+   * `onion.generateClientKey()`, `onion.importClientKey()` or
+   * `onion.readClientKeys()`, one for each service. They are held in memory
+   * only. The `Session` that opens the session gives them, and every other
+   * `Session` of the name must name the same ones. Default: none.
+   */
+  clientKeys?: readonly ClientKey[];
+  /**
+   * Addresses for names, as a hosts file gives them, so a connection to one
+   * of these names looks nothing up: `{ 'printer.lan': ['192.168.1.20'] }`.
+   * A private address is reached directly, through the gate; a public one
+   * through Tor, by address. `setHost()` and `deleteHost()` change them
+   * later. The `Session` that opens the session gives them, and every
+   * other `Session` of the name must name the same ones. Default: none.
+   */
+  hosts?: Readonly<Record<string, readonly string[]>>;
+}
+
+/**
+ * The rules of a scope of a session, from `session.with()`. Each is added
+ * to the session's: a scope may refuse more than its session, never less.
+ */
+export interface ScopeOptions {
+  /**
+   * Keeps the scope's connections through Tor on circuits of their own, kept
+   * for this key, which no connection under another key shares: the exit
+   * relay cannot tell from the circuit that the two keys' traffic comes
+   * from one client. For an application that acts for several users or
+   * accounts at once. Default: each host's own circuit.
+   */
+  isolation?: string;
+  /** Makes the scope's lookups give only IPv4 (`4`) or IPv6 (`6`) addresses, as `dns.lookup`'s `family` does. */
+  family?: 4 | 6;
+  /** Exposures the scope refuses, beyond those the session refuses. */
+  refuse?: readonly Exposure[];
+  /** Refuses every exposure in the scope. */
+  strict?: boolean;
+  /** `false` reads no hosts file in the scope; the session's `hosts` still answer. */
+  hostsFile?: false;
+  /**
+   * The exit relay, the relay that connects to the destination, of the
+   * scope's connections through Tor. Set one of `keep`, `share` and
+   * `ports`; a scope of a scope keeps its parent's. Each rule is a
+   * preference: where it cannot be met, such as when a kept path has
+   * closed or its exit relay refuses the port, the connection takes the
+   * path it would otherwise take.
+   */
+  exit?: {
+    /**
+     * Keeps one exit relay for each host, so a server sees the scope's
+     * connections come from one address, as a site may expect of one
+     * login. A kept path lasts while connections come at least once every
+     * thirty minutes; if it closes, the next connection keeps another.
+     * `session.renewCircuits()` lets go of the kept ones.
+     */
+    keep?: boolean;
+    /**
+     * Uses the exit relay that a `keep` or `ports` connection to the same
+     * address kept, where it can.
+     */
+    share?: boolean;
+    /**
+     * Picks an exit relay that also allows these ports, kept for `share`,
+     * for a protocol that opens more connections to a server on ports it
+     * learns later, such as FTP's.
+     */
+    ports?: readonly number[];
+  };
+}
+
+/** An exposure the gate admitted. */
+export interface ExposureEvent {
+  /** What left Tor's protection. */
+  exposure: Exposure;
+  /** Where it went: an address and port, a path, or a program. */
+  to: string;
+}
+
+/** Why the session cannot reach the Tor network, as far as it can tell. */
+export type OfflineReason =
+  'noNetwork' | 'filtered' | 'torUnreachable' | 'clockSkewed' | 'noRelayList' | 'other';
+
+/** The events of a session, with their arguments. */
+export interface SessionEventMap {
+  /** The session is connecting to the Tor network. */
+  starting: [];
+  /** The session is connected to the Tor network. */
+  ready: [];
+  /** What the session kept from its last run could not be used, and was discarded. */
+  stateDiscarded: [];
+  /** The session was asked to keep its state, but cannot this run. */
+  stateNotKept: [];
+  /** The gate admitted something outside Tor. */
+  exposure: [event: ExposureEvent];
+  /** The Tor network recommends a newer release of the package. */
+  outdated: [
+    event: {
+      /** What this build lacks, in Tor's notation of its subprotocols, such as `Link=6`. */
+      lacking: string;
+    },
+  ];
+  /** The Tor network no longer accepts this release, and the session has disconnected. */
+  obsolete: [
+    event: {
+      /** What this build lacks, in Tor's notation of its subprotocols. */
+      lacking: string;
+    },
+  ];
+  /** An onion address the session listens on is published. */
+  reachable: [
+    event: {
+      /** The onion address. */
+      address: string;
+    },
+  ];
+  /** An onion address the session listens on could not be published. */
+  unreachable: [
+    event: {
+      /** The onion address. */
+      address: string;
+    },
+  ];
+  /** The session has lost the Tor network. */
+  offline: [
+    event: {
+      /** Why, as far as the session can tell. */
+      reason: OfflineReason;
+    },
+  ];
+  /** The session has the Tor network again. */
+  online: [];
+  /** A direct connection the gate admitted failed. */
+  connectFailed: [
+    event: {
+      /** The address and port it was to. */
+      to: string;
+      /** The address and port it was from, where one was bound. */
+      from?: string;
+    },
+  ];
+  /** Something from a public address reached a listener, and was dropped. */
+  dropped: [
+    event: {
+      /** The public address and port it came from. */
+      from: string;
+    },
+  ];
+}
+
+/**
+ * The members of a session, which `Session` and the test session of
+ * `underneath/testing` both have, so that code written for one works with
+ * the other.
+ */
+export interface SessionInterface extends EventEmitter {
+  /** The application's name the session keeps its state under. */
+  readonly name: string;
+  /** Whether the session has connected to the Tor network and not closed since. */
+  readonly started: boolean;
+  /** Whether `close()` has been called. */
+  readonly closed: boolean;
+  /** Connects to the Tor network, if the session has not, and resolves once it can make connections through Tor. */
+  ready(): Promise<void>;
+  /** Closes the session. Calling it again waits for the same close. */
+  close(): Promise<void>;
+  /** Closes the session at once, for an `'exit'` listener. */
+  closeSync(): void;
+  /** Returns the onion key the session keeps under `label`, made the first time. */
+  keepOnionKey(label: string): Promise<OnionKey>;
+  /** Wipes the onion key kept under `label`; its address is lost for good. */
+  wipeOnionKey(label: string): Promise<void>;
+  /** Puts the next connections on circuits apart from those before. */
+  renewCircuits(): void;
+  /** Puts the Tor client to sleep while the application cannot use the network. */
+  suspend(): void;
+  /** Wakes the Tor client that `suspend()` put to sleep. */
+  resume(): void;
+  /** Tells the session the machine's network changed. */
+  networkChanged(): void;
+  /** Returns a scope of the session: the same client, with rules of its own. */
+  with(options: ScopeOptions): Session;
+  /** Gives `addresses` for `name`, as a hosts file would. */
+  setHost(name: string, addresses: readonly string[]): void;
+  /** Forgets the addresses given for `name`. */
+  deleteHost(name: string): boolean;
+  /** Adds the key for an onion service that requires client authorization. */
+  addClientKey(key: ClientKey): void;
+  /** Removes the key of the onion service at `address`. */
+  removeClientKey(address: string): void;
+  /** Closes the session, for `await using`. */
+  [Symbol.asyncDispose](): Promise<void>;
+  /** Adds `listener` for the session's event `event`. */
+  on<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this;
+  /** Adds `listener` for the next time the session emits `event`. */
+  once<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this;
+  /** Removes `listener` for the session's event `event`. */
+  off<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this;
+  /** Adds `listener` for the session's event `event`, as `on()` does. */
+  addListener<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this;
+  /** Removes `listener` for the session's event `event`, as `off()` does. */
+  removeListener<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this;
+  /** Adds `listener` for `event` before the others. */
+  prependListener<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this;
+  /** Adds `listener` for the next `event`, before the others. */
+  prependOnceListener<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this;
+}
+
+// Each session's handle on the addon, kept here so no other module, and no
+// user, reaches it except through `nativeSession`.
+const natives = new WeakMap<Session, () => NativeSession>();
+
+// What opens a session's handle in place of the addon, for the test session
+// of `underneath/testing`, which runs every connection in memory.
+const openers = new WeakMap<Session, Opener>();
+
+/**
+ * Opens a session's handle with `options`, and gives a session it starts
+ * `clientKeys`, as the addon's `NativeSession.open` does.
+ */
+type Opener = (options: NativeSessionOptions, clientKeys: NativeClientKey[]) => NativeSession;
+
+/**
+ * Makes `session` open its handle with `opener` in place of the addon. Called
+ * by the test session's constructor, before anything can open it.
+ *
+ * @internal
+ */
+export function openWith(session: Session, opener: Opener): void {
+  openers.set(session, opener);
+}
+
+// What opens the handle of every session that has no opener of its own, in
+// place of the addon: set only by the package's own checks, which must reach
+// no network.
+let everyOpener: ((options: NativeSessionOptions) => NativeSession) | undefined;
+
+/**
+ * Makes every session without an opener of its own open its handle with
+ * `opener`, or with the addon again for `undefined`. Each handle `opener`
+ * returns is a new session's, which the session then gives its names and
+ * client keys. For the package's own
+ * checks: the doctests, which run every example in memory, and the tests,
+ * which make the default session refuse to open. The doctests' world loads
+ * it from the built package, where Knip does not look.
+ *
+ * @internal
+ * @doctest
+ */
+export function openEveryWith(
+  opener: ((options: NativeSessionOptions) => NativeSession) | undefined,
+): void {
+  everyOpener = opener;
+}
+
+// The sessions open in this process, closed when it exits.
+const open = new Set<Session>();
+let closingAtExit = false;
+
+/**
+ * Closes every open session as the process exits, sealing its state. A
+ * session that fails to close does not keep the others open; the first
+ * failure is thrown once every session has been tried.
+ */
+function closeAtExit(): void {
+  let first: unknown;
+  let failed = false;
+  for (const session of open) {
+    try {
+      session.closeSync();
+    } catch (failure) {
+      if (!failed) {
+        failed = true;
+        first = failure;
+      }
+    }
+  }
+  if (failed) {
+    throw first;
+  }
+}
+
+// What holds connections of a session that outlive a request, such as the
+// pools of its agents and dispatchers, to be let go of when it closes.
+const holders = new WeakMap<Session, Set<WeakRef<{ destroy(): unknown }>>>();
+
+/**
+ * Makes `holder` be destroyed when `session` closes, so that no connection
+ * it keeps carries a request after the session is closed. It is held
+ * weakly.
+ *
+ * @internal
+ */
+export function closeWith(session: Session, holder: { destroy(): unknown }): void {
+  let held = holders.get(session);
+  if (held === undefined) {
+    held = new Set();
+    holders.set(session, held);
+  }
+  for (const ref of held) {
+    if (ref.deref() === undefined) {
+      held.delete(ref);
+    }
+  }
+  held.add(new WeakRef(holder));
+}
+
+/** Destroys what holds connections of `session`. */
+function letGo(session: Session): void {
+  const held = holders.get(session);
+  holders.delete(session);
+  for (const ref of held ?? []) {
+    try {
+      const destroyed = ref.deref()?.destroy();
+      if (destroyed instanceof Promise) {
+        destroyed.catch(() => undefined);
+      }
+    } catch {
+      // A pool that cannot be destroyed is already gone.
+    }
+  }
+}
+
+/**
+ * A session: the Tor client every connection made through it uses, and the
+ * rules for what may go around it.
+ *
+ * Creating one does nothing yet: it opens the client on first use, and
+ * connects to the Tor network when a connection first needs it. Close it
+ * with `close()`, or with `await using`. Every session still open is closed
+ * when the process exits.
+ *
+ * @example
+ * ```ts
+ * import { fetch, Session } from 'underneath';
+ *
+ * await using session = new Session({ name: 'my-app', refuse: ['localNetwork'] });
+ * session.on('exposure', ({ exposure, to }) => console.warn(`${exposure} to ${to}`));
+ * const response = await fetch('https://example.com/', { session });
+ * console.log(response.status);
+ * ```
+ */
+export class Session extends EventEmitter implements SessionInterface {
+  /** The application's name the session keeps its state under. */
+  readonly name: string;
+  #options: SessionOptions;
+  #native: NativeSession | undefined;
+  #closed = false;
+  #closing: Promise<void> | undefined;
+  // The exit rule this session or scope sets, which its scopes keep.
+  #exit: ExitMode | undefined;
+
+  /**
+   * Creates a session. Nothing starts until it is used.
+   *
+   * @throws `ERR_INVALID_ARG_TYPE` or `ERR_INVALID_ARG_VALUE` for an option
+   *   that cannot be used.
+   */
+  constructor(options: SessionOptions = {}) {
+    super();
+    checkOptions(options);
+    this.name = options.name ?? 'default';
+    this.#options = snapshot(options);
+    natives.set(this, () => this.#open());
+  }
+
+  /**
+   * Whether the session has connected to the Tor network and not closed
+   * since. It stays `true` while the session is offline, since the client
+   * keeps trying on its own; `'offline'` and `'online'` tell how that goes.
+   */
+  get started(): boolean {
+    return this.#native?.started ?? false;
+  }
+
+  /** Whether `close()` has been called. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  // Each method that takes an event names it from the session's events
+  // alone, whatever the installed declarations of Node.js allow, so a
+  // misspelt event fails to compile rather than never firing.
+
+  /** Adds `listener` for the session's event `event`. */
+  override on<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this {
+    return super.on(event, listener as never);
+  }
+
+  /** Adds `listener` for the next time the session emits `event`. */
+  override once<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this {
+    return super.once(event, listener as never);
+  }
+
+  /** Removes `listener` for the session's event `event`. */
+  override off<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this {
+    return super.off(event, listener as never);
+  }
+
+  /** Adds `listener` for the session's event `event`, as `on()` does. */
+  override addListener<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this {
+    return super.addListener(event, listener as never);
+  }
+
+  /** Removes `listener` for the session's event `event`, as `off()` does. */
+  override removeListener<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this {
+    return super.removeListener(event, listener as never);
+  }
+
+  /** Adds `listener` for `event` before the others. */
+  override prependListener<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this {
+    return super.prependListener(event, listener as never);
+  }
+
+  /** Adds `listener` for the next `event`, before the others. */
+  override prependOnceListener<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (...args: SessionEventMap[K]) => void,
+  ): this {
+    return super.prependOnceListener(event, listener as never);
+  }
+
+  /**
+   * Connects to the Tor network, if the session has not, and resolves once
+   * it can make connections through Tor. Connections do this themselves;
+   * this lets an application connect ahead of time.
+   *
+   * @throws `ERR_UNDERNEATH_TOR_UNREACHABLE` if the Tor network cannot be
+   *   reached, and `ERR_UNDERNEATH_CLOSED` once the session is closed.
+   */
+  async ready(): Promise<void> {
+    const native = this.#open();
+    try {
+      await native.start();
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+  }
+
+  /**
+   * Closes the session: connections through Tor can no longer be made, the
+   * idle connections of its agents and dispatchers are closed, and what is
+   * worth keeping is sealed into the state. Calling it again returns the
+   * same promise, which settles once the state is sealed.
+   */
+  close(): Promise<void> {
+    if (this.#closing !== undefined) {
+      return this.#closing;
+    }
+    if (this.#closed) {
+      return Promise.resolve();
+    }
+    this.#closed = true;
+    open.delete(this);
+    letGo(this);
+    const native = this.#native;
+    // A second call returns the same close, which ends once the state is
+    // sealed.
+    this.#closing =
+      native === undefined
+        ? Promise.resolve()
+        : native.close().catch((failure: unknown) => {
+            throw fromNative(failure);
+          });
+    return this.#closing;
+  }
+
+  /**
+   * Closes the session at once, blocking while the state is sealed. For an
+   * `'exit'` listener, where nothing asynchronous runs; elsewhere, use
+   * `close()`.
+   */
+  closeSync(): void {
+    if (this.#closed) {
+      return;
+    }
+    this.#closed = true;
+    open.delete(this);
+    letGo(this);
+    try {
+      this.#native?.closeSync();
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+  }
+
+  /**
+   * Returns the onion key the session keeps under `label`, making a new key,
+   * and so a new onion address, the first time, and the same key on every
+   * later run. The key is sealed into the session's state, as its state is:
+   * for this user on this machine, or for the session's `identity` wherever
+   * it runs. `purge()` wipes it with the state.
+   *
+   * Only the secret is kept, not the clients the address admits or its
+   * defences: give those again on each `listen()`. The state is in the
+   * user's cache folder unless `stateDir` names another, and a key lost with
+   * it cannot be recovered: for an address that must last, also keep its
+   * `export()` or a service folder from `onion.writeKey()` somewhere safe.
+   *
+   * @example
+   * ```ts
+   * import { Session } from 'underneath';
+   * import { createServer } from 'underneath/net';
+   *
+   * const session = new Session({ name: 'my-app' });
+   * const key = await session.keepOnionKey('web');
+   * const server = createServer({ session }, (socket) => socket.end('hello\n'));
+   * server.listen({ port: 80, onion: { key } }, () => {
+   *   console.log(`reachable at ${key.address}`);
+   * });
+   * ```
+   *
+   * @throws `ERR_INVALID_ARG_VALUE` for a label that is empty or longer than
+   *   255 bytes; `ERR_UNDERNEATH_UNSUPPORTED` if the session keeps nothing
+   *   (`persist: false`) or no folder is known; `EDQUOT` for a new label when
+   *   64 keys are kept already; another of the system's codes if the kept
+   *   keys cannot be read or opened, as when they were sealed for another
+   *   identity.
+   */
+  async keepOnionKey(label: string): Promise<OnionKey> {
+    checkLabel(label);
+    const native = this.#open();
+    try {
+      return onionKeyOf(await native.keepOnionKey(label));
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+  }
+
+  /**
+   * Wipes the onion key kept under `label`, if there is one, and takes it
+   * back from the session: the address it owned is lost for good. Servers
+   * already listening on it go on until closed.
+   *
+   * @throws As `keepOnionKey()` does, except that no key is too many to wipe.
+   */
+  async wipeOnionKey(label: string): Promise<void> {
+    checkLabel(label);
+    const native = this.#open();
+    try {
+      await native.wipeOnionKey(label);
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+  }
+
+  /**
+   * Puts the next connections on new paths through the Tor network
+   * (circuits): no circuit a connection has used is used again, and the
+   * exit relays kept with `exit: { keep: true }` are let go of. A new
+   * circuit may still pass through the same relays, the exit relay among
+   * them, so a server may see the same address. Connections already open,
+   * those kept alive in an HTTP agent's or a dispatcher's pool among them,
+   * stay on their circuits. Does nothing before the session has connected.
+   */
+  renewCircuits(): void {
+    this.#started()?.renewCircuits();
+  }
+
+  /**
+   * Puts the Tor client to sleep while the application cannot use the
+   * network, such as an Electron app hidden or a laptop's lid closed: its
+   * background work stops, though the onion addresses it listens on keep
+   * theirs, and the next connection wakes it. Does nothing before the
+   * session has connected.
+   */
+  suspend(): void {
+    this.#started()?.suspend();
+  }
+
+  /** Wakes the Tor client that `suspend()` put to sleep. */
+  resume(): void {
+    this.#started()?.resume();
+  }
+
+  /**
+   * Tells the session the machine's network changed: circuits a stream has
+   * used are not used again, and the client is woken.
+   */
+  networkChanged(): void {
+    this.#started()?.networkChanged();
+  }
+
+  /**
+   * Returns a scope of the session: a `Session` on the same Tor client and
+   * state, whose own connections, servers and lookups follow `options` as
+   * well as the session's rules. Pass it wherever a session is taken; its
+   * agents and dispatcher are its own, so HTTP connections are never
+   * pooled across scopes. It emits the events of what it does itself, such
+   * as `'exposure'` and `'connectFailed'`, which the session emits too, and
+   * `'starting'` and `'ready'` when its own use starts the Tor client; the
+   * session's own events, such as `'offline'`, go to the session alone. A
+   * scope of a scope adds its rules to its parent's, and keeps its exit
+   * rule. A scope lives until it is closed, whether or not its session
+   * is: closing either closes only it, and the client runs while any
+   * session or scope of its name is open.
+   *
+   * @example
+   * ```ts
+   * import { fetch, Session } from 'underneath';
+   *
+   * const session = new Session({ name: 'my-app' });
+   * // Each account's requests leave through circuits of their own, and
+   * // through one exit relay, as a site may expect of a login.
+   * const alice = session.with({ isolation: 'alice', exit: { keep: true } });
+   * const bob = session.with({ isolation: 'bob', exit: { keep: true } });
+   * await fetch('https://example.com/', { session: alice });
+   * await fetch('https://example.com/', { session: bob });
+   * ```
+   *
+   * @throws `ERR_INVALID_ARG_TYPE` or `ERR_INVALID_ARG_VALUE` for an option
+   *   that cannot be used, such as more than one exit rule, or one that
+   *   differs from the session's, and `ERR_UNDERNEATH_CLOSED` once the
+   *   session is closed.
+   */
+  with(options: ScopeOptions): Session {
+    const scope = scopeOf(options);
+    const exit = exitOf(scope);
+    if (exit !== undefined && this.#exit !== undefined && exit !== this.#exit) {
+      throw invalidArgValue(
+        'options.exit',
+        options.exit,
+        `cannot change the exit rule of the session or scope it is made from, '${this.#exit}'`,
+      );
+    }
+    const parent = this.#open();
+    const child = new Session({
+      name: this.name,
+      ...(this.#options.requireLock === undefined
+        ? {}
+        : { requireLock: this.#options.requireLock }),
+    });
+    child.#exit = exit ?? this.#exit;
+    // The scope's handle is made now, so that it lives as long as the scope
+    // does, whatever becomes of its parent before the scope is first used.
+    let handle: NativeSession;
+    try {
+      handle = parent.derive(scope);
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+    openers.set(child, () => handle);
+    try {
+      child.#open();
+    } catch (failure) {
+      handle.closeSync();
+      throw failure;
+    }
+    return child;
+  }
+
+  /**
+   * Gives `addresses` for `name` for the rest of the session, replacing any
+   * given before, as the `hosts` option does. Every `Session` of the name
+   * shares the change.
+   *
+   * @throws `ERR_INVALID_ARG_VALUE` for an address that is not one, and
+   *   `ERR_UNDERNEATH_INVALID_CONFIG` for a name no connection would look up
+   *   here: not a host name, an address, `localhost`, or an onion address.
+   */
+  setHost(name: string, addresses: readonly string[]): void {
+    if (typeof name !== 'string') {
+      throw invalidArgType('name', 'of type string', name);
+    }
+    checkAddresses(addresses, 'addresses');
+    const native = this.#open();
+    try {
+      native.setHost(name, [...addresses]);
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+  }
+
+  /**
+   * Forgets the addresses given for `name`: a connection to it then goes to
+   * the hosts file, if one is read, or through Tor. Returns `true`, as
+   * `Map.prototype.delete` does when it removed something; the core does
+   * not say, so it is `true` for any name.
+   */
+  deleteHost(name: string): boolean {
+    if (typeof name !== 'string') {
+      throw invalidArgType('name', 'of type string', name);
+    }
+    const native = this.#open();
+    try {
+      native.deleteHost(name);
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+    return true;
+  }
+
+  /**
+   * Adds the key for an onion service that requires client authorization,
+   * replacing any for its service, for the rest of the session, which
+   * every `Session` of the name shares. It takes effect at once, for the
+   * next connection to the service. Adding the same key again does
+   * nothing.
+   *
+   * @throws `ERR_INVALID_ARG_TYPE` for anything but a `ClientKey`, and
+   *   `ERR_UNDERNEATH_CLOSED` once the session is closed.
+   */
+  addClientKey(key: ClientKey): void {
+    const handle = nativeClientKey(key);
+    const native = this.#open();
+    try {
+      native.addClientKey(handle);
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+  }
+
+  /**
+   * Removes the key of the onion service at `address`, with or without
+   * `.onion`: new connections to it are made without it. A descriptor read
+   * with the key, and the circuits built to the service, may remain until
+   * they expire.
+   *
+   * @throws `ERR_UNDERNEATH_CLOSED` once the session is closed.
+   */
+  removeClientKey(address: string): void {
+    if (typeof address !== 'string') {
+      throw invalidArgType('address', 'of type string', address);
+    }
+    const native = this.#open();
+    try {
+      native.removeClientKey(address);
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+  }
+
+  #started(): NativeSession | undefined {
+    if (this.#closed) {
+      throw codedError('ERR_UNDERNEATH_CLOSED', 'the session is closed');
+    }
+    return this.#native;
+  }
+
+  /** Closes the session, for `await using`. */
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close();
+  }
+
+  #open(): NativeSession {
+    if (this.#closed) {
+      throw codedError('ERR_UNDERNEATH_CLOSED', 'the session is closed');
+    }
+    if (this.#native !== undefined) {
+      return this.#native;
+    }
+    const options = this.#options;
+    if (options.requireLock === true && !isNetworkLocked()) {
+      throw codedError(
+        'ERR_UNDERNEATH_NOT_LOCKED',
+        'the session requires the network lock: start Node.js 25 or later with ' +
+          '--permission --allow-addons, and without --allow-net',
+      );
+    }
+    let native: NativeSession;
+    try {
+      const opener: Opener =
+        openers.get(this) ??
+        (everyOpener === undefined
+          ? (given, keys) => binding().NativeSession.open(given, keys)
+          : given(everyOpener));
+      // A session that this handle starts gets its names and client keys
+      // before any other handle of the name can open it; another handle
+      // opens only with the same ones, as the addon compares them.
+      const hosts = Object.entries(options.hosts ?? {}).map(([name, addresses]) => ({
+        name,
+        addresses: [...addresses],
+      }));
+      native = opener(
+        {
+          name: this.name,
+          persist:
+            options.persist === false
+              ? 'nothing'
+              : options.persist === 'freshGuards'
+                ? 'freshGuards'
+                : 'state',
+          strict: options.strict ?? false,
+          refuse: [...(options.refuse ?? [])],
+          ...(typeof options.hostsFile === 'string' ? { hostsFile: options.hostsFile } : {}),
+          noHostsFile: options.hostsFile === false,
+          bridges: [...(options.bridges ?? [])],
+          transports: (options.transports ?? []).map((transport) => ({
+            path: transport.path,
+            protocols: [...transport.protocols],
+            ...(transport.args === undefined ? {} : { args: [...transport.args] }),
+          })),
+          ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
+          ...(options.workDir === undefined ? {} : { workDir: options.workDir }),
+          ...(options.identity === undefined ? {} : { identity: Buffer.from(options.identity) }),
+          ...(hosts.length === 0 ? {} : { hosts }),
+          ...givenOf(options),
+        },
+        (options.clientKeys ?? []).map((key) => nativeClientKey(key)),
+      );
+    } catch (failure) {
+      if ((failure as { code?: unknown }).code === 'ERR_UNDERNEATH_BINARY') {
+        throw failure;
+      }
+      throw fromNative(failure);
+    }
+    native.subscribe((event) => {
+      this.#dispatch(event);
+    });
+    this.#native = native;
+    // The session's own copy of the identity is needed no more.
+    options.identity?.fill(0);
+    delete options.identity;
+    open.add(this);
+    if (!closingAtExit) {
+      closingAtExit = true;
+      process.once('exit', closeAtExit);
+    }
+    return native;
+  }
+
+  #dispatch(event: NativeEvent): void {
+    switch (event.kind) {
+      case 'starting':
+      case 'ready':
+      case 'stateDiscarded':
+      case 'stateNotKept':
+      case 'online':
+        this.emit(event.kind);
+        break;
+      case 'exposure':
+        this.emit('exposure', {
+          exposure: (event.exposure ?? 'other') as Exposure,
+          to: event.to ?? '',
+        });
+        break;
+      case 'outdated':
+      case 'obsolete':
+        this.emit(event.kind, { lacking: event.lacking ?? '' });
+        break;
+      case 'reachable':
+      case 'unreachable':
+        this.emit(event.kind, { address: event.address ?? '' });
+        break;
+      case 'offline':
+        this.emit('offline', { reason: (event.reason ?? 'other') as OfflineReason });
+        break;
+      case 'connectFailed':
+        this.emit('connectFailed', {
+          to: event.to ?? '',
+          ...(event.from === undefined ? {} : { from: event.from }),
+        });
+        break;
+      case 'dropped':
+        this.emit('dropped', { from: event.from ?? '' });
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+/**
+ * Returns an opener that opens a handle with `opener`, a new session's, and
+ * then gives it the names and client keys, as the addon gives a session it
+ * starts.
+ */
+function given(opener: (options: NativeSessionOptions) => NativeSession): Opener {
+  return (options, clientKeys) => {
+    const native = opener(options);
+    try {
+      for (const key of clientKeys) {
+        native.addClientKey(key);
+      }
+      for (const { name, addresses } of options.hosts ?? []) {
+        native.setHost(name, addresses);
+      }
+    } catch (failure) {
+      native.closeSync();
+      throw failure;
+    }
+    return native;
+  };
+}
+
+/** How a scope chooses the exit relays of its connections through Tor. */
+type ExitMode = 'keep' | 'share' | 'ports';
+
+/** Returns the exit rule a scope sets, if any. */
+function exitOf(scope: NativeScope): ExitMode | undefined {
+  if (scope.keepExit) {
+    return 'keep';
+  }
+  if (scope.shareExit) {
+    return 'share';
+  }
+  return scope.exitPorts === undefined ? undefined : 'ports';
+}
+
+/**
+ * Returns a copy of `options` that later changes to what the caller passed
+ * do not reach, such as clearing an identity or emptying a list.
+ */
+function snapshot(options: SessionOptions): SessionOptions {
+  const { refuse, bridges, transports, identity, clientKeys, hosts, ...rest } = options;
+  return {
+    ...rest,
+    ...(refuse === undefined ? {} : { refuse: [...refuse] }),
+    ...(bridges === undefined ? {} : { bridges: [...bridges] }),
+    ...(transports === undefined
+      ? {}
+      : {
+          transports: transports.map(({ path, protocols, args }) => ({
+            path,
+            protocols: [...protocols],
+            ...(args === undefined ? {} : { args: [...args] }),
+          })),
+        }),
+    ...(identity === undefined ? {} : { identity: Uint8Array.from(identity) }),
+    ...(clientKeys === undefined ? {} : { clientKeys: [...clientKeys] }),
+    ...(hosts === undefined
+      ? {}
+      : {
+          hosts: Object.fromEntries(
+            Object.entries(hosts).map(([name, addresses]) => [name, [...addresses]]),
+          ),
+        }),
+  };
+}
+
+/**
+ * Returns a digest of what a session is given once it is open, its names
+ * and its client keys, for the addon to compare with another opening of the
+ * same name. It holds no secret: a client key is named by its address and
+ * public key.
+ */
+function givenOf(options: SessionOptions): { given?: string } {
+  const hosts = Object.entries(options.hosts ?? {})
+    .map(
+      ([name, addresses]) =>
+        // The order of a name's addresses is kept: the first is tried
+        // first, so two lists in another order are not the same.
+        [name.toLowerCase().replace(/\.$/, ''), [...addresses]] as const,
+    )
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const keys = (options.clientKeys ?? [])
+    .map((key) => `${key.address} ${key.publicKey.toString()}`)
+    .sort();
+  if (hosts.length === 0 && keys.length === 0) {
+    return {};
+  }
+  return {
+    given: createHash('sha256')
+      .update(JSON.stringify([hosts, keys]))
+      .digest('hex'),
+  };
+}
+
+/** Throws Node's error unless `refuse` is absent or a list of exposures. */
+function checkRefuse(refuse: unknown, name: string): void {
+  if (refuse === undefined) {
+    return;
+  }
+  if (!Array.isArray(refuse)) {
+    throw invalidArgType(name, 'an instance of Array', refuse);
+  }
+  for (const exposure of refuse as unknown[]) {
+    if (!EXPOSURES.includes(exposure as Exposure)) {
+      throw invalidArgValue(
+        name,
+        exposure,
+        `must hold only ${EXPOSURES.map((kind) => `'${kind}'`).join(', ')}`,
+      );
+    }
+  }
+}
+
+/** Throws Node's error unless `addresses` is an array of IP addresses. */
+function checkAddresses(addresses: unknown, name: string): void {
+  if (!Array.isArray(addresses)) {
+    throw invalidArgType(name, 'an instance of Array', addresses);
+  }
+  for (const address of addresses as unknown[]) {
+    if (typeof address !== 'string' || isIP(address) === 0) {
+      throw invalidArgValue(name, addresses, 'must be an array of IP addresses');
+    }
+  }
+}
+
+/** Returns the addon's form of a scope's options, or throws Node's error for one that cannot be used. */
+function scopeOf(options: unknown): NativeScope {
+  if (typeof options !== 'object' || options === null) {
+    throw invalidArgType('options', 'of type object', options);
+  }
+  const { isolation, family, refuse, strict, hostsFile, exit } = options as Record<string, unknown>;
+  if (isolation !== undefined && typeof isolation !== 'string') {
+    throw invalidArgType('options.isolation', 'of type string', isolation);
+  }
+  if (family !== undefined && family !== 4 && family !== 6) {
+    throw invalidArgValue('options.family', family, 'must be 4 or 6');
+  }
+  checkRefuse(refuse, 'options.refuse');
+  if (strict !== undefined && typeof strict !== 'boolean') {
+    throw invalidArgType('options.strict', 'of type boolean', strict);
+  }
+  if (hostsFile !== undefined && hostsFile !== false) {
+    throw invalidArgValue('options.hostsFile', hostsFile, 'must be false');
+  }
+  const exits = (exit ?? {}) as Record<string, unknown>;
+  if (typeof exits !== 'object') {
+    throw invalidArgType('options.exit', 'of type object', exit);
+  }
+  for (const field of ['keep', 'share'] as const) {
+    if (exits[field] !== undefined && typeof exits[field] !== 'boolean') {
+      throw invalidArgType(`options.exit.${field}`, 'of type boolean', exits[field]);
+    }
+  }
+  const ports = exits['ports'];
+  const rules = [exits['keep'] === true, exits['share'] === true, ports !== undefined];
+  if (rules.filter(Boolean).length > 1) {
+    throw invalidArgValue('options.exit', exit, 'must set one of keep, share and ports');
+  }
+  if (
+    ports !== undefined &&
+    (!Array.isArray(ports) ||
+      !(ports as unknown[]).every(
+        (port) => Number.isInteger(port) && (port as number) > 0 && (port as number) < 65536,
+      ))
+  ) {
+    throw invalidArgValue('options.exit.ports', ports, 'must be an array of ports');
+  }
+  return {
+    ...(isolation === undefined ? {} : { isolation }),
+    ...(family === undefined ? {} : { family }),
+    refuse: [...((refuse as Exposure[] | undefined) ?? [])],
+    strict: strict === true,
+    noHostsFile: hostsFile === false,
+    ...(ports === undefined ? {} : { exitPorts: [...(ports as number[])] }),
+    shareExit: exits['share'] === true,
+    keepExit: exits['keep'] === true,
+  };
+}
+
+/** Throws Node's error for a label of a kept onion key that cannot be one. */
+function checkLabel(label: unknown): void {
+  if (typeof label !== 'string') {
+    throw invalidArgType('label', 'of type string', label);
+  }
+  if (label === '' || Buffer.byteLength(label) > 255) {
+    throw invalidArgValue('label', label, 'must be 1 to 255 bytes long');
+  }
+}
+
+/** Where `purge()` looks for the state. */
+export interface PurgeOptions {
+  /** The folder the state is kept in, as the session's `stateDir` named it. Default: the user's cache folder. */
+  stateDir?: string;
+}
+
+/**
+ * Deletes everything an application keeps between runs: the state of the
+ * sessions named `name`, folded to lower case as a session's name is, and
+ * the onion keys kept with it, whose addresses are lost for good. Files are
+ * overwritten before they are removed where the system allows it, though
+ * not copies the system keeps elsewhere, such as in snapshots. For a user
+ * who asks that nothing of the application be left on the disk.
+ *
+ * @example
+ * ```ts no-run
+ * import { purge } from 'underneath';
+ *
+ * await purge('my-app');
+ * ```
+ *
+ * @throws `ERR_UNDERNEATH_SESSION_OPEN` while a session of that name is open
+ *   in this process; `ERR_INVALID_ARG_VALUE` for a name or `stateDir` that
+ *   cannot be used; `EACCES` if the folder does not belong to the user
+ *   alone, in which case it is left as it is; and the system's errors while
+ *   the files are overwritten or removed.
+ */
+export async function purge(name: string, options: PurgeOptions = {}): Promise<void> {
+  if (typeof name !== 'string' || name === '') {
+    throw invalidArgValue('name', name, 'must be a non-empty string');
+  }
+  if (typeof options !== 'object' || (options as unknown) === null) {
+    throw invalidArgType('options', 'of type object', options);
+  }
+  const { stateDir } = options;
+  if (stateDir !== undefined && (typeof stateDir !== 'string' || !isAbsolute(stateDir))) {
+    throw invalidArgValue('options.stateDir', stateDir, 'must be a full path');
+  }
+  try {
+    await binding().purge(name, stateDir);
+  } catch (failure) {
+    throw fromNative(failure);
+  }
+}
+
+function checkOptions(options: unknown): asserts options is SessionOptions {
+  if (typeof options !== 'object' || options === null) {
+    throw invalidArgType('options', 'of type object', options);
+  }
+  const given = options as Record<string, unknown>;
+  const {
+    name,
+    persist,
+    strict,
+    refuse,
+    hostsFile,
+    bridges,
+    transports,
+    requireLock,
+    stateDir,
+    workDir,
+    identity,
+    clientKeys,
+    hosts,
+  } = given;
+  if (clientKeys !== undefined) {
+    if (!Array.isArray(clientKeys)) {
+      throw invalidArgType('options.clientKeys', 'an instance of Array', clientKeys);
+    }
+    clientKeys.forEach((key: unknown, index) => {
+      if (!(key instanceof ClientKey)) {
+        throw invalidArgType(
+          `options.clientKeys[${String(index)}]`,
+          'an instance of ClientKey',
+          key,
+        );
+      }
+    });
+  }
+  for (const [field, folder] of [
+    ['options.stateDir', stateDir],
+    ['options.workDir', workDir],
+  ] as const) {
+    if (folder !== undefined && (typeof folder !== 'string' || !isAbsolute(folder))) {
+      throw invalidArgValue(field, folder, 'must be a full path');
+    }
+  }
+  if (identity !== undefined) {
+    if (!(identity instanceof Uint8Array)) {
+      throw invalidArgType(
+        'options.identity',
+        'an instance of Uint8Array or Buffer',
+        identity,
+        true,
+      );
+    }
+    if (identity.length < 16 || identity.length > 1024) {
+      throw invalidArgValue('options.identity', identity, 'must be 16 bytes to 1 KiB');
+    }
+  }
+  if (requireLock !== undefined && typeof requireLock !== 'boolean') {
+    throw invalidArgType('options.requireLock', 'of type boolean', requireLock);
+  }
+  if (name !== undefined && (typeof name !== 'string' || name === '')) {
+    throw invalidArgValue('options.name', name, 'must be a non-empty string');
+  }
+  if (persist !== undefined && typeof persist !== 'boolean' && persist !== 'freshGuards') {
+    throw invalidArgValue('options.persist', persist, "must be true, false or 'freshGuards'");
+  }
+  if (strict !== undefined && typeof strict !== 'boolean') {
+    throw invalidArgType('options.strict', 'of type boolean', strict);
+  }
+  checkRefuse(refuse, 'options.refuse');
+  if (hosts !== undefined) {
+    if (typeof hosts !== 'object' || hosts === null) {
+      throw invalidArgType('options.hosts', 'of type object', hosts);
+    }
+    for (const [host, addresses] of Object.entries(hosts)) {
+      checkAddresses(addresses, `options.hosts['${host}']`);
+    }
+  }
+  if (hostsFile !== undefined && hostsFile !== false && typeof hostsFile !== 'string') {
+    throw invalidArgValue('options.hostsFile', hostsFile, 'must be a path or false');
+  }
+  if (bridges !== undefined && !isStrings(bridges)) {
+    throw invalidArgType('options.bridges', 'an array of strings', bridges);
+  }
+  if (transports !== undefined) {
+    if (!Array.isArray(transports)) {
+      throw invalidArgType('options.transports', 'an instance of Array', transports);
+    }
+    for (const transport of transports as unknown[]) {
+      const { path, protocols, args } = (transport ?? {}) as Record<string, unknown>;
+      if (
+        typeof path !== 'string' ||
+        !isStrings(protocols) ||
+        (args !== undefined && !isStrings(args))
+      ) {
+        throw invalidArgValue(
+          'options.transports',
+          transport,
+          'must hold objects with a path, an array of protocols, and an array of args if any',
+        );
+      }
+    }
+  }
+}
+
+function isStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+/**
+ * The session the package's modules use when a call names none, as
+ * `http.globalAgent` is for `node:http`. It is named `'default'`, with
+ * every other option at its default, and starts on first use, like any
+ * session.
+ */
+export const defaultSession: Session = new Session();
+
+/**
+ * Returns the addon's handle of `session`, opening it if it is not.
+ *
+ * @internal
+ */
+export function nativeSession(session: Session): NativeSession {
+  const open = natives.get(session);
+  if (open === undefined) {
+    throw invalidArgType('options.session', 'an instance of Session', session);
+  }
+  return open();
+}

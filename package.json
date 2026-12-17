@@ -1,0 +1,166 @@
+{
+  "name": "underneath",
+  "version": "0.1.0",
+  "description": "Networking for Node.js in which every connection is anonymous by default: net, tls, http, dns and fetch as Node.js has them, with the Tor client built in and nothing else to install.",
+  "keywords": [
+    "tor",
+    "anonymity",
+    "privacy",
+    "networking",
+    "net",
+    "tls",
+    "http",
+    "dns",
+    "fetch",
+    "socket",
+    "onion"
+  ],
+  "homepage": "https://underneath.dev/node",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/veiledproject/underneath-node.git"
+  },
+  "bugs": {
+    "url": "https://github.com/veiledproject/underneath-node/issues"
+  },
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./net": {
+      "types": "./dist/net.d.ts",
+      "default": "./dist/net.js"
+    },
+    "./tls": {
+      "types": "./dist/tls.d.ts",
+      "default": "./dist/tls.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    },
+    "./https": {
+      "types": "./dist/https.d.ts",
+      "default": "./dist/https.js"
+    },
+    "./http2": {
+      "types": "./dist/http2.d.ts",
+      "default": "./dist/http2.js"
+    },
+    "./dgram": {
+      "types": "./dist/dgram.d.ts",
+      "default": "./dist/dgram.js"
+    },
+    "./dns": {
+      "types": "./dist/dns.d.ts",
+      "default": "./dist/dns.js"
+    },
+    "./dns/promises": {
+      "types": "./dist/dns-promises.d.ts",
+      "default": "./dist/dns-promises.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!dist/native",
+    "!dist/api",
+    "!dist/reference",
+    "!dist/**/*.test.*",
+    "LICENSE",
+    "MAINTAINERS.md"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24"
+  },
+  "underneath": {
+    "core": "0.1.2"
+  },
+  "napi": {
+    "binaryName": "underneath",
+    "packageName": "@veiledproject/underneath",
+    "targets": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "aarch64-unknown-linux-musl",
+      "armv7-unknown-linux-gnueabihf",
+      "powerpc64le-unknown-linux-gnu",
+      "s390x-unknown-linux-gnu",
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc"
+    ]
+  },
+  "dependencies": {
+    "undici": "^8.14.1"
+  },
+  "scripts": {
+    "build:native": "napi build --manifest-path native/Cargo.toml --platform --release --output-dir dist/native --no-js --dts ../../native/target/napi.d.ts",
+    "build:native:debug": "napi build --manifest-path native/Cargo.toml --platform --output-dir dist/native --no-js --dts ../../native/target/napi.d.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:types": "tsc -p test/tsconfig.types.json && tsc -p test/tsconfig.binding.json && tsc -p examples/tsconfig.json && tsc -p proof/programs/tsconfig.json",
+    "typecheck:next": "node node_modules/typescript7/bin/tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --import ./test/setup.ts --test --test-timeout=60000 --experimental-test-coverage \"test/**/*.test.ts\"",
+    "test:locked": "node --permission --allow-addons --allow-fs-read=* --import ./test/setup.ts --test --test-timeout=60000 --test-isolation=none \"test/**/*.test.ts\"",
+    "package:check": "publint --strict && attw --pack . --profile esm-only",
+    "unused": "knip",
+    "check": "npm run format:check && npm run build && npm run lint && npm run typecheck && npm run typecheck:next && npm run typecheck:types && npm run api:check && npm run coverage && npm test && npm run doctest && npm run docs && npm run package:check && npm run unused",
+    "docs": "node scripts/reference.ts front && typedoc && node scripts/reference.ts check",
+    "doctest": "node scripts/doctest.ts",
+    "api": "node scripts/api-report.ts",
+    "api:check": "node scripts/api-report.ts --check",
+    "coverage": "node scripts/coverage.ts",
+    "link:native": "node scripts/link-native.ts",
+    "release-check": "node scripts/release-check.ts",
+    "add-platforms": "node scripts/add-platforms.ts",
+    "proof": "node proof/docker.ts"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@eslint/js": "^10.0.1",
+    "@hono/node-server": "^2.1.13",
+    "@napi-rs/cli": "^3.12.0",
+    "@napi-rs/cross-toolchain": "^1.0.5",
+    "@types/express": "^5.0.6",
+    "@types/koa": "^3.0.6",
+    "@types/node": "^22.20.8",
+    "@types/ws": "^8.18.2",
+    "axios": "^1.22.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-jsdoc": "^65.8.6",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "fastify": "^5.12.10",
+    "got": "^16.3.2",
+    "hono": "^5.0.3",
+    "knip": "^6.56.2",
+    "koa": "^3.3.1",
+    "node-fetch": "^3.3.2",
+    "prettier": "^3.10.3",
+    "publint": "^0.3.25",
+    "typedoc": "^0.28.20",
+    "typescript": "6.0",
+    "typescript-eslint": "^8.76.0",
+    "typescript7": "npm:typescript@7.0",
+    "ws": "^8.23.3"
+  },
+  "overrides": {
+    "typedoc": {
+      "minimatch": "^11.0.13"
+    }
+  }
+}

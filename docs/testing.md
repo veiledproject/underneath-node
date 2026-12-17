@@ -1,0 +1,379 @@
+# Testing
+
+Tor is the dependency an application's tests cannot have: CI usually has
+no network, joining the Tor network takes seconds, circuits are slow and
+vary, and the failures an application must handle cannot be produced on
+demand. `underneath/testing` provides a session that runs every
+connection in memory instead. It comes with the package, and is loaded
+only when a test imports it.
+
+## `TestSession`
+
+A `TestSession` is a `Session`, with the same interface, so code under
+test takes it wherever it takes a session: the `session` option of `net`,
+`dgram`, `tls`, `http`, `https`, `http2`, `dns` and `fetch`, a `Dispatcher`, an
+`Agent`, or `useForDefaults()`. Those modules then run unchanged against
+handlers in the test, with the same `Socket`, the same events in the same
+order, and the same errors as through Tor.
+
+It never loads the native addon for its connections, never starts Tor and
+never opens a socket. It reaches only the handlers given to it, so it
+cannot send anything anywhere, through Tor or around it.
+
+```ts
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { test } from 'node:test';
+import { fetch, type Session } from 'underneath';
+import { TestSession } from 'underneath/testing';
+
+// The code under test takes a session, as it would take an agent.
+async function latestVersion(session: Session): Promise<string> {
+  const response = await fetch('http://api.example.com/version', { session });
+  const { version } = (await response.json()) as { version: string };
+  return version;
+}
+
+test('reads the latest version', async () => {
+  const api = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ version: '1.2.3' }));
+  });
+  await using session = new TestSession({ routes: { 'api.example.com:80': api } });
+  assert.equal(await latestVersion(session), '1.2.3');
+});
+```
+
+## Routes
+
+`routes` maps where a connection goes to what handles it. A key is a
+`'host:port'`, `'[::1]:80'` for an IPv6 address, `'….onion:80'` for a
+valid onion address, which takes its subdomains too, or the path of a
+Unix socket or named pipe, which starts with `/`, `\\`, `./` or `../`
+and is matched as the file it names. On Windows a path must be a local
+pipe's name, `\\.\pipe\` and a name, as it must be there in a real
+session. Two wildcards
+take what has no route of its own: `'*:443'` takes every host at port 443,
+and `'*'` every host at any port.
+
+A handler is either:
+
+- a function, given the server's end of each connection as a `Socket`; or
+- a server whose `'connection'` event gets it: `net.Server`,
+  `http.Server`, `https.Server`, `tls.Server`, an HTTP/2 server, or a
+  server of this package. A server of Node's own never listens for this:
+  it only gets the connections, so it needs no port and no `listen()`.
+
+The handler gets the connection as the client opens it. A route for a
+client that speaks TLS, such as `fetch` of an `https:` URL, needs a
+handler that speaks TLS too, such as an `https.Server` with a test
+certificate that the client trusts.
+
+```ts
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { fetch } from 'underneath';
+import { connect } from 'underneath/net';
+import { TestSession } from 'underneath/testing';
+
+const session = new TestSession({
+  routes: {
+    'api.example.com:80': createServer((req, res) => res.end(`api ${req.url}`)),
+    'echo.example.com:7': (socket) => socket.pipe(socket),
+    '*:80': createServer((req, res) => res.end('any other web server')),
+  },
+});
+
+const response = await fetch('http://api.example.com/users', { session });
+assert.equal(await response.text(), 'api /users');
+
+const socket = connect({ host: 'echo.example.com', port: 7, session });
+socket.write('hello');
+const [echoed] = await once(socket, 'data');
+assert.equal(String(echoed), 'hello');
+socket.destroy();
+await session.close();
+```
+
+The test session ends streams as Tor does. A client's `end()` through
+Tor tells the far end nothing, so the echo above is read and the socket
+destroyed, rather than ended and read to its end, which would wait for
+ever, in a test as in production. A route's server that ends its
+connection ends the stream for the client, as a server out on the
+internet does at the exit relay.
+
+`session.route(target, handler)` adds or replaces a route while the test
+runs, and `session.route(target, null)` removes it.
+
+A connection with no route fails as a real one would: with
+`ECONNREFUSED`, as if the destination refused it, or with `ENOTFOUND`
+for a name nothing in the session knows. One to an onion address that
+nothing serves fails with `ERR_UNDERNEATH_ONION_NOT_FOUND`.
+
+## Lookups
+
+`lookups` gives the addresses each name has. An entry stands for the
+hosts file if its name is of local form, such as `db.internal`, or it
+lists a private address, which no exit relay would answer; a connection
+by such a name goes to its addresses, through the gate, directly, for a
+private address, and a scope with `hostsFile: false` does not read it.
+Any other entry, and `'*'`, which answers for every other name but an
+onion address, stands for the exit relay's answer: it is given once the
+session has joined the Tor network, without its private addresses, and
+a connection by the name goes through Tor by name, to the route of the
+name or of one of its addresses. `session.setHost()` comes first, as the
+address book does, and `deleteHost()` leaves the entries of `lookups`.
+`localhost` needs no entry.
+
+```ts
+import assert from 'node:assert/strict';
+import { lookup } from 'underneath/dns/promises';
+import { TestSession } from 'underneath/testing';
+
+const session = new TestSession({
+  lookups: { 'api.example.com': ['192.0.2.10', '2001:db8::10'] },
+});
+assert.deepEqual(await lookup('api.example.com', { session, all: true }), [
+  { address: '192.0.2.10', family: 4 },
+  { address: '2001:db8::10', family: 6 },
+]);
+```
+
+The gate's rules apply as in a real session: a connection to a private
+address emits `'exposure'`, and `strict` or `refuse` refuse it with
+`ERR_UNDERNEATH_REFUSED`.
+
+## Faults
+
+The failures an application must handle can be produced on demand.
+`failNext(fault)` fails the next connection or lookup; `failRoute(target,
+fault)` fails every connection to a target until it is called again with
+`null`. A target there may also be a host alone, which covers every port
+of the host and its lookups.
+
+| Fault                            | What the client sees                                                   |
+| -------------------------------- | ---------------------------------------------------------------------- |
+| `{ kind: 'refused' }`            | `ECONNREFUSED`                                                         |
+| `{ kind: 'notFound' }`           | `ENOTFOUND`                                                            |
+| `{ kind: 'timeout', after? }`    | `ETIMEDOUT`, after `after` milliseconds                                |
+| `{ kind: 'reset', afterBytes? }` | `ECONNRESET` on a read, after `afterBytes` bytes                       |
+| `{ kind: 'torUnreachable' }`     | `ERR_UNDERNEATH_TOR_UNREACHABLE`                                       |
+| `{ kind: 'gate', exposure }`     | `ERR_UNDERNEATH_REFUSED`, with `exposure`                              |
+| `{ kind: 'latency', ms }`        | no failure: the connection or lookup goes ahead `ms` milliseconds late |
+
+A lookup ignores `refused` and `reset`, which wait for the next
+connection.
+
+```ts
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { connect } from 'underneath/net';
+import { TestSession } from 'underneath/testing';
+
+const session = new TestSession({ routes: { 'api.example.com:80': (socket) => socket.end() } });
+
+session.failNext({ kind: 'refused' });
+const refused = connect({ host: 'api.example.com', port: 80, session });
+const [error] = (await once(refused, 'error')) as [NodeJS.ErrnoException];
+assert.equal(error.code, 'ECONNREFUSED');
+
+session.failRoute('api.example.com', { kind: 'reset' });
+const reset = connect({ host: 'api.example.com', port: 80, session });
+const [failure] = (await once(reset, 'error')) as [NodeJS.ErrnoException];
+assert.equal(failure.code, 'ECONNRESET');
+session.failRoute('api.example.com', null);
+await session.close();
+```
+
+`bootstrap` sets how joining the Tor network goes: `{ delay }` makes it
+take that many milliseconds before `'ready'`, and `{ fails: true }` makes
+`ready()` and every connection through Tor fail with
+`ERR_UNDERNEATH_TOR_UNREACHABLE`.
+
+## Events
+
+A test session emits `'starting'` and `'ready'` when something first
+needs Tor, as a real one does, and so does the scope whose call started
+it. `trigger(event, ...args)` makes it emit
+any other event of a session, on a later turn of the event loop:
+
+```ts
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { TestSession } from 'underneath/testing';
+
+const session = new TestSession();
+const offline = once(session, 'offline');
+session.trigger('offline', { reason: 'noNetwork' });
+assert.deepEqual(await offline, [{ reason: 'noNetwork' }]);
+```
+
+## Onion services
+
+`listen({ onion: { key } })` on a test session listens on the key's
+address, and other code in the same test session connects to it. A test
+session keeps onion keys in memory for the process, by its name, so
+`keepOnionKey()` gives a later test session of the same name the same
+key, as a later run of a real session would.
+`'listening'` fires as it would once the address is published, and the
+session emits `'reachable'`. `clientAddresses: 'circuit'` gives each
+client a circuit address in `100::/64`, and client authorization admits
+and refuses clients as it does through Tor.
+
+```ts
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { fetch, onion } from 'underneath';
+import { createServer } from 'underneath/http';
+import { TestSession } from 'underneath/testing';
+
+const key = onion.generateKey();
+await using session = new TestSession();
+const server = createServer({ session }, (req, res) => res.end('hidden'));
+server.listen({ port: 80, onion: { key } });
+await once(server, 'listening');
+
+const response = await fetch(`http://${key.address}/`, { session });
+assert.equal(await response.text(), 'hidden');
+server.close();
+```
+
+## Datagrams
+
+`underneath/dgram` runs in memory too. A datagram goes to the socket of
+the same test session that is bound at its destination, and is dropped,
+as UDP drops it, if none is. A socket may bind any private address, so a
+test stands up a machine of the local network by binding a socket at its
+address; routes are for connections, not datagrams. The gate admits and
+refuses each destination, and reports hosts as a real session does: a
+socket remembers the last 256 hosts it reported, and after a first burst
+reports at most one new host a second. A socket bound by its first
+`send` or `connect` takes the loopback address of its family, whatever
+the destination, where a real session takes the address that reaches
+it.
+
+```ts
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createSocket } from 'underneath/dgram';
+import { TestSession } from 'underneath/testing';
+
+await using session = new TestSession();
+const printer = createSocket({ type: 'udp4', session });
+printer.bind(9100, '192.168.1.20');
+await once(printer, 'listening');
+
+createSocket({ type: 'udp4', session }).send('page', 9100, '192.168.1.20');
+const [msg] = await once(printer, 'message');
+assert.equal(String(msg), 'page');
+printer.close();
+```
+
+## Plain `fetch` and `http.get`
+
+Code that uses Node's own defaults, the global `fetch` or `http.get`
+without an agent, is tested through `useForDefaults({ session })`:
+
+```ts
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { after, test } from 'node:test';
+import { restoreDefaults, useForDefaults } from 'underneath';
+import { TestSession } from 'underneath/testing';
+
+const session = new TestSession({
+  routes: { 'api.example.com:80': createServer((req, res) => res.end('ok')) },
+});
+useForDefaults({ session });
+after(() => {
+  restoreDefaults();
+});
+
+test('the global fetch', async () => {
+  const response = await fetch('http://api.example.com/');
+  assert.equal(await response.text(), 'ok');
+});
+```
+
+## What a test session does not model
+
+- **The addon for keys.** Connections, listeners, lookups and events need
+  no native addon, but making an onion key does: `keepOnionKey()` for a
+  label not yet kept, and the keys of the `onion` module, load the addon
+  of the platform, as in a real session.
+- **Sessions of one name.** Two test sessions of one name share only the
+  onion keys kept by `keepOnionKey()`. Each has its own routes, lookups,
+  listeners and client, where real sessions of one name in one process
+  share one client, and options that conflict fail.
+- **Onion services on the network.** A service is found the moment it
+  listens, and a change to the clients it admits applies to the next
+  connection: there is no descriptor to publish, cache or fetch, and no
+  introduction defence.
+- **Circuits.** Each isolation has its own circuit, and `renewCircuits()`
+  gives later connections new ones, which an onion server sees at a new
+  address; nothing models relays, so no test can show which exit a
+  connection used.
+
+## In production by mistake
+
+A test session reaches only the handlers given to it, so used in
+production by mistake it makes no connection at all. Created while
+`NODE_ENV` is `production`, it emits one process warning with the code
+`UNDERNEATH_TEST_SESSION`.
+
+## With other tools
+
+**undici's `MockAgent`** replaces the dispatcher, so a request never
+reaches a session at all. It suits code whose interest is the HTTP
+exchange, not the connection:
+
+```ts
+import { MockAgent } from 'undici';
+import { fetch } from 'underneath';
+
+const agent = new MockAgent();
+agent.disableNetConnect();
+agent.get('https://api.example.com').intercept({ path: '/status' }).reply(200, { ok: true });
+
+const response = await fetch('https://api.example.com/status', { dispatcher: agent });
+console.log(await response.json()); // { ok: true }
+```
+
+A `TestSession` instead tests what goes on underneath the HTTP exchange:
+TLS, timeouts, resets, refusals by the gate, and onion services.
+
+**`node:test`'s mocks and fake timers** work with the package's sockets,
+whose idle timeout uses `setTimeout`:
+
+```ts
+import { once } from 'node:events';
+import { mock, test } from 'node:test';
+import { connect } from 'underneath/net';
+import { TestSession } from 'underneath/testing';
+
+test('gives up on a silent server', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  await using session = new TestSession({ routes: { 'quiet.example.com:7000': () => {} } });
+  const socket = connect({ host: 'quiet.example.com', port: 7000, session, timeout: 30_000 });
+  await once(socket, 'connect');
+  const timedOut = once(socket, 'timeout');
+  mock.timers.tick(30_000);
+  await timedOut;
+  socket.destroy();
+  mock.timers.reset();
+});
+```
+
+**nock, and other tools that intercept requests,** answer a request
+before any connection is made. nock hooks Node's own HTTP client, which
+the package's `http` and `https` use over their own connections, so a
+request nock matches gets nock's reply without reaching the session at
+all, and a passing test shows nothing of what goes on underneath. The
+package's `fetch` uses Node's own `fetch` as it was when the package
+loaded: a tool that replaces `globalThis.fetch` before the package is
+imported answers it too, and one that replaces it later does not. Neither sees a connection of `underneath/net`
+or `underneath/tls`, which never use Node's sockets. A route with an
+`http.Server` tests the same exchange through the session, with the
+events and errors the code meets through Tor; route handlers that count
+what they receive show that a request reached them.

@@ -1,0 +1,36 @@
+# Examples
+
+Small programs that use the package as an application does. Each is the
+counterpart of an example of Underneath for Rust, with the same name in
+kebab case, doing the same thing in Node's own way, so the two can be
+read side by side. All of them keep their state under one application
+name, `underneath-examples`, shared with the Rust examples: `onion-server`
+in either language serves the same onion address on one machine.
+
+| Example                              | What it does                                                                                                             | Rust counterpart |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| [`fetch.ts`](fetch.ts)               | Fetches a web page over plain HTTP with `underneath/net`, written as for `node:net`.                                     | `fetch`          |
+| [`fetch-https.ts`](fetch-https.ts)   | Fetches a web page over HTTPS with the standard `fetch`, and prints the first response as it comes, a redirect included. | `fetch_https`    |
+| [`echo-server.ts`](echo-server.ts)   | An echo server on loopback, which the session reports as an exposure.                                                    | `echo_server`    |
+| [`onion-server.ts`](onion-server.ts) | An echo server on an onion address of its own, the same on every run.                                                    | `onion_server`   |
+| [`onion-client.ts`](onion-client.ts) | Connects to an onion address, sends a line and prints the echo.                                                          | `onion_client`   |
+
+Rust's `blocking_fetch` and `blocking_echo_server` have no counterpart:
+Node.js does not block.
+
+Build the package and its native addon first, as
+[CONTRIBUTING.md](../CONTRIBUTING.md#building) says, then run an example
+with Node.js 24 or later, which runs TypeScript and `await using` as
+they are:
+
+```sh
+npm ci
+npm run build:native
+npm run link:native
+npm run build
+node examples/fetch.ts example.com
+```
+
+Every example reaches the live Tor network, except `echo-server`, which
+stays on this machine. `npm run doctest` typechecks them all and runs
+them in memory, where nothing reaches any network.

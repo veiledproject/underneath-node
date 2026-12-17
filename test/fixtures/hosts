@@ -1,0 +1,6 @@
+# The hosts file the tests read in place of the system's: names that resolve
+# on this machine, so no test looks a name up through Tor.
+127.0.0.1 echo.test
+::1 echo.test
+10.10.10.10 four.test
+fd00::6 six.test

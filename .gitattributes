@@ -1,0 +1,7 @@
+# Every text file is checked out with LF endings on every platform, as the
+# tests and the release read them; Windows runners would otherwise convert.
+* text=auto eol=lf
+*.node binary
+*.png binary
+*.tgz binary
+*.woff2 binary

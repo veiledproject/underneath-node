@@ -1,0 +1,275 @@
+# Contributing to Underneath for Node.js
+
+Underneath for Node.js brings Underneath, the networking library for Rust,
+to Node.js. The repository holds two parts:
+
+- `native/`: a Rust crate, built as a Node-API addon with napi-rs, over
+  Underneath taken from crates.io;
+- `src/`: the TypeScript package, which loads the addon and gives Node.js
+  its interface.
+
+## Building
+
+The package runs on the users' range, Node.js 22.19 or later on the 22
+line, or 24 or later. Development needs Node.js 26: `npm run check` runs
+the examples and the guide's code as they are, `await using` among them,
+and the development tools need a recent Node.js.
+
+You need Node.js 26, npm, the Rust toolchain that
+`rust-toolchain.toml` names, which `rustup` installs by itself, and a C
+compiler and linker for the platform, for the C code the addon's
+dependencies build, SQLite among them: Xcode's command line tools on macOS, `gcc` or
+`clang` on Linux, and Visual Studio's C++ build tools on Windows. The
+checks of the addon also need `cargo-deny` (`cargo install --locked
+cargo-deny`).
+
+```sh
+npm ci
+npm run build:native   # the addon for this machine, into dist/native
+npm run link:native    # where npm would install it, so the package loads it
+npm run build          # the TypeScript, into dist
+```
+
+## Checks
+
+```sh
+npm run check   # needs Node.js 26
+```
+
+This runs every check in the order CI does, and a change is not done until
+it passes:
+
+| Step                          | What it does                                                                      |
+| ----------------------------- | --------------------------------------------------------------------------------- |
+| `format:check`                | Prettier                                                                          |
+| `build`                       | the package's JavaScript and declarations                                         |
+| `lint`                        | ESLint with typescript-eslint's strict, type-aware rules, and the package's own   |
+| `typecheck`, `typecheck:next` | TypeScript 6, the project's compiler, and TypeScript 7 as a second check          |
+| `typecheck:types`             | the type tests, the examples and the proof's programs, against the build          |
+| `api:check`                   | `api/report.md` against the interface the build gives; `npm run api` rewrites it  |
+| `coverage`                    | `api/coverage.json` against the interface the core publishes, if it publishes one |
+| `test`                        | the tests, with coverage                                                          |
+| `doctest`                     | every example typechecked, and run in memory unless it is marked `no-run`         |
+| `docs`                        | the API reference, which fails on an export without a doc comment                 |
+| `package:check`               | publint and "Are the types wrong", on the package as npm receives it              |
+| `unused`                      | Knip: unused files, exports and dependencies                                      |
+
+A change to the interface changes `api/report.md`: run `npm run api` and
+commit the report with the change, which review then sees.
+
+`npm run test:locked` runs the tests under Node's permission model with no
+network permission, as an application locked with
+`node --permission --allow-addons` runs. It needs Node.js 25 or later,
+where the permission model covers the network.
+
+The addon is checked with `cargo fmt`, `cargo clippy -- -D warnings`,
+`cargo deny` and `cargo test` in `native/`. CI runs these after
+`npm run check` and `npm run test:locked`, with a search for `unsafe` in
+the addon's Rust files.
+
+## The coverage of the core's interface
+
+Underneath publishes its interface as `interface.json` in its crate: its
+features as groups, and each public item with a digest that changes
+whenever the item does. `api/coverage.json` accounts for it. Each group
+that is not Rust's own is `offered`, `omitted` with the reason, or
+`planned`. Each item of an offered or planned group has an entry by its
+path: `offered` with the package's member that covers it, `omitted` with
+a reason that holds in Node.js, or `planned` with what the package would
+need, and the `digest` of the item when that decision was last reviewed.
+
+`npm run coverage` checks the file against the `interface.json` of
+exactly the core version the addon is built on, which Cargo downloads.
+`node scripts/coverage.ts <interface.json>`
+checks against another file, such as one from the core's development. It
+lists the planned entries, and fails when the core:
+
+- adds a group, or an item to an offered or planned group: the group or
+  item has no entry;
+- removes a group or an item: an entry names what no longer exists;
+- changes an item: its signature, its kind, its group, the systems it
+  exists on, or its behaviour, which the core marks by raising the
+  item's revision. The entry's digest is then not the item's.
+
+After taking a core release whose check fails:
+
+1. Read what changed: the core's changelog, and the item in
+   `interface.json` and in the core's documentation.
+2. Decide each item. Adapt the package where the change reaches it, or
+   write why not. Give a new item its entry; delete the entry of an item
+   that is gone, and any part of the package that served only it.
+3. Write the item's new digest with
+   `node scripts/coverage.ts <interface.json> --accept <path>...`, which
+   takes the digest from the core's file. It writes only entries that
+   already hold a decision, and refuses the rest. Name each item you
+   reviewed: no command accepts every item at once, since each digest
+   stands for a review.
+4. Run `npm run check`, and commit the decisions with the changes they
+   need.
+
+A group omitted as a whole, such as the blocking interface, needs no
+entries for its items. When a group's decision changes, its items gain or
+lose their entries with it.
+
+## The traced proof
+
+```sh
+npm run proof           # every scenario
+npm run proof onion     # the scenarios whose names contain "onion"
+```
+
+The proof shows at run time that a Node.js program using the package
+reaches nothing outside Tor. It needs Docker and the network, and it is
+the one check that reaches the live Tor network: CI runs it nightly, on
+demand and before every release, and `npm run check` never does. It runs
+in a Linux container (`proof/Dockerfile`), with the checkout mounted
+read-only: the addon and the package are built, packed with `npm pack`,
+and installed into a scratch project as npm installs them, the addon in
+its platform package. Each scenario in `proof/scenarios.ts` is a program
+in `proof/programs/` that uses the package as an application does, run
+under `strace` with its own home, cache and temporary folders, and proxy
+settings that lead nowhere. A scenario fails on:
+
+- a connection to a public address that is not a Tor relay, to a private
+  address it did not name, or to the proxy its environment names;
+- a socket that is not TCP, a raw, packet or ICMP socket, or a datagram;
+- reading the resolver's files, or connecting to a resolver's or nscd's
+  socket, or to port 53 anywhere but a relay;
+- reading a file of the user database more than once;
+- binding a socket to a public address, to every interface, or to a
+  private address it did not name, and listening on anything but a bound
+  private address;
+- an `io_uring` instance, whose operations `strace` cannot see;
+- starting a program;
+- a call or a line the reader cannot parse, a stream socket that is not
+  TCP, or an open whose path the record does not show, none of which is
+  ever taken for harmless;
+- a file left in its home, cache or temporary folder, or in `/dev/shm`,
+  other than the kept state of a session that keeps one, or a folder
+  there it cannot read;
+- the program not printing that it passed, or connecting to no relay but
+  ones that refused it at once.
+
+A relay is one the Tor Project's Onionoo service lists, or one of the
+relays the client may reach before it has a directory, which Underneath
+gives. The reader of the record is `proof/trace.ts`, and its tests in
+`test/trace.test.ts` run offline with the others. The few calls Node.js
+makes on its own that the rules would otherwise catch are allowed there,
+each with its reason; the `idle` scenario, which loads the package and
+connects nowhere, shows them.
+
+What the record shows is where each socket of the program tried to
+connect, bind and send, and the proof is as strong as that:
+
+- A connection to an address that is also a relay's, at a relay's
+  port, cannot be told apart from the Tor client's own, and passes; so
+  would a name the program reaches through Tor that resolves to a
+  relay's address and port. A scenario that names a public address it
+  reaches through Tor fails if that address is a relay's.
+- That a scenario used Tor rests on its program, which checks what it
+  reached through Tor, such as a page or a peer's reply, before it
+  prints that it passed. The record adds only that the client connected
+  to a relay without being refused at once.
+- The reader follows every thread and process (`strace -f`), keeps the
+  descriptors of each process apart, and fails on what it cannot read.
+  Unix sockets the program binds or listens on are not checked, since
+  the network cannot reach them. Node.js's own calls at startup are
+  allowed by removing their first occurrence in each record, not by
+  comparing with a separate run.
+- The folders inspected are the scenario's home, cache and temporary
+  folders, and the new names at the top of `/dev/shm`.
+
+## Tests
+
+The tests cover this package's surface: the loader, the addon's interface,
+and everything the TypeScript layer adds. Underneath's own guarantees are
+proved and tested in Underneath's repository, and are not repeated here.
+They run on every platform the package ships for.
+
+## Rules
+
+- **Nothing leaves outside Tor.** The package opens no socket and looks up
+  no name itself. Every connection goes through Underneath. The source
+  may import `node:net`, `node:dgram`, `node:dns` and `node:dns/promises`
+  for their types only, and never load them dynamically, which lint
+  enforces. The one exception is `src/ip.ts`, which takes `isIP`,
+  `isIPv4` and `isIPv6` from `node:net`: they parse a string and reach
+  nothing.
+- **Node's networking is never changed** unless the application asks.
+- **Node's conventions only.** No Rust name, type or error text reaches a
+  user.
+- **No `unsafe` of our own** in `native/`: only what napi-rs generates.
+- **One copy, ES modules only,** which CommonJS loads through
+  `require(esm)`. No top-level `await`.
+- **Tests pass with no network.**
+
+## Commit messages
+
+The first line is `area: what the change does`, in the imperative,
+lowercase after the colon, with no full stop and within about 72
+characters. The body says why, where the first line does not.
+
+The areas are `native`, `loader`, `net`, `dgram`, `tls`, `http`, `dns`,
+`fetch`, `onion`, `session`, `testing`, `docs`, `tests`, `ci` and `deps`. A change to the
+whole package, such as a release, names none: `Release 0.1.0`.
+
+## Versions
+
+The package's version is its own. It follows
+[Semantic Versioning](https://semver.org/) for the package's interface,
+and Underneath's version does not set it. Every release is numbered by
+these rules alone.
+
+**What counts as breaking.** The interface is the exports of the
+package's entry points, the ones `package.json` lists under `exports`,
+and the types reachable from them, together with the behaviour the guide
+and the reference document. `api/report.md` records more than that, such
+as the addon's interface and internal helpers; the rest is recorded only
+to catch drift, and changing it breaks nothing. A release breaks it when it:
+
+- removes or renames an export, a member, an option, an event or an
+  error code;
+- narrows a type the package accepts, or widens one it returns;
+- changes a default or a documented behaviour;
+- drops a supported Node.js line or platform.
+
+Anything else breaks nothing: fixes, additions, and a new release of
+Underneath that leaves the interface as it was.
+
+**Which number rises.**
+
+| The release                                | Before 1.0            | From 1.0              |
+| ------------------------------------------ | --------------------- | --------------------- |
+| breaks the interface                       | minor (0.1.4 → 0.2.0) | major (1.4.2 → 2.0.0) |
+| adds to it                                 | patch (0.1.4 → 0.1.5) | minor (1.4.2 → 1.5.0) |
+| only fixes, or only takes a new Underneath | patch                 | patch                 |
+
+The rules apply in the same way whatever the change comes from. When
+Underneath releases a new version, the package takes it in its next
+release, and that release is numbered by what it changes here: a new
+major or minor of Underneath whose changes the package absorbs is a
+patch here, and a patch of Underneath that forces a change in the
+interface is a breaking release here. A security fix in Underneath is
+released here as a patch at once, with nothing else waiting on it.
+
+**The core is always named.** Each release states the exact version of
+Underneath its addon is built on:
+
+- `package.json` names it under `underneath.core`, and `native/Cargo.toml`
+  requires exactly that version; a test holds the two to `native/Cargo.lock`;
+- `version.core` reports it at run time, and `npm view underneath@<version>
+underneath.core` shows it before installing;
+- its `CHANGELOG.md` entry opens with "Built on Underneath X.Y.Z.", and the
+  release gate (`scripts/release-check.ts`) refuses a release whose entry
+  names any other version;
+- the GitHub release's title names it.
+
+**The platform packages** carry the package's version exactly, since
+each one's addon holds this package's own code as well as Underneath's;
+`underneath` requires them at that version, and the release gate checks
+it.
+
+## Licence
+
+By contributing, you agree that your contributions are licensed under
+the MIT licence, as the project is.

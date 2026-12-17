@@ -1,0 +1,435 @@
+# Releases Underneath for Node.js when a version tag such as v0.1.0 is
+# pushed: checks the tag, runs every check and the traced proof on the
+# tagged commit, builds the addon for every platform, packs and checks every
+# package, publishes each platform package and then `underneath` to npm,
+# makes a GitHub release, and offers the API reference to the site.
+#
+# Publishing runs in the `release` environment, which only `v*` tags may
+# deploy to and the owner approves. It holds no token: npm trusts this
+# workflow in that environment through trusted publishing, and records the
+# provenance of each package. The job that publishes checks out nothing and
+# runs no code of the repository's or of its dependencies: it publishes the
+# packs that a job without that power made.
+name: release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions: {}
+
+concurrency:
+  # A release in progress is never cancelled.
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gate:
+    name: The tag can be released
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # to check out the repository and its history
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # No cache in a release: one poisoned by a branch would reach npm.
+          package-manager-cache: false
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: node scripts/release-check.ts "$GITHUB_REF_NAME"
+
+  ci:
+    name: CI
+    needs: gate
+    permissions:
+      contents: read # to check out the repository
+    uses: $/.github/workflows/ci.yml
+
+  # Programs that use the package as npm installs it reach nothing outside
+  # Tor, traced on the live network.
+  proof:
+    name: Proof
+    needs: gate
+    permissions:
+      contents: read # to check out the repository
+    uses: $/.github/workflows/proof.yml
+
+  # The addon for each platform, as the package of that platform ships it.
+  build-native:
+    name: build (${{ matrix.target }})
+    needs: gate
+    permissions:
+      contents: read # to check out the repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, runner: macos-26 }
+          - { target: x86_64-apple-darwin, runner: macos-26-intel }
+          - { target: x86_64-pc-windows-msvc, runner: windows-2025 }
+          - { target: aarch64-pc-windows-msvc, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # No cache in a release: one poisoned by a branch would reach npm.
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build:native
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: addon-${{ matrix.target }}
+          path: dist/native/*.node
+          if-no-files-found: error
+
+  # The addons for Linux with glibc, built against glibc 2.17 with napi-rs's
+  # cross toolchains, so they load on every Linux that Node.js's own builds
+  # run on; the step after the build refuses an addon that needs more.
+  build-glibc:
+    name: build (${{ matrix.target }})
+    needs: gate
+    permissions:
+      contents: read # to check out the repository
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - armv7-unknown-linux-gnueabihf
+          - powerpc64le-unknown-linux-gnu
+          - s390x-unknown-linux-gnu
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: rustup target add "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+      - run: npm ci
+      - run: >-
+          npx napi build --manifest-path native/Cargo.toml --platform --release
+          --target "$TARGET" --use-napi-cross --output-dir dist/native --no-js
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: The addon needs glibc 2.17 at most
+        shell: bash
+        run: |
+          # readelf reads the symbols of every architecture, as objdump does not.
+          needed=$(readelf --dyn-syms -W dist/native/*.node | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
+          if [ -z "$needed" ]; then
+            echo "the addon names no glibc version" >&2
+            exit 1
+          fi
+          echo "the addon needs glibc $needed"
+          if [ "$(printf '%s\n2.17\n' "$needed" | sort -V | tail -1)" != 2.17 ]; then
+            echo "the addon needs glibc $needed, newer than 2.17" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: addon-${{ matrix.target }}
+          path: dist/native/*.node
+          if-no-files-found: error
+
+  build-container:
+    name: build (${{ matrix.target }})
+    needs: gate
+    permissions:
+      contents: read # to check out the repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-26.04, image: musl }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-26.04-arm, image: musl }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag "underneath-node-$IMAGE" "ci/$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}
+      - run: |
+          mkdir -p out
+          docker run --rm --volume "$PWD:/src:ro" --volume "$PWD/out:/out" \
+            "underneath-node-$IMAGE" /src/ci/build.sh "$TARGET"
+        env:
+          IMAGE: ${{ matrix.image }}
+          TARGET: ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: addon-${{ matrix.target }}
+          path: out/*.node
+          if-no-files-found: error
+
+  # The API reference of this version, as the site will serve it at
+  # /node/api/<version>/, attached to the GitHub release.
+  reference:
+    name: Reference
+    needs: gate
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # to check out the repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # No cache in a release: one poisoned by a branch would reach npm.
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run docs
+      - run: tar -C dist/api -czf "reference-$GITHUB_REF_NAME.tar.gz" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference
+          path: reference-*.tar.gz
+          if-no-files-found: error
+
+  # Every package as npm will receive it, packed and checked before anything
+  # is published, with no power to publish: the build and the tools run
+  # here, and the job that publishes runs none of them.
+  pack:
+    name: Pack
+    needs: [gate, build-native, build-glibc, build-container]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read # to check out the tagged commit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # No cache in a release: one poisoned by a branch would reach npm.
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: addon-*
+          path: artifacts
+          merge-multiple: true
+      - run: npm ci
+      # Each addon into its platform's folder, with the licence and the
+      # licences of every crate the addon is built from.
+      - name: Put each addon in its package
+        shell: bash
+        run: |
+          for folder in npm/*/; do
+            file=$(node -p "require('./${folder}package.json').main")
+            cp "artifacts/$file" "$folder" || { echo "no $file was built" >&2; exit 1; }
+            cp LICENSE "$folder"
+            node scripts/licences.ts "$(basename "$folder")" "${folder}THIRD-PARTY-LICENCES.md"
+          done
+      - run: npm run build
+      # The platform packages, published first, as the root's optional
+      # dependencies at exactly this version; then the manifest that is
+      # published is checked again.
+      - run: npm run add-platforms
+      - run: node scripts/release-check.ts --final "$GITHUB_REF_NAME"
+      - name: Pack every package
+        shell: bash
+        run: |
+          mkdir packs
+          for folder in npm/*/; do
+            (cd "$folder" && npm pack --ignore-scripts --pack-destination ../../packs)
+          done
+          npm pack --ignore-scripts --pack-destination packs
+          ls -l packs
+      - run: node scripts/release-notes.ts "$GITHUB_REF_NAME" > notes.md
+      # The release's title names the core it ships, as the changelog does.
+      - run: node scripts/release-notes.ts --title "$GITHUB_REF_NAME" > title.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packs
+          path: |
+            packs/*.tgz
+            notes.md
+            title.txt
+          if-no-files-found: error
+
+  # Publishes what `pack` made, and runs nothing of the repository's.
+  publish:
+    name: Publish to npm
+    needs: [gate, ci, proof, pack, reference]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      id-token: write # for trusted publishing: npm checks the workflow's identity
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packs
+      # The platform packages first, so the root's optional dependencies
+      # resolve the moment it is published. A package already on npm at
+      # this version, from a run that failed part way, is skipped if it is
+      # the same pack, so the release can be run again; npm never takes a
+      # version twice.
+      - name: Publish
+        shell: bash
+        run: |
+          # Each pack is named by a path that starts with ./, which npm
+          # reads as a file: `packs/x.tgz` would be a GitHub repository.
+          publish() {
+            local pack=$1 name version integrity published
+            case $pack in ./*) ;; *) echo "not a path: $pack" >&2; return 1 ;; esac
+            name=$(tar -xOzf "$pack" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
+            version=$(tar -xOzf "$pack" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')
+            integrity="sha512-$(openssl dgst -sha512 -binary "$pack" | base64 -w0)"
+            if published=$(npm view "$name@$version" dist.integrity 2>/dev/null) && [ -n "$published" ]; then
+              if [ "$published" = "$integrity" ]; then
+                echo "$name@$version is on npm already, the same pack"
+                return 0
+              fi
+              echo "$name@$version is on npm already, and differs from this pack" >&2
+              return 1
+            fi
+            npm publish "$pack" --access public --ignore-scripts
+          }
+          for pack in ./packs/veiledproject-underneath-*.tgz; do
+            publish "$pack"
+          done
+          publish ./packs/underneath-[0-9]*.tgz
+
+  github-release:
+    name: GitHub release
+    needs: [publish, reference]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # to create the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reference
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packs
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$(cat title.txt)" \
+            --notes-file notes.md "reference-$GITHUB_REF_NAME.tar.gz"
+
+  # Offers the reference to underneath.dev: a pull request on underneath-site
+  # that adds static/node/api/<version>/. The owner reviews and merges it,
+  # and the merge deploys the site, so nothing from this repository reaches
+  # the site unreviewed.
+  site:
+    name: Offer the reference to the site
+    needs: [publish, reference]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    # Only release tags may use the environment. It holds the private key
+    # of the organisation's app, and nothing else; the app's client ID is a
+    # variable of it.
+    environment: site
+    permissions: {}
+    env:
+      HAS_KEY: ${{ secrets.SITE_APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: No key, no pull request
+        if: env.HAS_KEY != 'true'
+        run: echo "::warning::The site environment holds no app key; offer the reference by hand."
+      # A token that lasts an hour, for the site's repository alone, with
+      # the power to push a branch and open a pull request, revoked when the
+      # job ends.
+      - name: A token for the site
+        id: token
+        if: env.HAS_KEY == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SITE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SITE_APP_PRIVATE_KEY }}
+          owner: veiledproject
+          repositories: underneath-site
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.HAS_KEY == 'true'
+        with:
+          name: reference
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_KEY == 'true'
+        with:
+          repository: veiledproject/underneath-site
+          token: ${{ steps.token.outputs.token }}
+          path: site
+          persist-credentials: false
+      - name: Open the pull request
+        if: env.HAS_KEY == 'true'
+        working-directory: site
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          branch="api/node-$version"
+          folder="static/node/api/$version"
+          title="reference: add Underneath for Node.js $version"
+          body="The API reference of Underneath for Node.js $version, built by the release of $GITHUB_REF_NAME in $GITHUB_REPOSITORY (run $GITHUB_RUN_ID). Merging it serves it at /node/api/$version/."
+          # A run of the release again leaves the merged reference and its
+          # own pull request alone, and opens the pull request that a run
+          # which pushed the branch failed to open.
+          if [ -e "$folder" ]; then
+            echo "underneath-site has the reference of $version already"
+            exit 0
+          fi
+          if git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null; then
+            opened=$(gh pr list --repo veiledproject/underneath-site --head "$branch" --state all --json number --jq length)
+            if [ "$opened" = 0 ]; then
+              gh pr create --repo veiledproject/underneath-site --base main --head "$branch" \
+                --title "$title" --body "$body"
+            else
+              echo "underneath-site has the pull request of $version already"
+            fi
+            exit 0
+          fi
+          mkdir -p "$folder"
+          tar -xzf "../reference-$GITHUB_REF_NAME.tar.gz" -C "$folder"
+          bot="${APP_SLUG}[bot]"
+          id=$(gh api "users/$bot" --jq .id)
+          git config user.name "$bot"
+          git config user.email "$id+$bot@users.noreply.github.com"
+          git switch --create "$branch"
+          git add "$folder"
+          git commit --quiet --message "$title"
+          gh auth setup-git
+          git push origin "$branch"
+          gh pr create --repo veiledproject/underneath-site --base main --head "$branch" \
+            --title "$title" --body "$body"

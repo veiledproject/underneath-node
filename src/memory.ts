@@ -1,0 +1,2427 @@
+/**
+ * The addon's interface in memory, for the test session of
+ * `underneath/testing`: sessions, streams and listeners that behave as the
+ * addon's do, the gate's rules included, but never open a socket, look up a
+ * name or start Tor.
+ *
+ * Every module of the package reaches the Tor client only through the
+ * interface in `binding.ts`. A session that opens this implementation in
+ * place of the addon therefore runs `net`, `tls`, `http`, `fetch` and `dns`
+ * unchanged, with the same events and errors.
+ *
+ * @packageDocumentation
+ */
+
+import { createHash, randomBytes } from 'node:crypto';
+import { resolve } from 'node:path';
+
+import type {
+  NativeAddress,
+  NativeCallback,
+  NativeDatagram,
+  NativeClientKey,
+  NativeEvent,
+  NativeListener,
+  NativeListenerAddress,
+  NativeOnionKey,
+  NativeOnionOptions,
+  NativeScope,
+  NativeSession,
+  NativeSessionOptions,
+  NativeStream,
+  NativeUdpSocket,
+} from './binding.ts';
+import { binding } from './binding.ts';
+import { isIP } from './ip.ts';
+import type { Exposure } from './session.ts';
+
+/** A failure a test session produces on demand, in place of what the Tor network or the destination would do. */
+export type Fault =
+  | {
+      /** The destination, or the exit relay, refuses the connection: `ECONNREFUSED`. */
+      kind: 'refused';
+    }
+  | {
+      /** The exit relay cannot resolve the name: `ENOTFOUND`. */
+      kind: 'notFound';
+    }
+  | {
+      /** The connection or lookup times out: `ETIMEDOUT`. */
+      kind: 'timeout';
+      /** Milliseconds before it does. Default: `0`. */
+      after?: number;
+    }
+  | {
+      /** The connection opens, then is reset: `ECONNRESET` on the client's next read. */
+      kind: 'reset';
+      /**
+       * Bytes the client reads before the reset, a whole number, which
+       * comes at the end of the stream if it ends sooner. Default: `0`.
+       */
+      afterBytes?: number;
+    }
+  | {
+      /** The Tor network cannot be reached: `ERR_UNDERNEATH_TOR_UNREACHABLE`. */
+      kind: 'torUnreachable';
+    }
+  | {
+      /** The session's gate refuses: `ERR_UNDERNEATH_REFUSED`. */
+      kind: 'gate';
+      /** What the gate refuses, which the error names. */
+      exposure: Exposure;
+    }
+  | {
+      /** The connection or lookup goes ahead, late. */
+      kind: 'latency';
+      /** Milliseconds it waits. */
+      ms: number;
+    };
+
+/** Where a route hands the server's end of each connection it gets. */
+export type Deliver = (end: MemoryStream, onion: boolean) => void;
+
+/** How the test session's connection to the Tor network goes. */
+export interface Bootstrap {
+  /** Milliseconds it takes. */
+  delay: number;
+  /** Whether it fails, with `ERR_UNDERNEATH_TOR_UNREACHABLE`. */
+  fails: boolean;
+}
+
+// The addon carries a failure's code before this character in the message;
+// `errors.ts` splits it off, and does the same with these.
+const SEPARATOR = '\u001f';
+
+/** The most one read returns, as in the addon. */
+const MOST_READ = 64 * 1024;
+
+/** The most one direction holds before a write waits for the reader. */
+const MOST_QUEUED = 128 * 1024;
+
+/** The kinds of event that concern the whole session, not one handle. */
+const SESSION_WIDE = new Set([
+  'starting',
+  'ready',
+  'stateDiscarded',
+  'stateNotKept',
+  'online',
+  'offline',
+  'outdated',
+  'obsolete',
+]);
+
+/** The onion keys test sessions keep, by session name and label, for the process. */
+const KEPT = new Map<string, NativeOnionKey>();
+
+/** The most clients one onion address can admit, as in the core. */
+const MAX_CLIENTS = 160;
+
+/** Returns an onion address in lower case, with `.onion`. */
+function onionHost(address: string): string {
+  const lower = address.toLowerCase();
+  return lower.endsWith('.onion') ? lower : `${lower}.onion`;
+}
+
+/**
+ * Returns the introduction defences `options` asks for, as one comparable
+ * value: as in the addon, a rate counts only with its burst.
+ */
+function defencesOf(options: NativeOnionOptions): string {
+  const { introductionRate: rate, introductionBurst: burst, introductionPoints: points } = options;
+  return JSON.stringify([
+    rate === undefined || burst === undefined ? null : [rate, burst],
+    points ?? null,
+  ]);
+}
+
+/** Returns the set of public keys, as hex, that `clients` holds. */
+function admitted(clients: readonly Buffer[]): Set<string> {
+  return new Set(clients.map((client) => client.toString('hex')));
+}
+
+/** Returns a failure in the addon's form: the code, then the message. */
+function failure(code: string, message: string): Error {
+  return new Error(`${code}${SEPARATOR}${message}`);
+}
+
+/** The descriptions the core gives exposures in its refusals. */
+const DESCRIPTIONS: Readonly<Record<Exposure, string>> = {
+  loopback: 'a direct connection to this machine',
+  localNetwork: 'a direct connection to the local network',
+  unixSocket: 'a Unix socket',
+  namedPipe: 'a named pipe',
+  pluggableTransport: 'a pluggable transport, a program that reaches the network itself',
+};
+
+function refusal(exposure: Exposure, to: string): Error {
+  return failure(
+    `ERR_UNDERNEATH_REFUSED:${exposure}`,
+    `refused ${DESCRIPTIONS[exposure]}, to ${to}`,
+  );
+}
+
+function closed(): Error {
+  return failure('ERR_UNDERNEATH_CLOSED', 'the session is closed');
+}
+
+function torUnreachable(): Error {
+  return failure('ERR_UNDERNEATH_TOR_UNREACHABLE', 'could not reach the Tor network');
+}
+
+function notFound(): Error {
+  return failure('ENOTFOUND', 'the name does not exist');
+}
+
+/** Returns the core's error for what Tor cannot do, naming it. */
+function unsupported(what: string): Error {
+  return failure('ERR_UNDERNEATH_UNSUPPORTED', `${what} cannot be done through Tor`);
+}
+
+function connectionRefused(): Error {
+  return failure('ECONNREFUSED', 'the connection was refused');
+}
+
+/** Waits `ms` milliseconds, or one turn of the event loop for none. */
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (ms > 0) {
+      setTimeout(resolve, ms);
+    } else {
+      setImmediate(resolve);
+    }
+  });
+}
+
+// What keeps the event loop alive while a referenced stream or listener is
+// open, as the addon's thread-safe functions do: one timer for them all.
+let holds = 0;
+let keeper: NodeJS.Timeout | undefined;
+
+/** Keeps the event loop alive while something it stands for is open and referenced. */
+class Hold {
+  #active = false;
+  #referenced = true;
+  #held = false;
+
+  set active(active: boolean) {
+    this.#active = active;
+    this.#sync();
+  }
+
+  set referenced(referenced: boolean) {
+    this.#referenced = referenced;
+    this.#sync();
+  }
+
+  #sync(): void {
+    const wanted = this.#active && this.#referenced;
+    if (wanted && !this.#held) {
+      this.#held = true;
+      holds += 1;
+      if (holds === 1) {
+        keeper = setInterval(() => undefined, 2 ** 30);
+      }
+    } else if (!wanted && this.#held) {
+      this.#held = false;
+      holds -= 1;
+      if (holds === 0) {
+        clearInterval(keeper);
+        keeper = undefined;
+      }
+    }
+  }
+}
+
+/** One direction of a stream: what was written and not yet read. */
+class Pipe {
+  chunks: Buffer[] = [];
+  queued = 0;
+  /** The writer shut its side down. */
+  ended = false;
+  /** Writers waiting for the reader to make room. */
+  waiting: (() => void)[] = [];
+
+  take(most: number): Buffer {
+    const first = this.chunks[0] ?? Buffer.alloc(0);
+    let chunk: Buffer;
+    if (first.length <= most) {
+      this.chunks.shift();
+      chunk = first;
+    } else {
+      chunk = first.subarray(0, most);
+      this.chunks[0] = first.subarray(most);
+    }
+    this.queued -= chunk.length;
+    return chunk;
+  }
+
+  clear(): void {
+    this.chunks = [];
+    this.queued = 0;
+  }
+
+  wake(all: boolean): void {
+    if (all || this.queued <= MOST_QUEUED) {
+      const waiting = this.waiting;
+      this.waiting = [];
+      for (const resume of waiting) {
+        resume();
+      }
+    }
+  }
+}
+
+/**
+ * One end of a stream in memory, with the addon's `NativeStream` interface:
+ * a chunk for each `want`, `null` at the end, writes that wait while the
+ * other end has not read, and errors in the addon's form.
+ */
+export class MemoryStream implements NativeStream {
+  readonly peer: NativeAddress | null;
+  readonly local: NativeAddress | null;
+  /** Whether the stream runs through Tor, which ends it when the session ends. */
+  viaTor = false;
+  #in: Pipe;
+  #out: Pipe;
+  #other: MemoryStream | undefined;
+  #sink: NativeCallback<Buffer | null> | undefined;
+  #wanted = 0;
+  #scheduled = false;
+  #finished = false;
+  #destroyed = false;
+  #writeEnded = false;
+  /**
+   * Whether the stream stands for one through Tor, which cannot close one
+   * direction: a shutdown then tells the other end nothing.
+   */
+  #tor = false;
+  /** The other end is gone: what this end writes goes nowhere. */
+  #severed = false;
+  #resetAt: number | undefined;
+  #read = 0;
+  #writeFailure: (() => Error) | undefined;
+  #hold = new Hold();
+  #gone: (() => void) | undefined;
+
+  private constructor(
+    inbound: Pipe,
+    outbound: Pipe,
+    peer: NativeAddress | null,
+    local: NativeAddress | null,
+  ) {
+    this.#in = inbound;
+    this.#out = outbound;
+    this.peer = peer;
+    this.local = local;
+  }
+
+  /** Returns the two ends of a new stream, each with its own addresses. */
+  static pair(
+    client: { peer: NativeAddress | null; local: NativeAddress | null },
+    server: { peer: NativeAddress | null; local: NativeAddress | null },
+    tor: { client: boolean; server: boolean },
+    gone: (end: MemoryStream) => void,
+  ): [MemoryStream, MemoryStream] {
+    const up = new Pipe();
+    const down = new Pipe();
+    const near = new MemoryStream(down, up, client.peer, client.local);
+    const far = new MemoryStream(up, down, server.peer, server.local);
+    near.#other = far;
+    far.#other = near;
+    near.#tor = tor.client;
+    far.#tor = tor.server;
+    near.viaTor = tor.client;
+    far.viaTor = tor.client;
+    near.#gone = () => {
+      gone(near);
+    };
+    far.#gone = () => {
+      gone(far);
+    };
+    return [near, far];
+  }
+
+  /** Starts reading: from now on each `want` hands one chunk to `sink`. Called once. */
+  start(sink: NativeCallback<Buffer | null>): void {
+    if (this.#sink !== undefined || this.#destroyed) {
+      return;
+    }
+    this.#sink = sink;
+    this.#hold.active = true;
+    this.#schedule();
+  }
+
+  /** Asks for one more chunk. */
+  want(): void {
+    if (this.#destroyed || this.#finished) {
+      return;
+    }
+    this.#wanted += 1;
+    this.#schedule();
+  }
+
+  /** Writes all of `data`, waiting while the other end has too much unread. */
+  async write(data: Buffer): Promise<void> {
+    await Promise.resolve();
+    if (this.#destroyed || this.#writeEnded) {
+      throw failure('EPIPE', 'broken pipe');
+    }
+    if (this.#writeFailure !== undefined) {
+      throw this.#writeFailure();
+    }
+    const other = this.#other;
+    if (data.length === 0 || other === undefined || this.#cut(other)) {
+      return;
+    }
+    this.#out.chunks.push(Buffer.from(data));
+    this.#out.queued += data.length;
+    other.#schedule();
+    while (this.#out.queued > MOST_QUEUED && this.#flowing(other)) {
+      await new Promise<void>((resolve) => this.#out.waiting.push(resolve));
+    }
+  }
+
+  /** Ends the writing side: the other end reads what was written, then the end. */
+  async shutdown(): Promise<void> {
+    await Promise.resolve();
+    if (this.#destroyed || this.#writeEnded) {
+      return;
+    }
+    this.#writeEnded = true;
+    if (this.#tor) {
+      // As through Tor: what was written is sent, and the other end learns
+      // of the end only when this end is destroyed.
+      return;
+    }
+    this.#out.ended = true;
+    this.#wakeOther();
+  }
+
+  /** Ends this end at once: no more reads, writes or callbacks. */
+  destroy(): void {
+    if (this.#destroyed) {
+      return;
+    }
+    this.#destroyed = true;
+    this.#finished = true;
+    this.#sink = undefined;
+    this.#hold.active = false;
+    // The other end reads what was sent, then the end, as after a close.
+    this.#out.ended = true;
+    this.#in.clear();
+    this.#in.wake(true);
+    this.#out.wake(true);
+    this.#wakeOther();
+    this.#gone?.();
+  }
+
+  /** Keeps the event loop alive while the stream is open. */
+  ref(): void {
+    this.#hold.referenced = true;
+  }
+
+  /** Lets the event loop end while the stream is open. */
+  unref(): void {
+    this.#hold.referenced = false;
+  }
+
+  /** Resets the stream once this end has read `bytes` more. */
+  resetAfter(bytes: number): void {
+    this.#resetAt = this.#read + bytes;
+  }
+
+  /** Ends the stream in both directions, as when the session closes. */
+  sever(): void {
+    if (this.#destroyed) {
+      return;
+    }
+    this.#severed = true;
+    // Nothing of a closed session keeps the process running, even an end
+    // that is never read again.
+    this.#hold.active = false;
+    this.#in.ended = true;
+    this.#out.ended = true;
+    this.#out.wake(true);
+    this.#schedule();
+    this.#wakeOther();
+  }
+
+  #wakeOther(): void {
+    const other = this.#other;
+    if (other !== undefined) {
+      other.#schedule();
+    }
+  }
+
+  #flowing(other: MemoryStream): boolean {
+    return !this.#destroyed && !this.#cut(other);
+  }
+
+  #cut(other: MemoryStream): boolean {
+    return other.#destroyed || other.#severed || this.#severed;
+  }
+
+  #schedule(): void {
+    if (this.#scheduled || this.#destroyed) {
+      return;
+    }
+    this.#scheduled = true;
+    setImmediate(() => {
+      this.#scheduled = false;
+      this.#pump();
+    });
+  }
+
+  #pump(): void {
+    while (this.#wanted > 0 && !this.#finished && !this.#destroyed) {
+      const sink = this.#sink;
+      if (sink === undefined) {
+        return;
+      }
+      const resetAt = this.#resetAt;
+      if (resetAt !== undefined && this.#read >= resetAt) {
+        this.#reset(sink);
+      } else if (this.#in.queued > 0) {
+        const most = resetAt === undefined ? MOST_READ : Math.min(MOST_READ, resetAt - this.#read);
+        const chunk = this.#in.take(most);
+        this.#read += chunk.length;
+        this.#wanted -= 1;
+        this.#in.wake(false);
+        sink(null, chunk);
+      } else if (this.#in.ended) {
+        if (resetAt === undefined) {
+          this.#finished = true;
+          this.#wanted = 0;
+          sink(null, null);
+        } else {
+          this.#reset(sink);
+        }
+      } else {
+        return;
+      }
+    }
+  }
+
+  #reset(sink: NativeCallback<Buffer | null>): void {
+    const reset = (): Error => failure('ECONNRESET', 'the connection through Tor was reset');
+    this.#finished = true;
+    this.#wanted = 0;
+    this.#writeFailure = reset;
+    this.#severed = true;
+    this.#out.ended = true;
+    this.#out.wake(true);
+    this.#wakeOther();
+    sink(reset(), null);
+  }
+}
+
+/**
+ * A listener in memory, with the addon's `NativeListener` interface: each
+ * connection made to it in the same test session is handed to its sink.
+ */
+export class MemoryListener implements NativeListener {
+  readonly address: NativeListenerAddress;
+  /** Whether a client's socket gets its circuit's address. */
+  readonly circuits: boolean;
+  #sink: NativeCallback<NativeStream> | undefined;
+  #pending: MemoryStream[] = [];
+  #closed = false;
+  #hold = new Hold();
+  #published: () => Promise<void>;
+  #gone: () => void;
+
+  /** Creates a listener at `address`; `published` stands for publication, `gone` is called on close. */
+  constructor(
+    address: NativeListenerAddress,
+    circuits: boolean,
+    published: () => Promise<void>,
+    gone: () => void,
+  ) {
+    this.address = address;
+    this.circuits = circuits;
+    this.#published = published;
+    this.#gone = gone;
+  }
+
+  /** Starts accepting: each connection goes to `sink`. Called once. */
+  start(sink: NativeCallback<NativeStream>): void {
+    if (this.#sink !== undefined || this.#closed) {
+      return;
+    }
+    this.#sink = sink;
+    this.#hold.active = true;
+    const pending = this.#pending;
+    this.#pending = [];
+    for (const end of pending) {
+      this.#deliver(end);
+    }
+  }
+
+  /** Hands `end` to the listener; returns `false` if it is closed. */
+  offer(end: MemoryStream): boolean {
+    if (this.#closed) {
+      return false;
+    }
+    if (this.#sink === undefined) {
+      this.#pending.push(end);
+    } else {
+      this.#deliver(end);
+    }
+    return true;
+  }
+
+  #deliver(end: MemoryStream): void {
+    setImmediate(() => {
+      const sink = this.#sink;
+      if (sink === undefined) {
+        end.destroy();
+      } else {
+        sink(null, end);
+      }
+    });
+  }
+
+  /** Waits until an onion address is published; resolves at once for any other. */
+  reachable(): Promise<void> {
+    return this.#published();
+  }
+
+  /** Stops listening; connections not yet accepted are closed. */
+  async close(): Promise<void> {
+    if (this.#closed) {
+      return;
+    }
+    this.#closed = true;
+    this.#sink = undefined;
+    this.#hold.active = false;
+    for (const end of this.#pending) {
+      end.destroy();
+    }
+    this.#pending = [];
+    this.#gone();
+    await Promise.resolve();
+  }
+
+  /** Keeps the event loop alive while the listener listens. */
+  ref(): void {
+    this.#hold.referenced = true;
+  }
+
+  /** Lets the event loop end while the listener listens. */
+  unref(): void {
+    this.#hold.referenced = false;
+  }
+}
+
+/** Where a datagram goes once its address is settled, and what reaching it exposes. */
+export interface DatagramDestination {
+  address: string;
+  port: number;
+  exposure: 'loopback' | 'localNetwork';
+}
+
+/** What a datagram socket in memory asks of its session. */
+interface DatagramWorld {
+  /** Settles `host` and `port` as a destination of `family`, or throws as the core does. */
+  destination(host: string, port: number, family: number): DatagramDestination;
+  /** Returns the addresses of `family` that `host` names, to be tried in turn. */
+  candidates(host: string, family: number): string[];
+  /** Reports an exposure the gate admitted. */
+  report(exposure: Exposure, to: string): void;
+  /** Passes a socket bound again at `address` through the gate, or throws its refusal. */
+  rebind(address: NativeAddress): void;
+  /** Returns the socket bound at `at`, an address and port. */
+  bound(at: string): MemoryUdpSocket | undefined;
+  /** Called when the socket closes. */
+  gone(): void;
+}
+
+/**
+ * The most hosts a datagram socket remembers having sent to, as in the
+ * core, which is also the most new hosts it reports at once; one more may
+ * be reported each second.
+ */
+const DATAGRAM_HOSTS = 256;
+
+/** The most datagrams a socket holds before it starts receiving; more are dropped, as a full system buffer drops them. */
+const MOST_PENDING = 256;
+
+/** The largest datagram UDP carries. */
+const MOST_DATAGRAM = 65_507;
+
+/**
+ * A datagram socket in memory, with the addon's `NativeUdpSocket`
+ * interface: datagrams go to the sockets of the same test session, and the
+ * gate admits and reports each destination as the core's does.
+ */
+export class MemoryUdpSocket implements NativeUdpSocket {
+  readonly address: NativeAddress;
+  #family: number;
+  #world: DatagramWorld;
+  #peer: NativeAddress | null = null;
+  #sink: NativeCallback<NativeDatagram> | undefined;
+  #pending: NativeDatagram[] = [];
+  #closed = false;
+  #hold = new Hold();
+  /** The hosts the gate admitted datagrams to, oldest first. */
+  #admitted: string[] = [];
+  /** How many new hosts may be reported now, and when that was last refilled. */
+  #reports = DATAGRAM_HOSTS;
+  #earned = Date.now();
+
+  /** Creates a socket bound at `address`, of `family`, 4 or 6. */
+  constructor(address: NativeAddress, family: number, world: DatagramWorld) {
+    this.address = address;
+    this.#family = family;
+    this.#world = world;
+  }
+
+  /** The peer of a connected socket. */
+  get peer(): NativeAddress | null {
+    return this.#peer;
+  }
+
+  /** Starts receiving: each datagram goes to `sink`. Called once. */
+  start(sink: NativeCallback<NativeDatagram>): void {
+    if (this.#sink !== undefined || this.#closed) {
+      return;
+    }
+    this.#sink = sink;
+    this.#hold.active = true;
+    const pending = this.#pending;
+    this.#pending = [];
+    for (const datagram of pending) {
+      this.#deliver(datagram);
+    }
+  }
+
+  /** Sends `data` to `host` and `port`, or to the peer of a connected socket. */
+  async send(data: Buffer, host?: string, port?: number): Promise<number> {
+    await Promise.resolve();
+    this.#check();
+    let to: { address: string; port: number };
+    if (host === undefined || port === undefined) {
+      const peer = this.#peer;
+      if (peer === null) {
+        throw failure('ENOTCONN', 'the socket is not connected');
+      }
+      to = peer;
+    } else {
+      const destination = this.#world.destination(host, port, this.#family);
+      this.remember(destination, true);
+      to = destination;
+    }
+    if (data.length > MOST_DATAGRAM) {
+      throw failure('EMSGSIZE', 'the datagram is too long');
+    }
+    const target = this.#world.bound(endpoint(to.address, to.port));
+    target?.receive(Buffer.from(data), this.address);
+    return data.length;
+  }
+
+  /** Connects the socket to `host` and `port`. */
+  async connect(host: string, port: number): Promise<NativeAddress> {
+    await Promise.resolve();
+    this.#check();
+    // As in the core, each address of a name is tried until one is admitted.
+    let last = failure('EINVAL', 'could not resolve to any address');
+    for (const candidate of this.#world.candidates(host, this.#family)) {
+      try {
+        const to = this.#world.destination(candidate, port, this.#family);
+        this.remember(to, true);
+        this.#peer = { address: to.address, family: familyOf(to.address), port: to.port };
+        return this.#peer;
+      } catch (error) {
+        last = error as Error;
+      }
+    }
+    throw last;
+  }
+
+  /**
+   * Disconnects the socket from its peer. The addon binds another socket to
+   * the same address in its place, which the gate admits again and which
+   * remembers no host, so this does the same.
+   */
+  async disconnect(): Promise<void> {
+    await Promise.resolve();
+    this.#check();
+    this.#world.rebind(this.address);
+    this.#peer = null;
+    this.#admitted = [];
+  }
+
+  /** Accepts a TTL, which nothing in memory counts down. */
+  setTtl(ttl: number): void {
+    this.#check();
+    if (!Number.isInteger(ttl) || ttl < 1 || ttl > 255) {
+      throw failure('EINVAL', 'invalid argument');
+    }
+  }
+
+  /**
+   * Remembers that the gate admitted `to`'s host, whatever the port, and
+   * reports `to` the first time, as the core does.
+   */
+  remember(to: DatagramDestination, report: boolean): void {
+    const host = endpoint(to.address, 0);
+    const at = this.#admitted.indexOf(host);
+    if (at >= 0) {
+      this.#admitted.splice(at, 1);
+    } else if (report && this.#spend()) {
+      this.#world.report(to.exposure, endpoint(to.address, to.port));
+    }
+    this.#admitted.push(host);
+    if (this.#admitted.length > DATAGRAM_HOSTS) {
+      this.#admitted.shift();
+    }
+  }
+
+  /** Takes one report of a new host from the budget, refilled at one a second; `false` once it is spent. */
+  #spend(): boolean {
+    const now = Date.now();
+    const earned = Math.floor((now - this.#earned) / 1000);
+    if (earned > 0) {
+      this.#reports = Math.min(DATAGRAM_HOSTS, this.#reports + earned);
+      this.#earned = now;
+    }
+    if (this.#reports === 0) {
+      return false;
+    }
+    this.#reports -= 1;
+    return true;
+  }
+
+  /** Takes a datagram from `from`, unless the socket is connected to another peer. */
+  receive(data: Buffer, from: NativeAddress): void {
+    const peer = this.#peer;
+    if (
+      this.#closed ||
+      (peer !== null && (peer.address !== from.address || peer.port !== from.port))
+    ) {
+      return;
+    }
+    const datagram = { data, address: from.address, family: from.family, port: from.port };
+    if (this.#sink === undefined) {
+      if (this.#pending.length < MOST_PENDING) {
+        this.#pending.push(datagram);
+      }
+    } else {
+      this.#deliver(datagram);
+    }
+  }
+
+  #deliver(datagram: NativeDatagram): void {
+    setImmediate(() => {
+      this.#sink?.(null, datagram);
+    });
+  }
+
+  #check(): void {
+    if (this.#closed) {
+      throw failure('ERR_SOCKET_DGRAM_NOT_RUNNING', 'Not running');
+    }
+  }
+
+  /** Closes the socket. */
+  close(): void {
+    if (this.#closed) {
+      return;
+    }
+    this.#closed = true;
+    this.#sink = undefined;
+    this.#pending = [];
+    this.#hold.active = false;
+    this.#world.gone();
+  }
+
+  /** Keeps the event loop alive while the socket is open. */
+  ref(): void {
+    this.#hold.referenced = true;
+  }
+
+  /** Lets the event loop end while the socket is open. */
+  unref(): void {
+    this.#hold.referenced = false;
+  }
+}
+
+/** A host as the session matches it: lower case, without brackets or a final dot. */
+export function hostKey(host: string): string {
+  let name = host.toLowerCase();
+  if (name.startsWith('[') && name.endsWith(']')) {
+    name = name.slice(1, -1);
+  }
+  if (isIP(name) === 6) {
+    return canonicalV6(name);
+  }
+  return name.endsWith('.') ? name.slice(0, -1) : name;
+}
+
+/** Returns an IPv6 address in its shortest form, as the core writes it. */
+function canonicalV6(address: string): string {
+  const at = address.indexOf('%');
+  const bare = at < 0 ? address : address.slice(0, at);
+  return new URL(`http://[${bare}]/`).hostname.slice(1, -1);
+}
+
+/** Returns an address and port as the core writes them: `[::1]:80` for IPv6. */
+export function endpoint(host: string, port: number): string {
+  return isIP(host) === 6 ? `[${host}]:${String(port)}` : `${host}:${String(port)}`;
+}
+
+/** Returns an IPv4 address that an IPv6 one maps (`::ffff:a.b.c.d`), or the address as it is. */
+function canonical(address: string): string {
+  if (isIP(address) !== 6) {
+    return address;
+  }
+  const v6 = canonicalV6(address);
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v6);
+  if (mapped?.[1] !== undefined) {
+    return mapped[1];
+  }
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v6);
+  if (hex?.[1] !== undefined && hex[2] !== undefined) {
+    const high = parseInt(hex[1], 16);
+    const low = parseInt(hex[2], 16);
+    return [high >> 8, high & 255, low >> 8, low & 255].join('.');
+  }
+  return v6;
+}
+
+/**
+ * Returns the exposure of a direct connection to `address`, or `undefined`
+ * for one that goes through Tor, by the core's zones: loopback; RFC 1918,
+ * link-local and IPv6 unique local addresses; everything else.
+ */
+export function zoneOf(address: string): 'loopback' | 'localNetwork' | undefined {
+  const ip = canonical(address);
+  if (isIP(ip) === 4) {
+    const [a = 0, b = 0] = ip.split('.').map(Number);
+    if (a === 127) {
+      return 'loopback';
+    }
+    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) {
+      return 'localNetwork';
+    }
+    if (a === 169 && b === 254) {
+      return 'localNetwork';
+    }
+    return undefined;
+  }
+  if (ip === '::1') {
+    return 'loopback';
+  }
+  const first = parseInt(ip.split(':')[0] ?? '', 16);
+  if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) {
+    return 'localNetwork';
+  }
+  return undefined;
+}
+
+/** The suffixes the core never asks an exit relay to look up. */
+const LOCAL_SUFFIXES = [
+  'local',
+  'home.arpa',
+  'in-addr.arpa',
+  'ip6.arpa',
+  'resolver.arpa',
+  'service.arpa',
+  'ipv4only.arpa',
+  'test',
+  'invalid',
+  'example',
+  'alt',
+  'internal',
+  'home',
+  'corp',
+  'mail',
+  'lan',
+  'localdomain',
+  'intranet',
+  'private',
+  'i2p',
+  'exit',
+];
+
+/** Returns the eight 16-bit groups of an IPv6 address. */
+function groupsOf(address: string): number[] {
+  const v6 = canonicalV6(address);
+  const [head = '', tail] = v6.split('::');
+  const part = (text: string): number[] =>
+    text === ''
+      ? []
+      : text.split(':').flatMap((group) => {
+          const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(group);
+          return v4 === null
+            ? [parseInt(group, 16)]
+            : [Number(v4[1]) * 256 + Number(v4[2]), Number(v4[3]) * 256 + Number(v4[4])];
+        });
+  const first = part(head);
+  const last = tail === undefined ? [] : part(tail);
+  return [...first, ...new Array<number>(8 - first.length - last.length).fill(0), ...last];
+}
+
+/** Returns the IPv4 address that two 16-bit groups hold. */
+function joined(high: number, low: number): string {
+  return [high >> 8, high & 255, low >> 8, low & 255].join('.');
+}
+
+function isDestinationV4(address: string): boolean {
+  const [a = 0] = address.split('.').map(Number);
+  return address !== '0.0.0.0' && address !== '255.255.255.255' && (a < 224 || a > 239);
+}
+
+/**
+ * Whether anything can be sent to `address`, as in the core: not the
+ * unspecified address, a multicast group or the IPv4 broadcast address,
+ * nor an IPv6 address under NAT64's prefix for local use, nor a public
+ * IPv6 address that embeds an IPv4 address that is private or no
+ * destination, in any of the formats the core reads.
+ */
+export function isDestination(address: string): boolean {
+  const ip = canonical(address);
+  if (isIP(ip) === 4) {
+    return isDestinationV4(ip);
+  }
+  const g = groupsOf(ip);
+  if (g.every((group) => group === 0) || (g[0] ?? 0) >= 0xff00) {
+    return false;
+  }
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) {
+    return false;
+  }
+  if (zoneOf(ip) !== undefined) {
+    return true;
+  }
+  const last = joined(g[6] ?? 0, g[7] ?? 0);
+  const embedded: string[] = [];
+  if (g.slice(0, 6).every((group) => group === 0) && ((g[6] ?? 0) !== 0 || (g[7] ?? 0) > 1)) {
+    embedded.push(last);
+  } else if (g.slice(0, 4).every((group) => group === 0) && g[4] === 0xffff && g[5] === 0) {
+    embedded.push(last);
+  } else if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((group) => group === 0)) {
+    embedded.push(last);
+  } else if (g[0] === 0x2002) {
+    embedded.push(joined(g[1] ?? 0, g[2] ?? 0));
+  } else if (g[0] === 0x2001 && g[1] === 0) {
+    const client = joined((g[6] ?? 0) ^ 0xffff, (g[7] ?? 0) ^ 0xffff);
+    embedded.push(joined(g[2] ?? 0, g[3] ?? 0), client);
+  } else if ([0, 0x100, 0x200, 0x300].includes(g[4] ?? -1) && g[5] === 0x5efe) {
+    embedded.push(last);
+  }
+  return embedded.every((v4) => isDestinationV4(v4) && zoneOf(v4) === undefined);
+}
+
+/**
+ * Whether `name` is a host name as the core reads one: labels of 1 to 63
+ * ASCII letters, digits, `-` and `_`, 253 bytes at most, and a last label
+ * that is no number, which would be an IPv4 address in a form not read.
+ */
+export function isHostName(name: string): boolean {
+  const bare = name.endsWith('.') ? name.slice(0, -1) : name;
+  const labels = bare.split('.');
+  const last = labels.at(-1) ?? '';
+  return (
+    bare.length <= 253 &&
+    labels.every((label) => /^[A-Za-z0-9_-]{1,63}$/.test(label)) &&
+    !/^\d+$/.test(last) &&
+    !/^0x[0-9a-f]*$/i.test(last)
+  );
+}
+
+/**
+ * Whether `name` can name a session, as the core requires of the
+ * application's name, which names its folders: letters, digits, `-`, `_`
+ * and `.`, 64 bytes at most, no dot first or last, and no name Windows
+ * keeps for a device.
+ */
+function isPlainName(name: string): boolean {
+  const stem = (name.split('.')[0] ?? '').toLowerCase();
+  return (
+    /^[A-Za-z0-9_.-]{1,64}$/.test(name) &&
+    !name.startsWith('.') &&
+    !name.endsWith('.') &&
+    !['con', 'prn', 'aux', 'nul'].includes(stem) &&
+    !/^(com|lpt)\d$/.test(stem)
+  );
+}
+
+/** Whether the core refuses to look up the names of `address` through Tor, as a local one. */
+function refusesReverse(address: string): boolean {
+  const ip = canonical(address);
+  if (isIP(ip) === 4) {
+    const [a = 0, b = 0] = ip.split('.').map(Number);
+    return zoneOf(ip) !== undefined || !isDestinationV4(ip) || (a === 100 && (b & 0xc0) === 0x40);
+  }
+  return zoneOf(ip) !== undefined || !isDestination(ip);
+}
+
+const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
+
+/**
+ * Returns the onion service that `host` names, `xxx.onion` in lower case,
+ * judged by its last two labels as Tor reads it: a version 3 address whose
+ * checksum holds. Returns `undefined` for any other host.
+ */
+export function onionService(host: string): string | undefined {
+  const name = host.toLowerCase().replace(/\.$/, '');
+  const labels = name.split('.');
+  if (labels.length < 2 || labels.at(-1) !== 'onion') {
+    return undefined;
+  }
+  const id = labels.at(-2) ?? '';
+  if (!/^[a-z2-7]{56}$/.test(id)) {
+    return undefined;
+  }
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const char of id) {
+    value = (value << 5) | BASE32.indexOf(char);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((value >> bits) & 255);
+    }
+  }
+  const decoded = Buffer.from(bytes);
+  const key = decoded.subarray(0, 32);
+  const version = decoded.subarray(34, 35);
+  const checksum = createHash('sha3-256')
+    .update(Buffer.from('.onion checksum'))
+    .update(key)
+    .update(version)
+    .digest()
+    .subarray(0, 2);
+  return version[0] === 3 && checksum.equals(decoded.subarray(32, 34)) ? `${id}.onion` : undefined;
+}
+
+/**
+ * Returns the exposure of the path of a Unix socket or named pipe on
+ * `platform`, or throws as the core does for one that cannot be used
+ * there: on Windows, only a local pipe's name, `\\.\pipe\` and a name; on
+ * other systems every path is a Unix socket's.
+ */
+export function pathExposure(path: string, platform: NodeJS.Platform): 'unixSocket' | 'namedPipe' {
+  if (platform !== 'win32') {
+    return 'unixSocket';
+  }
+  const remote = /^\\\\([^\\.?][^\\]*)\\/.exec(path);
+  if (remote !== null) {
+    throw unsupported(
+      `a named pipe of ${remote[1] ?? ''}, which is reached over the network outside Tor: ${path},`,
+    );
+  }
+  if (!/^\\\\\.\\pipe\\[^\\]/i.test(path) || path.includes('/')) {
+    throw failure(
+      'EINVAL',
+      `${path}, which is not written as a local pipe's name, \\\\.\\pipe\\ and a name`,
+    );
+  }
+  return 'namedPipe';
+}
+
+/** Returns the key a path is matched by: a pipe's name as it is, a Unix socket's path made absolute. */
+export function pathKey(path: string): string {
+  return path.startsWith('\\\\') ? path : resolve(path);
+}
+
+/** Whether the core treats `name` as local: one label, or under a local suffix. */
+function isLocalName(name: string): boolean {
+  return (
+    !name.includes('.') ||
+    LOCAL_SUFFIXES.some((suffix) => name === suffix || name.endsWith(`.${suffix}`))
+  );
+}
+
+function isLocalhost(name: string): boolean {
+  return name === 'localhost' || name.endsWith('.localhost');
+}
+
+function isOnion(name: string): boolean {
+  return name.endsWith('.onion');
+}
+
+function familyOf(address: string): string {
+  return isIP(address) === 6 ? 'IPv6' : 'IPv4';
+}
+
+/** Where a connection goes once its name is settled. */
+interface Destination {
+  /** The route or listener that takes it. */
+  to: { route: Deliver; onion: boolean } | { listener: MemoryListener };
+  /** The address of a direct connection, which both ends report. */
+  direct?: { address: string; port: number };
+  /** The address a connection through Tor was asked for, which the client reports as its peer. */
+  peer?: { address: string; port: number };
+  /** A Unix socket or named pipe, which is direct with no address. */
+  path?: true;
+}
+
+/** The kinds of session-wide event that also go to the handle whose call started the client. */
+const STARTUP = new Set(['starting', 'stateDiscarded', 'stateNotKept', 'ready']);
+
+/** The ports a listener or datagram socket bound to port 0 is given, as a system's dynamic range. */
+const FIRST_PORT = 49152;
+const PORTS = 65536 - FIRST_PORT;
+
+/** What every handle on one test session shares: its routes, names, listeners, keys and client. */
+class World {
+  routes = new Map<string, Deliver>();
+  // The test's `lookups`: the hosts file's entries, and the exit relay's answers.
+  lookups = new Map<string, string[]>();
+  // The address book: what `setHost` gives.
+  book = new Map<string, string[]>();
+  bootstrap: Bootstrap = { delay: 0, fails: false };
+  listeners = new Map<string, MemoryListener>();
+  streams = new Set<MemoryStream>();
+  // The datagram sockets, by the address and port they are bound to.
+  datagrams = new Map<string, MemoryUdpSocket>();
+  started = false;
+  starting: Promise<void> | undefined;
+  // The last handle has closed: the client is stopped for good.
+  closed = false;
+  next: Fault[] = [];
+  faults = new Map<string, Fault>();
+  port = FIRST_PORT - 1;
+  // The clients each onion address admits, as hex public keys; absent for any client.
+  admits = new Map<string, Set<string>>();
+  // The onion addresses the session holds a key for.
+  onions = new Set<string>();
+  // The onion addresses kept from being published.
+  unpublished = new Set<string>();
+  // The introduction defences each onion address runs with, as `defencesOf` gives them.
+  defences = new Map<string, string>();
+  // The onion addresses reported reachable since they were last published.
+  announced = new Set<string>();
+  // The client keys the session holds, by onion address, as hex public keys.
+  clientKeys = new Map<string, string>();
+  name = 'test';
+  // What the circuits' addresses are made from, and how often they were renewed.
+  seed = randomBytes(16);
+  generation = 0;
+  // The handles open on the session; the last to close ends it.
+  handles = 0;
+  // The listeners of the session's first handle, which hear every event.
+  readonly sessionSinks: ((event: NativeEvent) => void)[];
+
+  /** Creates the world of a session whose first handle's listeners are `sinks`. */
+  constructor(sinks: ((event: NativeEvent) => void)[]) {
+    this.sessionSinks = sinks;
+  }
+
+  /** Returns the address a server sees for a client's circuit of `isolation`, which renewal changes. */
+  circuit(isolation: string): string {
+    const digest = createHash('sha256')
+      .update(this.seed)
+      .update(`${isolation}\u0000${String(this.generation)}`)
+      .digest('hex');
+    return `100::${(digest.slice(0, 16).match(/.{4}/g) ?? []).join(':')}`;
+  }
+}
+
+/**
+ * Whether a `lookups` entry stands for the hosts file: a name of local
+ * form, or one with a private address, which no exit relay would answer.
+ * Any other entry stands for the exit relay's answer.
+ */
+function fromFile(name: string, addresses: readonly string[]): boolean {
+  return isLocalName(name) || addresses.some((address) => zoneOf(address) !== undefined);
+}
+
+/**
+ * A session in memory, with the addon's `NativeSession` interface: routes
+ * and listeners in place of the network, the `lookups` table in place of
+ * the hosts file and of the exit relay's lookups, and the gate's rules
+ * applied as the core applies them.
+ */
+export class MemorySession implements NativeSession {
+  #strict = false;
+  #refuse = new Set<string>();
+  #sinks: ((event: NativeEvent) => void)[] = [];
+  #closed = false;
+  // The addresses this handle's lookups give: 4, 6, or either.
+  #family: number | undefined;
+  // The circuits this handle's connections through Tor share.
+  #isolation = '';
+  // Whether this handle reads no hosts file.
+  #noHostsFile = false;
+  // What every handle on the session shares.
+  #world: World;
+
+  /** Creates a test session's first handle; `derive` makes the others. */
+  constructor() {
+    this.#world = new World(this.#sinks);
+    this.#world.handles = 1;
+  }
+
+  /**
+   * Takes the gate's rules from the options the addon would get, gives the
+   * session their names and `clientKeys` as the addon does, and returns
+   * this session.
+   */
+  open(options: NativeSessionOptions, clientKeys: readonly NativeClientKey[] = []): this {
+    if (!isPlainName(options.name)) {
+      throw failure(
+        'ERR_UNDERNEATH_INVALID_CONFIG',
+        "the application's name is not a plain file name, which its folders are named by: " +
+          'letters, digits, `-`, `_` and `.`, 64 bytes at most, with no dot first or last, ' +
+          'and no name Windows reserves for a device',
+      );
+    }
+    this.#strict = options.strict;
+    this.#refuse = new Set(options.refuse);
+    this.#noHostsFile = options.noHostsFile;
+    this.#world.name = options.name.toLowerCase();
+    for (const key of clientKeys) {
+      this.addClientKey(key);
+    }
+    for (const { name, addresses } of options.hosts ?? []) {
+      this.setHost(name, addresses);
+    }
+    return this;
+  }
+
+  /**
+   * Returns the key kept under `label`. Test sessions keep keys in memory,
+   * for the process, by the session's name, so a later test session of the
+   * same name gets the same key, as a later run of a real one would. A new
+   * key is made by the addon, which this call therefore loads.
+   */
+  async keepOnionKey(label: string): Promise<NativeOnionKey> {
+    this.#check();
+    const at = `${this.#world.name}\u0000${label}`;
+    let key = KEPT.get(at);
+    if (key === undefined) {
+      if (
+        [...KEPT.keys()].filter((kept) => kept.startsWith(`${this.#world.name}\u0000`)).length >= 64
+      ) {
+        throw failure('EDQUOT', 'the session keeps 64 onion keys already');
+      }
+      key = binding().NativeOnionKey.generate();
+      KEPT.set(at, key);
+    }
+    await delay(0);
+    return key;
+  }
+
+  /** Wipes the key kept under `label`. */
+  async wipeOnionKey(label: string): Promise<void> {
+    this.#check();
+    const key = KEPT.get(`${this.#world.name}\u0000${label}`);
+    KEPT.delete(`${this.#world.name}\u0000${label}`);
+    if (key !== undefined) {
+      this.#world.onions.delete(key.address);
+    }
+    await delay(0);
+  }
+
+  /** Gives later connections through Tor new circuits, which onion servers see at new addresses. */
+  renewCircuits(): void {
+    this.#check();
+    this.#world.generation += 1;
+  }
+
+  /** Sends connections to `target` to `deliver`, or to nothing for `undefined`. */
+  route(target: string, deliver: Deliver | undefined): void {
+    if (deliver === undefined) {
+      this.#world.routes.delete(target);
+    } else {
+      this.#world.routes.set(target, deliver);
+    }
+  }
+
+  /** Gives `name` the addresses a lookup answers with. */
+  lookupsOf(name: string, addresses: readonly string[]): void {
+    this.#world.lookups.set(hostKey(name), addresses.map(hostKey));
+  }
+
+  /** Sets how the connection to the Tor network goes. */
+  set bootstrap(bootstrap: Bootstrap) {
+    this.#world.bootstrap = bootstrap;
+  }
+
+  /** Makes the next connection or lookup fail with `fault`. */
+  failNext(fault: Fault): void {
+    this.#world.next.push(fault);
+  }
+
+  /** Makes every connection to `target`, a host, a host and port or a path, fail with `fault`. */
+  failRoute(target: string, fault: Fault | undefined): void {
+    if (fault === undefined) {
+      this.#world.faults.delete(target);
+    } else {
+      this.#world.faults.set(target, fault);
+    }
+  }
+
+  /** Sends `event` to the session's subscribers, as the core would. */
+  inject(event: NativeEvent): void {
+    if (event.kind === 'ready') {
+      this.#world.started = true;
+    }
+    this.#emit(event);
+  }
+
+  /** Whether the session has connected to the Tor network. */
+  get started(): boolean {
+    return this.#world.started && !this.#closed;
+  }
+
+  /** Calls `sink` with each event of the session. */
+  subscribe(sink: (event: NativeEvent) => void): void {
+    this.#check();
+    this.#sinks.push(sink);
+  }
+
+  /** Connects the session to the Tor network, if it has not. */
+  async start(): Promise<void> {
+    this.#check();
+    await this.#tor();
+  }
+
+  /** Connects to `host` and `port`, as the addon does: through Tor, or directly through the gate. */
+  async connect(host: string, port: number): Promise<NativeStream> {
+    this.#check();
+    const name = this.#hostOf(host);
+    const target = endpoint(name, port);
+    let fault = this.#fault([target, name], false);
+    if (fault?.kind === 'latency') {
+      await delay(fault.ms);
+      fault = undefined;
+    }
+    const opened = await this.#connect(name, port, target, fault);
+    if (fault?.kind === 'reset') {
+      opened.resetAfter(fault.afterBytes ?? 0);
+    }
+    return opened;
+  }
+
+  /** Connects to the Unix socket or named pipe at `path`. */
+  async connectPath(path: string): Promise<NativeStream> {
+    this.#check();
+    const exposure = pathExposure(path, process.platform);
+    const key = pathKey(path);
+    const fault = this.#fault([key], false);
+    if (fault?.kind === 'latency') {
+      await delay(fault.ms);
+    } else if (fault !== undefined) {
+      await this.#before(fault, false, path);
+    }
+    this.#gate(exposure, path);
+    this.#emit({ kind: 'exposure', exposure, to: path });
+    const listener = this.#world.listeners.get(key);
+    const route = this.#world.routes.get(key);
+    const opened = await this.#open(
+      listener === undefined
+        ? route === undefined
+          ? undefined
+          : { to: { route, onion: false }, path: true }
+        : { to: { listener }, path: true },
+    );
+    if (opened === undefined) {
+      throw failure('ENOENT', 'no such file or directory');
+    }
+    if (fault?.kind === 'reset') {
+      opened.resetAfter(fault.afterBytes ?? 0);
+    }
+    return opened;
+  }
+
+  /**
+   * Listens on `host` and `port`: a private address, or a name the session
+   * knows, whose addresses are tried in turn until one can be listened on.
+   */
+  async listen(host: string, port: number): Promise<NativeListener> {
+    this.#check();
+    const name = this.#hostOf(host);
+    let addresses = [name];
+    if (isIP(name) === 0) {
+      if (isOnion(name)) {
+        throw failure('EADDRNOTAVAIL', 'the session has no key for this onion address');
+      }
+      const known = this.#given(name);
+      if (known === undefined) {
+        throw unsupported(`listening on ${name}, a name, which is never looked up here,`);
+      }
+      addresses = known;
+    }
+    let last = failure('EINVAL', 'could not resolve to any address');
+    for (const address of addresses) {
+      try {
+        return await this.#listenAt(address, port);
+      } catch (error) {
+        last = error as Error;
+      }
+    }
+    throw last;
+  }
+
+  async #listenAt(address: string, port: number): Promise<NativeListener> {
+    const at = endpoint(address, port);
+    if (address === '0.0.0.0' || address === '::') {
+      throw unsupported(`listening on ${at}, on every interface, public ones too, outside Tor,`);
+    }
+    const exposure = zoneOf(address);
+    if (exposure === undefined) {
+      throw unsupported(`listening on ${at}, a public address, outside Tor,`);
+    }
+    // As in the core, the gate admits the address, and reports it with the
+    // port asked for, before anything is bound.
+    this.#gate(exposure, at);
+    this.#emit({ kind: 'exposure', exposure, to: at });
+    const bound =
+      port === 0
+        ? this.#freePort((next) => this.#world.listeners.has(endpoint(address, next)))
+        : port;
+    const key = endpoint(address, bound);
+    if (this.#world.listeners.has(key)) {
+      throw failure('EADDRINUSE', 'address in use');
+    }
+    const listener = new MemoryListener(
+      { address, family: familyOf(address), port: bound },
+      false,
+      () => Promise.resolve(),
+      () => this.#world.listeners.delete(key),
+    );
+    this.#world.listeners.set(key, listener);
+    await delay(0);
+    return listener;
+  }
+
+  /** Listens on `key`'s onion address, at `port`. */
+  async listenOnion(
+    key: NativeOnionKey,
+    port: number,
+    options: NativeOnionOptions,
+  ): Promise<NativeListener> {
+    this.#check();
+    await this.#tor();
+    const address = key.address;
+    const at = endpoint(address, port);
+    if (this.#world.listeners.has(at)) {
+      throw failure('EADDRINUSE', 'address in use');
+    }
+    const listened = (): boolean => this.#listened(address);
+    // As in the addon, given clients replace those the key came with, such
+    // as the clients of the service folder it was read from.
+    const wanted = admitted(options.clients ?? key.clients);
+    const defences = defencesOf(options);
+    if (listened()) {
+      // As in the addon, a further server on an address must ask for the
+      // clients, the publication and the defences it runs with.
+      const running = this.#world.admits.get(address) ?? new Set<string>();
+      const same =
+        wanted.size === running.size && [...wanted].every((client) => running.has(client));
+      if (
+        !same ||
+        options.unpublished !== this.#world.unpublished.has(address) ||
+        defences !== this.#world.defences.get(address)
+      ) {
+        throw failure(
+          'ERR_INVALID_ARG_VALUE',
+          'the onion address is listened on already with other clients, publication or ' +
+            'introduction settings: every server on one address must ask for the same',
+        );
+      }
+    } else {
+      if (wanted.size === 0) {
+        this.#world.admits.delete(address);
+      } else {
+        this.#world.admits.set(address, wanted);
+      }
+      if (options.unpublished) {
+        this.#world.unpublished.add(address);
+      } else {
+        this.#world.unpublished.delete(address);
+      }
+      this.#world.defences.set(address, defences);
+      this.#world.announced.delete(address);
+    }
+    this.#world.onions.add(address);
+    const listener = new MemoryListener(
+      { address, family: 'onion', port },
+      options.circuitAddresses,
+      async () => {
+        this.#announce(address);
+        await delay(0);
+      },
+      () => {
+        this.#world.listeners.delete(at);
+        // As in the addon, the last server on an address takes its key
+        // back from the session.
+        if (!listened()) {
+          this.#world.onions.delete(address);
+          this.#world.admits.delete(address);
+          this.#world.unpublished.delete(address);
+          this.#world.defences.delete(address);
+          this.#world.announced.delete(address);
+        }
+      },
+    );
+    this.#world.listeners.set(at, listener);
+    return listener;
+  }
+
+  /** Whether any listener listens on the onion address `address`. */
+  #listened(address: string): boolean {
+    return [...this.#world.listeners.keys()].some((listening) =>
+      listening.startsWith(`${address}:`),
+    );
+  }
+
+  /** Reports the onion address `address` reachable, once for each time it is published. */
+  #announce(address: string): void {
+    if (!this.#world.unpublished.has(address) && !this.#world.announced.has(address)) {
+      this.#world.announced.add(address);
+      this.#emit({ kind: 'reachable', address });
+    }
+  }
+
+  /** Replaces the clients the onion address `address` admits. */
+  setOnionClients(address: string, clients: Buffer[]): void {
+    this.#check();
+    const host = onionHost(address);
+    if (!this.#world.onions.has(host)) {
+      throw failure('EADDRNOTAVAIL', 'the session has no key for this onion address');
+    }
+    const keys = admitted(clients);
+    if (keys.size === 0 || keys.size > MAX_CLIENTS) {
+      throw failure(
+        'ERR_UNDERNEATH_INVALID_CLIENTS',
+        'the onion address cannot admit these clients',
+      );
+    }
+    this.#world.admits.set(host, keys);
+  }
+
+  /** Adds the key for an onion service that requires client authorization. */
+  addClientKey(key: NativeClientKey): void {
+    this.#check();
+    this.#world.clientKeys.set(key.address, key.publicKey.toString('hex'));
+  }
+
+  /** Removes the key of the onion service `address`. */
+  removeClientKey(address: string): void {
+    this.#check();
+    this.#world.clientKeys.delete(onionHost(address));
+  }
+
+  /** Listens on the Unix socket or named pipe at `path`. */
+  async listenPath(path: string): Promise<NativeListener> {
+    this.#check();
+    const exposure = pathExposure(path, process.platform);
+    // As in the core, the gate admits the path, and reports it, before
+    // anything is bound.
+    this.#gate(exposure, path);
+    this.#emit({ kind: 'exposure', exposure, to: path });
+    const key = pathKey(path);
+    if (this.#world.listeners.has(key)) {
+      throw failure('EADDRINUSE', 'address in use');
+    }
+    const listener = new MemoryListener(
+      { address: path, family: 'path', port: 0 },
+      false,
+      () => Promise.resolve(),
+      () => this.#world.listeners.delete(key),
+    );
+    this.#world.listeners.set(key, listener);
+    await delay(0);
+    return listener;
+  }
+
+  /**
+   * Binds a datagram socket to `host` and `port`: a private address of
+   * `family`, or a name the session knows, whose addresses of `family` are
+   * tried in turn until one can be bound.
+   */
+  async bindUdp(host: string, port: number, family: number): Promise<NativeUdpSocket> {
+    this.#check();
+    const name = this.#hostOf(host);
+    let addresses = [name];
+    if (isIP(name) === 0) {
+      const known = this.#datagramAddresses(name, family);
+      if (known === undefined) {
+        throw unsupported(`a datagram socket on ${name}, a name, which is never looked up here,`);
+      }
+      addresses = known;
+    }
+    let last = failure('EINVAL', 'could not resolve to any address');
+    for (const address of addresses) {
+      try {
+        return await this.#bindUdpAt(address, port, family);
+      } catch (error) {
+        last = error as Error;
+      }
+    }
+    throw last;
+  }
+
+  async #bindUdpAt(address: string, port: number, family: number): Promise<NativeUdpSocket> {
+    const at = endpoint(address, port);
+    if (address === '0.0.0.0' || address === '::') {
+      throw unsupported(
+        `a datagram socket on ${at}, on every interface, public ones too, outside Tor,`,
+      );
+    }
+    const exposure = zoneOf(address);
+    if (exposure === undefined) {
+      throw unsupported(`a datagram socket on ${at}, a public address, outside Tor,`);
+    }
+    this.#gate(exposure, at);
+    // The core reports the address and port asked for, before it binds.
+    this.#emit({ kind: 'exposure', exposure, to: at });
+    const socket = this.#datagramSocket(address, port, family);
+    await delay(0);
+    return socket;
+  }
+
+  /**
+   * Binds a datagram socket for sending to `host` and `port`. In memory it
+   * takes the loopback address of `family`, whatever the destination.
+   */
+  async bindUdpFor(host: string, port: number, family: number): Promise<NativeUdpSocket> {
+    this.#check();
+    const to = this.#datagramTo(host, port, family);
+    // The core reports the destination, with its port, as it binds.
+    this.#emit({ kind: 'exposure', exposure: to.exposure, to: endpoint(to.address, to.port) });
+    const socket = this.#datagramSocket(family === 6 ? '::1' : '127.0.0.1', 0, family);
+    socket.remember(to, false);
+    await delay(0);
+    return socket;
+  }
+
+  /** Makes a datagram socket at `address` and `port`, any free port for 0. */
+  #datagramSocket(address: string, port: number, family: number): MemoryUdpSocket {
+    const bound =
+      port === 0
+        ? this.#freePort((next) => this.#world.datagrams.has(endpoint(address, next)))
+        : port;
+    const key = endpoint(address, bound);
+    if (this.#world.datagrams.has(key)) {
+      throw failure('EADDRINUSE', 'address in use');
+    }
+    const world = this.#world;
+    const socket = new MemoryUdpSocket(
+      { address, family: familyOf(address), port: bound },
+      family,
+      {
+        destination: (to, at, of) => this.#datagramTo(to, at, of),
+        candidates: (to, of) => {
+          const name = this.#hostOf(to);
+          return isIP(name) === 0 ? (this.#datagramAddresses(name, of) ?? [name]) : [name];
+        },
+        report: (exposure, to) => {
+          this.#emit({ kind: 'exposure', exposure, to });
+        },
+        rebind: (local) => {
+          const exposure = zoneOf(local.address) ?? 'localNetwork';
+          const at = endpoint(local.address, local.port);
+          this.#gate(exposure, at);
+          this.#emit({ kind: 'exposure', exposure, to: at });
+        },
+        bound: (at) => world.datagrams.get(at),
+        gone: () => world.datagrams.delete(key),
+      },
+    );
+    world.datagrams.set(key, socket);
+    return socket;
+  }
+
+  /**
+   * Returns the addresses of `family` the session knows for `name`, for a
+   * datagram socket of that family, or `undefined` where only Tor could
+   * answer. The socket's family decides, whatever the handle's.
+   */
+  #datagramAddresses(name: string, family: number): string[] | undefined {
+    if (isLocalhost(name)) {
+      return [family === 6 ? '::1' : '127.0.0.1'];
+    }
+    return this.#given(name, false)?.filter((listed) => isIP(listed) === family);
+  }
+
+  /**
+   * Settles where a datagram to `host` and `port` goes, for a socket of
+   * `family`, and fails as the core does for a name only Tor could look
+   * up, an address no datagram goes to, a public address, or one the gate
+   * refuses. A name's first address is taken, as the core's `send_to` does.
+   */
+  #datagramTo(host: string, port: number, family: number): DatagramDestination {
+    this.#check();
+    const name = this.#hostOf(host);
+    let address = name;
+    if (isIP(name) === 0) {
+      if (isOnion(name)) {
+        throw unsupported(`a datagram to ${name}:${String(port)}, as Tor carries none,`);
+      }
+      const found = this.#datagramAddresses(name, family);
+      if (found === undefined) {
+        throw unsupported(`a datagram to ${name}:${String(port)}, as Tor carries none,`);
+      }
+      address = found[0] ?? '';
+      if (address === '') {
+        throw failure('EINVAL', 'no addresses to send data to');
+      }
+    }
+    const at = endpoint(address, port);
+    if (!isDestination(address)) {
+      throw failure('EINVAL', `${at} is no address to connect to`);
+    }
+    const exposure = zoneOf(address);
+    if (exposure === undefined) {
+      throw unsupported(`a datagram to ${at}, as Tor carries none,`);
+    }
+    if (isIP(address) !== family) {
+      throw failure('EINVAL', 'invalid argument');
+    }
+    this.#gate(exposure, at);
+    return { address, port, exposure };
+  }
+
+  /** Looks up `host`'s addresses. */
+  async lookup(host: string): Promise<string[]> {
+    this.#check();
+    const name = this.#hostOf(host);
+    await this.#lookupFault(name);
+    if (isIP(name) !== 0) {
+      return [name];
+    }
+    if (isOnion(name)) {
+      throw failure(
+        'EINVAL',
+        'an onion address has no IP address: it is reached by its name, and never looked up',
+      );
+    }
+    const known = this.#given(name);
+    if (known !== undefined) {
+      await delay(0);
+      return known;
+    }
+    await this.#tor();
+    const answered = this.#ofFamily(this.#exit(name) ?? []);
+    if (answered.length === 0) {
+      throw notFound();
+    }
+    return answered;
+  }
+
+  /** Looks up the names of `address`. */
+  async lookupAddr(address: string): Promise<string[]> {
+    this.#check();
+    if (isIP(address) === 0) {
+      throw failure('ERR_INVALID_ARG_VALUE', `"${address}" is not an IP address`);
+    }
+    const ip = canonical(address);
+    await this.#lookupFault(ip);
+    const lists = (
+      entries: Iterable<[string, string[]]>,
+      keep: (name: string, addresses: string[]) => boolean,
+    ): string[] =>
+      [...entries]
+        .filter(
+          ([name, addresses]) =>
+            name !== '*' &&
+            isHostName(name) &&
+            keep(name, addresses) &&
+            addresses.some((listed) => canonical(listed) === ip),
+        )
+        .map(([name]) => name);
+    // A loopback address is `localhost`, as in the core; then the address
+    // book's names, then the hosts file's.
+    const own =
+      zoneOf(ip) === 'loopback'
+        ? ['localhost']
+        : [
+            ...lists(this.#world.book, () => true),
+            ...(this.#noHostsFile ? [] : lists(this.#world.lookups, fromFile)),
+          ];
+    if (own.length > 0) {
+      await delay(0);
+      return [...new Set(own)];
+    }
+    // Only a public address is looked up through Tor; the core fails any
+    // other at once, without starting the client.
+    if (refusesReverse(ip)) {
+      await delay(0);
+      throw notFound();
+    }
+    await this.#tor();
+    const answered = lists(this.#world.lookups, (name, addresses) => !fromFile(name, addresses));
+    if (answered.length === 0) {
+      throw notFound();
+    }
+    return answered;
+  }
+
+  /** Does nothing: there is no Tor client to put to sleep. */
+  suspend(): void {
+    this.#check();
+  }
+
+  /** Does nothing: there is no Tor client to wake. */
+  resume(): void {
+    this.#check();
+  }
+
+  /** Does nothing: there are no circuits to set aside. */
+  networkChanged(): void {
+    this.#check();
+  }
+
+  /** Closes the session. */
+  async close(): Promise<void> {
+    this.closeSync();
+    await Promise.resolve();
+  }
+
+  /**
+   * Closes this handle at once. With the last handle on the session, the
+   * client stops, as in the core: every stream through Tor ends and every
+   * onion listener closes, while direct connections, listeners and
+   * datagram sockets go on, since the objects that hold them own them.
+   */
+  closeSync(): void {
+    if (this.#closed) {
+      return;
+    }
+    this.#closed = true;
+    // Emptied in place, since the session's first handle shares its list
+    // with every other: a closed handle hears nothing more.
+    this.#sinks.length = 0;
+    this.#world.handles -= 1;
+    if (this.#world.handles > 0) {
+      return;
+    }
+    this.#world.closed = true;
+    for (const listener of [...this.#world.listeners.values()]) {
+      if (listener.address.family === 'onion') {
+        void listener.close();
+      }
+    }
+    for (const stream of [...this.#world.streams]) {
+      if (stream.viaTor) {
+        stream.sever();
+      }
+    }
+  }
+
+  /** Opens another handle on the session, with `scope`'s rules added to this handle's. */
+  derive(scope: NativeScope): NativeSession {
+    this.#check();
+    const handle = new MemorySession();
+    handle.#world = this.#world;
+    this.#world.handles += 1;
+    handle.#strict = this.#strict || scope.strict;
+    handle.#refuse = new Set([...this.#refuse, ...scope.refuse]);
+    handle.#family = scope.family ?? this.#family;
+    handle.#isolation = scope.isolation ?? this.#isolation;
+    handle.#noHostsFile = this.#noHostsFile || scope.noHostsFile;
+    return handle;
+  }
+
+  /** Gives `addresses` for `name`, as the core's address book does. */
+  setHost(name: string, addresses: string[]): void {
+    this.#check();
+    const key = hostKey(name);
+    if (isIP(key) !== 0 || isLocalhost(key) || isOnion(key) || !isHostName(key)) {
+      throw failure(
+        'ERR_UNDERNEATH_INVALID_CONFIG',
+        `the address book cannot hold ${JSON.stringify(name)}: no connection would look it up there`,
+      );
+    }
+    for (const address of addresses) {
+      if (isIP(address) === 0) {
+        throw failure('ERR_INVALID_ARG_VALUE', `${JSON.stringify(address)} is not an IP address`);
+      }
+    }
+    this.#world.book.set(key, addresses.map(hostKey));
+  }
+
+  /** Forgets the addresses given for `name`; the hosts file's stay. */
+  deleteHost(name: string): void {
+    this.#check();
+    this.#world.book.delete(hostKey(name));
+  }
+
+  /** Publishes the onion address `address`, or stops publishing it. */
+  setOnionPublished(address: string, published: boolean): void {
+    this.#check();
+    const host = onionHost(address);
+    if (!this.#world.onions.has(host)) {
+      throw failure('EADDRNOTAVAIL', 'the session has no key for this onion address');
+    }
+    if (published) {
+      this.#world.unpublished.delete(host);
+      if (this.#listened(host)) {
+        this.#announce(host);
+      }
+    } else {
+      this.#world.unpublished.add(host);
+      this.#world.announced.delete(host);
+    }
+  }
+
+  /** Fails as the core does when `host` admits named clients and this session holds none of their keys. */
+  #authorize(host: string): void {
+    const admits = this.#world.admits.get(host);
+    if (admits === undefined) {
+      return;
+    }
+    const key = this.#world.clientKeys.get(host);
+    if (key === undefined) {
+      throw failure(
+        'ERR_UNDERNEATH_ONION_NEEDS_KEY',
+        'the onion service asks for client authorization, and no key was given for it',
+      );
+    }
+    if (!admits.has(key)) {
+      throw failure(
+        'ERR_UNDERNEATH_ONION_WRONG_KEY',
+        'the onion service asks for client authorization, and the key given for it is not one it accepts',
+      );
+    }
+  }
+
+  #check(): void {
+    if (this.#closed) {
+      throw closed();
+    }
+  }
+
+  /** Returns `host` as the session matches it, or throws as the core does for what is no host. */
+  #hostOf(host: string): string {
+    const name = hostKey(host);
+    if (isIP(name) === 0 && !isHostName(name)) {
+      throw failure('EINVAL', 'invalid host name');
+    }
+    return name;
+  }
+
+  #emit(event: NativeEvent): void {
+    // Events of the whole session go to its first handle alone, except that
+    // those of starting the client go to the handle whose call started it
+    // too; those of what a handle did go to it, and to the first handle, as
+    // the core's observed handles have them.
+    const own = this.#sinks;
+    const first = this.#world.sessionSinks;
+    const sinks =
+      own === first || (SESSION_WIDE.has(event.kind) && !STARTUP.has(event.kind))
+        ? [...first]
+        : [...own, ...first];
+    // The addon calls each listener on a later turn of the event loop.
+    setImmediate(() => {
+      for (const sink of sinks) {
+        sink(event);
+      }
+    });
+  }
+
+  /** Returns a port of the dynamic range that `taken` says is free, or fails once every one is taken. */
+  #freePort(taken: (port: number) => boolean): number {
+    for (let tried = 0; tried < PORTS; tried += 1) {
+      const next = this.#nextPort();
+      if (!taken(next)) {
+        return next;
+      }
+    }
+    throw failure('EADDRINUSE', 'no free port is left to bind');
+  }
+
+  #nextPort(): number {
+    this.#world.port = this.#world.port >= 65535 ? FIRST_PORT : this.#world.port + 1;
+    return this.#world.port;
+  }
+
+  /** Connects the session to the Tor network, once, with the bootstrap's delay and outcome. */
+  #tor(): Promise<void> {
+    if (this.#world.closed) {
+      return Promise.reject(closed());
+    }
+    if (this.#world.started) {
+      return Promise.resolve();
+    }
+    this.#world.starting ??= (async () => {
+      this.#emit({ kind: 'starting' });
+      await delay(this.#world.bootstrap.delay);
+      // The start is the session's: only the end of the session ends it,
+      // not the close of the handle that began it.
+      if (this.#world.closed) {
+        throw closed();
+      }
+      if (this.#world.bootstrap.fails) {
+        throw torUnreachable();
+      }
+      this.#world.started = true;
+      this.#emit({ kind: 'ready' });
+    })().finally(() => {
+      this.#world.starting = undefined;
+    });
+    return this.#world.starting;
+  }
+
+  /** Takes the fault for the next operation, or for the first of `targets` that has one. */
+  #fault(targets: readonly string[], lookup: boolean): Fault | undefined {
+    const applies = (fault: Fault): boolean =>
+      !lookup || (fault.kind !== 'refused' && fault.kind !== 'reset');
+    const next = this.#world.next[0];
+    if (next !== undefined && applies(next)) {
+      this.#world.next.shift();
+      return next;
+    }
+    for (const target of targets) {
+      const fault = this.#world.faults.get(target);
+      if (fault !== undefined && applies(fault)) {
+        return fault;
+      }
+    }
+    return undefined;
+  }
+
+  async #lookupFault(name: string): Promise<void> {
+    const fault = this.#fault([name], true);
+    if (fault?.kind === 'latency') {
+      await delay(fault.ms);
+    } else if (fault !== undefined) {
+      await this.#before(fault, true, name);
+    }
+  }
+
+  /**
+   * Fails as `fault` makes an operation fail: before anything is reached
+   * for the gate and Tor, after Tor is reached for the rest. A reset or a
+   * latency is not a failure here.
+   */
+  async #before(fault: Fault, tor: boolean, to: string): Promise<void> {
+    switch (fault.kind) {
+      case 'gate':
+        throw refusal(fault.exposure, to);
+      case 'torUnreachable':
+        throw torUnreachable();
+      case 'refused':
+        if (tor) {
+          await this.#tor();
+        }
+        throw connectionRefused();
+      case 'notFound':
+        if (tor) {
+          await this.#tor();
+        }
+        throw notFound();
+      case 'timeout':
+        if (tor) {
+          await this.#tor();
+        }
+        await delay(fault.after ?? 0);
+        throw failure('ETIMEDOUT', 'the connection through Tor timed out');
+      case 'reset':
+      case 'latency':
+        return;
+    }
+  }
+
+  /** Throws the gate's refusal of `exposure` if the session refuses it. */
+  #gate(exposure: Exposure, to: string): void {
+    if (this.#strict || this.#refuse.has(exposure)) {
+      throw refusal(exposure, to);
+    }
+  }
+
+  /** Returns the route of `target`, a host and port: its own, or a wildcard's, `'*:port'` before `'*'`. */
+  #routeFor(target: string): Deliver | undefined {
+    const port = target.slice(target.lastIndexOf(':') + 1);
+    return (
+      this.#world.routes.get(target) ??
+      this.#world.routes.get(`*:${port}`) ??
+      this.#world.routes.get('*')
+    );
+  }
+
+  /**
+   * Returns the addresses the session itself knows for `name`, of this
+   * handle's family unless `family` is false: `localhost`'s, the address
+   * book's, then the hosts file's unless the handle reads none, keeping
+   * those the gate admits; or `undefined` where only Tor could answer. A
+   * name of local form that nothing gives fails, as in the core.
+   */
+  #given(name: string, family = true): string[] | undefined {
+    const file = this.#noHostsFile ? undefined : this.#world.lookups.get(name);
+    const found = isLocalhost(name)
+      ? ['::1', '127.0.0.1']
+      : (this.#world.book.get(name) ??
+        (file !== undefined && fromFile(name, file) ? file : undefined));
+    if (found === undefined) {
+      if (isLocalName(name)) {
+        throw failure(
+          'ERR_UNDERNEATH_LOCAL_NAME',
+          'the name is local, and is not looked up through Tor',
+        );
+      }
+      return undefined;
+    }
+    const kept = this.#admitted(found, name);
+    return family ? this.#ofFamily(kept) : kept;
+  }
+
+  /**
+   * Returns what the exit relay answers for `name`, from the `lookups`
+   * table: the name's own entry, or `'*'`'s, keeping only public addresses
+   * that can be reached, as the core keeps of an exit relay's answer.
+   */
+  #exit(name: string): string[] | undefined {
+    const own = this.#world.lookups.get(name);
+    const answer =
+      own !== undefined && !fromFile(name, own)
+        ? own
+        : isOnion(name)
+          ? undefined
+          : this.#world.lookups.get('*');
+    return answer?.filter((address) => isDestination(address) && zoneOf(address) === undefined);
+  }
+
+  /** Returns the addresses of this handle's family, as a scope's lookups give them. */
+  #ofFamily(addresses: string[]): string[] {
+    const family = this.#family;
+    return family === undefined
+      ? addresses
+      : addresses.filter((address) => isIP(address) === family);
+  }
+
+  /** Returns the addresses of `found` the gate admits, or throws the refusal if it admits none. */
+  #admitted(found: string[], name: string): string[] {
+    let refused: Exposure | undefined;
+    const admitted = found.filter((address) => {
+      const exposure = zoneOf(address);
+      if (exposure !== undefined && (this.#strict || this.#refuse.has(exposure))) {
+        refused ??= exposure;
+        return false;
+      }
+      return true;
+    });
+    if (refused !== undefined && admitted.length === 0) {
+      throw refusal(refused, name);
+    }
+    return admitted;
+  }
+
+  async #connect(
+    name: string,
+    port: number,
+    target: string,
+    fault: Fault | undefined,
+  ): Promise<MemoryStream> {
+    if (fault?.kind === 'gate' || fault?.kind === 'torUnreachable') {
+      await this.#before(fault, false, target);
+    }
+    if (isOnion(name)) {
+      await this.#tor();
+      if (fault !== undefined) {
+        await this.#before(fault, true, target);
+      }
+      // Tor reads the service from the address's last two labels.
+      const service = onionService(name);
+      if (service === undefined) {
+        throw failure('ERR_UNDERNEATH_INVALID_ONION', 'not a valid onion address');
+      }
+      if (this.#world.unpublished.has(service)) {
+        throw failure('ERR_UNDERNEATH_ONION_NOT_FOUND', 'the onion service could not be found');
+      }
+      this.#authorize(service);
+      const at = endpoint(service, port);
+      const listener = this.#world.listeners.get(at);
+      const route = this.#routeFor(at);
+      const opened = await this.#open(
+        listener === undefined
+          ? route === undefined
+            ? undefined
+            : { to: { route, onion: true } }
+          : { to: { listener } },
+      );
+      if (opened !== undefined) {
+        return opened;
+      }
+      if (this.#serves(service)) {
+        throw connectionRefused();
+      }
+      throw failure('ERR_UNDERNEATH_ONION_NOT_FOUND', 'the onion service could not be found');
+    }
+    let addresses: string[];
+    if (isIP(name) === 0) {
+      const known = this.#given(name);
+      if (known === undefined) {
+        // Only the exit relay can resolve the name: it goes to Tor as a
+        // name, and the client learns no address for it.
+        await this.#tor();
+        if (fault !== undefined) {
+          await this.#before(fault, true, target);
+        }
+        const answered = this.#exit(name) ?? [];
+        const route =
+          this.#routeFor(target) ??
+          answered
+            .map((address) => this.#world.routes.get(endpoint(address, port)))
+            .find((found) => found !== undefined);
+        const opened = await this.#open(
+          route === undefined ? undefined : { to: { route, onion: false } },
+        );
+        if (opened !== undefined) {
+          return opened;
+        }
+        throw this.#serves(name) || answered.length > 0 ? connectionRefused() : notFound();
+      }
+      addresses = known;
+    } else {
+      addresses = [name];
+    }
+    let last: Error = failure('EINVAL', 'could not resolve to any address');
+    let faulted = fault;
+    for (const address of addresses) {
+      const at = endpoint(address, port);
+      if (!isDestination(address)) {
+        last = failure('EINVAL', `${at} is no address to connect to`);
+        continue;
+      }
+      const exposure = zoneOf(address);
+      const route =
+        this.#world.routes.get(target) ?? this.#world.routes.get(at) ?? this.#routeFor(target);
+      if (exposure === undefined) {
+        await this.#tor();
+        if (faulted !== undefined) {
+          const pending = faulted;
+          faulted = undefined;
+          await this.#before(pending, true, target);
+        }
+        // The core records the address it sent to Tor, in one form, as the
+        // client's peer.
+        const opened = await this.#open(
+          route === undefined
+            ? undefined
+            : { to: { route, onion: false }, peer: { address: canonical(address), port } },
+        );
+        if (opened !== undefined) {
+          return opened;
+        }
+        last = connectionRefused();
+        continue;
+      }
+      this.#gate(exposure, at);
+      this.#emit({ kind: 'exposure', exposure, to: at });
+      if (faulted !== undefined) {
+        const pending = faulted;
+        faulted = undefined;
+        await this.#before(pending, false, target);
+      }
+      const listener = this.#world.listeners.get(at);
+      const opened = await this.#open(
+        route !== undefined
+          ? { to: { route, onion: false }, direct: { address, port } }
+          : listener !== undefined
+            ? { to: { listener }, direct: { address, port } }
+            : undefined,
+      );
+      if (opened !== undefined) {
+        return opened;
+      }
+      this.#emit({
+        kind: 'connectFailed',
+        to: at,
+        // The core names the address a failed connection was from, where it
+        // had one: on loopback, this machine's.
+        ...(exposure === 'loopback'
+          ? { from: endpoint(isIP(address) === 6 ? '::1' : '127.0.0.1', this.#nextPort()) }
+          : {}),
+      });
+      last = connectionRefused();
+    }
+    throw last;
+  }
+
+  /** Whether any route, listener or name of the session serves `host`, on any port. */
+  #serves(host: string): boolean {
+    const prefix = `${host}:`;
+    return (
+      [...this.#world.routes.keys(), ...this.#world.listeners.keys()].some((key) =>
+        key.startsWith(prefix),
+      ) ||
+      this.#world.lookups.has(host) ||
+      this.#world.book.has(host)
+    );
+  }
+
+  /**
+   * Opens a stream to `destination`, hands the server's end to its route
+   * or listener, and returns the client's end; `undefined` if nothing
+   * takes it. A stream through Tor fails once the session has ended.
+   */
+  async #open(destination: Destination | undefined): Promise<MemoryStream | undefined> {
+    if (destination === undefined) {
+      await delay(0);
+      return undefined;
+    }
+    const direct = destination.direct;
+    const viaTor = direct === undefined && destination.path !== true;
+    if (viaTor && this.#world.closed) {
+      throw closed();
+    }
+    let client: { peer: NativeAddress | null; local: NativeAddress | null } = {
+      peer: null,
+      local: null,
+    };
+    let server: { peer: NativeAddress | null; local: NativeAddress | null } = {
+      peer: null,
+      local: null,
+    };
+    if (direct !== undefined) {
+      const family = familyOf(direct.address);
+      const peer = { address: direct.address, family, port: direct.port };
+      const local =
+        zoneOf(direct.address) === 'loopback'
+          ? { address: family === 'IPv6' ? '::1' : '127.0.0.1', family, port: this.#nextPort() }
+          : null;
+      client = { peer, local };
+      server = { peer: local, local: peer };
+    } else if (destination.peer !== undefined) {
+      const { address, port } = destination.peer;
+      client = { peer: { address, family: familyOf(address), port }, local: null };
+    } else if ('listener' in destination.to && destination.to.listener.circuits) {
+      server = {
+        peer: { address: this.#world.circuit(this.#isolation), family: 'IPv6', port: 0 },
+        local: null,
+      };
+    }
+    const [near, far] = MemoryStream.pair(
+      client,
+      server,
+      {
+        // Through Tor, the client's end of a stream tells the far end
+        // nothing. A server out on the network that ends its connection
+        // ends the stream at the exit relay, so the client sees that end; a
+        // server of this package's, on an onion address, is on Tor's stream
+        // itself, and its end tells the client nothing either.
+        client: viaTor,
+        server: viaTor && 'listener' in destination.to,
+      },
+      (end) => this.#world.streams.delete(end),
+    );
+    const to = destination.to;
+    if ('listener' in to) {
+      if (!to.listener.offer(far)) {
+        await delay(0);
+        return undefined;
+      }
+    } else {
+      setImmediate(() => {
+        to.route(far, to.onion);
+      });
+    }
+    this.#world.streams.add(near);
+    this.#world.streams.add(far);
+    await delay(0);
+    if (viaTor && this.#world.closed) {
+      near.destroy();
+      far.destroy();
+      throw closed();
+    }
+    return near;
+  }
+}

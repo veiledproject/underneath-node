@@ -1,0 +1,2205 @@
+{
+  "format": 1,
+  "core": "underneath",
+  "groups": {
+    "session": {
+      "offered": [
+        "Session",
+        "defaultSession",
+        "session.ready()",
+        "session.started",
+        "session.close()",
+        "session.closeSync()",
+        "await using (Symbol.asyncDispose)",
+        "the session option of every module"
+      ]
+    },
+    "version": {
+      "offered": ["version.core", "version.package"]
+    },
+    "state": {
+      "offered": [
+        "the session options persist, stateDir, workDir and identity",
+        "purge(name, { stateDir })"
+      ]
+    },
+    "lifecycle": {
+      "offered": [
+        "session.suspend()",
+        "session.resume()",
+        "session.networkChanged()",
+        "session.renewCircuits()"
+      ]
+    },
+    "events": {
+      "offered": [
+        "the session's events, as an EventEmitter's: 'starting', 'ready', 'stateDiscarded', 'stateNotKept', 'exposure', 'outdated', 'obsolete', 'reachable', 'unreachable', 'offline', 'online', 'connectFailed', 'dropped'",
+        "a scope's own events (session.with())"
+      ]
+    },
+    "errors": {
+      "offered": [
+        "errors with a code: Node's own where one fits, ERR_UNDERNEATH_* otherwise, and exposure on a refusal"
+      ]
+    },
+    "gate": {
+      "offered": [
+        "the session options strict and refuse",
+        "session.with({ strict, refuse })",
+        "the 'exposure' event",
+        "ERR_UNDERNEATH_REFUSED with exposure"
+      ]
+    },
+    "tcp_streams": {
+      "offered": [
+        "underneath/net: connect, createConnection, Socket",
+        "underneath/tls, http, https, http2 and fetch over them"
+      ]
+    },
+    "tcp_listeners": {
+      "offered": [
+        "underneath/net: createServer, Server.listen on a private address or an onion address",
+        "the servers of underneath/tls, http, https and http2"
+      ]
+    },
+    "tcp_sockets": {
+      "omitted": "node:net sets no socket up before it connects or listens, and a stream through Tor has none of a socket's options; Node's setNoDelay and setKeepAlive are accepted and do nothing."
+    },
+    "udp": {
+      "offered": ["underneath/dgram: createSocket, Socket, private addresses only"]
+    },
+    "unix_sockets": {
+      "offered": ["underneath/net: connect({ path }), Server.listen(path)"]
+    },
+    "pipes": {
+      "offered": [
+        "underneath/net: connect({ path }) and Server.listen(path) with a Windows pipe's name"
+      ]
+    },
+    "blocking": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise."
+    },
+    "names": {
+      "offered": [
+        "underneath/dns and underneath/dns/promises: lookup, reverse, resolve4, resolve6, Resolver",
+        "the session options hosts and hostsFile",
+        "session.setHost()",
+        "session.deleteHost()"
+      ]
+    },
+    "circuits": {
+      "offered": ["session.with({ isolation, family, exit: { keep, share, ports } })"]
+    },
+    "onion_services": {
+      "offered": [
+        "onion.generateKey(), importKey(), readKey(), writeKey(), OnionKey.export()",
+        "session.keepOnionKey()",
+        "session.wipeOnionKey()",
+        "Server.listen({ onion: { key, publish } })",
+        "server.setPublished()",
+        "onion.isOnionAddress()",
+        "onion.addressOf()"
+      ]
+    },
+    "onion_client_authorization": {
+      "offered": [
+        "onion.ClientKey, ClientPublicKey, generateClientKey(), importClientKey(), readClientKey(s)(), writeClientKey(), readClientPublicKey(s)(), writeClientPublicKey()",
+        "the session option clientKeys",
+        "session.addClientKey()",
+        "session.removeClientKey()",
+        "Server.listen({ onion: { clientAuth } })",
+        "server.setClientAuth()"
+      ]
+    },
+    "onion_defences": {
+      "offered": ["Server.listen({ onion: { introductionRate, introductionPoints } })"]
+    },
+    "onion_circuits": {
+      "offered": ["Server.listen({ onion: { clientAddresses: 'circuit' } })"]
+    },
+    "bridges": {
+      "offered": ["the session options bridges and transports"]
+    },
+    "relay_sockets": {
+      "omitted": "it hands the application the raw sockets of Tor's own connections, which Node.js code has no use for without a socket of the system's."
+    },
+    "local_sockets": {
+      "omitted": "keepalive probes, interface binding and Multipath TCP belong to sockets outside Tor, which node:net does not tune either."
+    },
+    "system_sockets": {
+      "omitted": "Node.js code takes streams, not the system's sockets, and every Node.js interface runs over the package's own."
+    },
+    "private_network": {
+      "omitted": "a feature for testing the core; the package's tests use underneath/testing."
+    },
+    "onion_proof_of_work": {
+      "omitted": "proof of work links LGPL code into the core, and the package's binaries contain only permissively licensed code, so they are built without the feature; docs/limitations.md says what that leaves out."
+    }
+  },
+  "items": {
+    "Blockage": {
+      "offered": "the reason of the 'offline' event",
+      "digest": "fe55f5f8feedf0d5"
+    },
+    "Blockage::ClockSkewed": {
+      "offered": "the 'offline' event's reason 'clockSkewed'",
+      "digest": "b501af9d75919d4b"
+    },
+    "Blockage::Filtered": {
+      "offered": "the 'offline' event's reason 'filtered'",
+      "digest": "b501af9d75919d4b"
+    },
+    "Blockage::NoNetwork": {
+      "offered": "the 'offline' event's reason 'noNetwork'",
+      "digest": "b501af9d75919d4b"
+    },
+    "Blockage::NoRelayList": {
+      "offered": "the 'offline' event's reason 'noRelayList'",
+      "digest": "b501af9d75919d4b"
+    },
+    "Blockage::TorUnreachable": {
+      "offered": "the 'offline' event's reason 'torUnreachable'",
+      "digest": "b501af9d75919d4b"
+    },
+    "Blockage::description": {
+      "omitted": "the 'offline' event gives its reason as a name for code to act on; what a person reads is the application's to write.",
+      "digest": "853963297551cd17"
+    },
+    "Config": {
+      "offered": "new Session(options): the options object",
+      "digest": "58399b1b1b16ed3b"
+    },
+    "Config::bridge": {
+      "offered": "the session option bridges",
+      "digest": "f5ddfbdcd8aef748"
+    },
+    "Config::bridges": {
+      "offered": "the session option bridges",
+      "digest": "8be75611862854d2"
+    },
+    "Config::client_key": {
+      "offered": "the session option clientKeys",
+      "digest": "9ccac0b6da904542"
+    },
+    "Config::client_keys": {
+      "offered": "the session option clientKeys",
+      "digest": "4362ec66230d345e"
+    },
+    "Config::hosts_file": {
+      "offered": "the session option hostsFile",
+      "digest": "a9b6c974b0ef5911"
+    },
+    "Config::identity": {
+      "offered": "the session option identity",
+      "digest": "b0edb6cf0d3b9bdf"
+    },
+    "Config::keep": {
+      "offered": "the session option persist",
+      "digest": "da5cef52f58270e9"
+    },
+    "Config::new": {
+      "offered": "new Session({ name })",
+      "digest": "e9d5167383a592f8"
+    },
+    "Config::on_event": {
+      "offered": "the session's events, an EventEmitter's",
+      "digest": "25ecfea82ca474e2"
+    },
+    "Config::onion_key": {
+      "offered": "listen({ onion: { key } }), which gives the key to the session",
+      "digest": "3ddbec5e8714013f"
+    },
+    "Config::onion_keys": {
+      "offered": "listen({ onion: { key } }), which gives the key to the session",
+      "digest": "74e92996e626383b"
+    },
+    "Config::refuse": {
+      "offered": "the session option refuse",
+      "digest": "26a44078a901c8ed"
+    },
+    "Config::resolve": {
+      "offered": "the session option hosts",
+      "digest": "5356a4e9b6a3b28c"
+    },
+    "Config::sandboxed": {
+      "omitted": "for hosts that cannot start programs; Node.js can start programs.",
+      "digest": "e4b8d16b79919060"
+    },
+    "Config::state_folder": {
+      "offered": "the session option stateDir",
+      "digest": "31ce3e2908ba8116"
+    },
+    "Config::strict": {
+      "offered": "the session option strict",
+      "digest": "d37bf7217bdd8948"
+    },
+    "Config::transport": {
+      "offered": "the session option transports",
+      "digest": "ea1a14f270dc1572"
+    },
+    "Config::transports": {
+      "offered": "the session option transports",
+      "digest": "fc3767c4f70480cc"
+    },
+    "Config::without_hosts_file": {
+      "offered": "the session option hostsFile: false",
+      "digest": "b7b51641ee241193"
+    },
+    "Config::working_folder": {
+      "offered": "the session option workDir",
+      "digest": "31ce3e2908ba8116"
+    },
+    "Error": {
+      "offered": "errors with a code, Node's own where one fits and ERR_UNDERNEATH_* otherwise",
+      "digest": "071deb06eb5a5289"
+    },
+    "Error::endpoint": {
+      "offered": "the error's address, port, path or hostname, as Node's errors carry them",
+      "digest": "66acdffaaf99ea64"
+    },
+    "Error::kind": {
+      "offered": "error.code",
+      "digest": "bbf1c2b9d8ac5b9c"
+    },
+    "Error::of": {
+      "omitted": "Rust's plumbing to find the crate's error inside a standard one; a Node.js error is the package's error itself.",
+      "digest": "bee8bebdb36b4525"
+    },
+    "ErrorKind": {
+      "offered": "error.code",
+      "digest": "06d4e38abc86dc37"
+    },
+    "ErrorKind::Closed": {
+      "offered": "the code ECONNRESET",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::ConnectionRefused": {
+      "offered": "the code ECONNREFUSED",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::ExitRefused": {
+      "offered": "the code ECONNREFUSED",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::Failed": {
+      "offered": "the code ERR_UNDERNEATH_FAILED",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::InvalidAddress": {
+      "offered": "the code ERR_UNDERNEATH_INVALID_ADDRESS",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::InvalidClients": {
+      "offered": "the code ERR_UNDERNEATH_INVALID_CLIENTS",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::InvalidConfig": {
+      "offered": "the code ERR_UNDERNEATH_INVALID_CONFIG",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::InvalidOnion": {
+      "offered": "the code ERR_UNDERNEATH_INVALID_ONION",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::LocalName": {
+      "offered": "the code ERR_UNDERNEATH_LOCAL_NAME",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::LookupFailed": {
+      "offered": "the code EAI_AGAIN",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::NameNotFound": {
+      "offered": "the code ENOTFOUND",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::NoPath": {
+      "offered": "the code EHOSTUNREACH",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::NotPublished": {
+      "offered": "the code ERR_UNDERNEATH_NOT_PUBLISHED",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::Obsolete": {
+      "offered": "the code ERR_UNDERNEATH_OBSOLETE",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::OnionNeedsKey": {
+      "offered": "the code ERR_UNDERNEATH_ONION_NEEDS_KEY",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::OnionNoAnswer": {
+      "offered": "the code ERR_UNDERNEATH_ONION_NO_ANSWER",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::OnionNotFound": {
+      "offered": "the code ERR_UNDERNEATH_ONION_NOT_FOUND",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::OnionWrongKey": {
+      "offered": "the code ERR_UNDERNEATH_ONION_WRONG_KEY",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::Refused": {
+      "offered": "the code ERR_UNDERNEATH_REFUSED, with the exposure in error.exposure",
+      "digest": "6d85ced26628989d"
+    },
+    "ErrorKind::Reset": {
+      "offered": "the code ECONNRESET",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::Stopped": {
+      "offered": "the code ERR_UNDERNEATH_CLOSED",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::TimedOut": {
+      "offered": "the code ETIMEDOUT",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::TorUnreachable": {
+      "offered": "the code ERR_UNDERNEATH_TOR_UNREACHABLE",
+      "digest": "c36683c365139311"
+    },
+    "ErrorKind::WorkingDir": {
+      "offered": "the code ERR_UNDERNEATH_WORKING_DIR",
+      "digest": "c36683c365139311"
+    },
+    "Event": {
+      "offered": "the session's events, one per kind",
+      "digest": "b30424d2b0c97f92"
+    },
+    "Event::ConnectFailed": {
+      "offered": "the session's 'connectFailed' event",
+      "digest": "338336eadc40b569"
+    },
+    "Event::Dropped": {
+      "offered": "the session's 'dropped' event",
+      "digest": "4f91bcc49b3b7863"
+    },
+    "Event::Exposed": {
+      "offered": "the session's 'exposure' event",
+      "digest": "469757b9e056988f"
+    },
+    "Event::Obsolete": {
+      "offered": "the session's 'obsolete' event",
+      "digest": "f9e31ad225441a7f"
+    },
+    "Event::Offline": {
+      "offered": "the session's 'offline' event",
+      "digest": "ac57e3c3ff4ec9f3"
+    },
+    "Event::Online": {
+      "offered": "the session's 'online' event",
+      "digest": "b501af9d75919d4b"
+    },
+    "Event::Outdated": {
+      "offered": "the session's 'outdated' event",
+      "digest": "f9e31ad225441a7f"
+    },
+    "Event::Reachable": {
+      "offered": "the session's 'reachable' event",
+      "digest": "724646c6f75dc940"
+    },
+    "Event::Ready": {
+      "offered": "the session's 'ready' event",
+      "digest": "b501af9d75919d4b"
+    },
+    "Event::Starting": {
+      "offered": "the session's 'starting' event",
+      "digest": "b501af9d75919d4b"
+    },
+    "Event::StateDiscarded": {
+      "offered": "the session's 'stateDiscarded' event",
+      "digest": "b501af9d75919d4b"
+    },
+    "Event::StateNotKept": {
+      "offered": "the session's 'stateNotKept' event",
+      "digest": "b501af9d75919d4b"
+    },
+    "Event::Unreachable": {
+      "offered": "the session's 'unreachable' event",
+      "digest": "724646c6f75dc940"
+    },
+    "IpVersion": {
+      "offered": "session.with({ family })",
+      "digest": "5d38c843e042c616"
+    },
+    "IpVersion::Any": {
+      "offered": "session.with() without family",
+      "digest": "46ba92b80fbb4d30"
+    },
+    "IpVersion::V4": {
+      "offered": "session.with({ family: 4 })",
+      "digest": "46ba92b80fbb4d30"
+    },
+    "IpVersion::V6": {
+      "offered": "session.with({ family: 6 })",
+      "digest": "46ba92b80fbb4d30"
+    },
+    "Keep": {
+      "offered": "the session option persist",
+      "digest": "c655702ebe75ed51"
+    },
+    "Keep::Nothing": {
+      "offered": "persist: false, the default",
+      "digest": "2c0978bf514898db"
+    },
+    "Keep::State": {
+      "offered": "persist: true",
+      "digest": "2c0978bf514898db"
+    },
+    "Keep::StateWithNewGuards": {
+      "offered": "persist: 'freshGuards'",
+      "digest": "2c0978bf514898db"
+    },
+    "Net": {
+      "offered": "Session: a session, and each scope session.with() gives, is the handle every module takes as { session }",
+      "digest": "58399b1b1b16ed3b"
+    },
+    "Net::blocking_start": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "28b6d4f15799c57b"
+    },
+    "Net::exit_allowing": {
+      "offered": "session.with({ exit: { ports } })",
+      "digest": "35fdf354b42a9100"
+    },
+    "Net::isolated": {
+      "offered": "session.with({ isolation })",
+      "digest": "606bc09fb53e202b"
+    },
+    "Net::keeping_exit": {
+      "offered": "session.with({ exit: { keep: true } })",
+      "digest": "206ee83211c8873c"
+    },
+    "Net::observed": {
+      "offered": "a scope's own events, on the Session session.with() gives",
+      "digest": "278d38c86fe7fc09"
+    },
+    "Net::refusing": {
+      "offered": "session.with({ refuse })",
+      "digest": "ea8da6c02c076eda"
+    },
+    "Net::sharing_exit": {
+      "offered": "session.with({ exit: { share: true } })",
+      "digest": "206ee83211c8873c"
+    },
+    "Net::start": {
+      "offered": "session.ready() on a scope",
+      "digest": "405d4497721c380f"
+    },
+    "Net::strict": {
+      "offered": "session.with({ strict })",
+      "digest": "3542b0deafa38e69"
+    },
+    "Net::with_ip_version": {
+      "offered": "session.with({ family })",
+      "digest": "44da36829024d547"
+    },
+    "Net::without_hosts_file": {
+      "offered": "session.with({ hostsFile: false })",
+      "digest": "cac37b1e81fc888e"
+    },
+    "Session": {
+      "offered": "Session",
+      "digest": "58399b1b1b16ed3b"
+    },
+    "Session::add_client_key": {
+      "offered": "session.addClientKey()",
+      "digest": "90bfc2b9d192a9fc"
+    },
+    "Session::add_onion_key": {
+      "offered": "listen({ onion: { key } }), which gives the key to the session",
+      "digest": "4c40258615693be0"
+    },
+    "Session::blocking_start": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "28b6d4f15799c57b"
+    },
+    "Session::close": {
+      "offered": "session.close(), session.closeSync() and await using",
+      "digest": "28b6d4f15799c57b"
+    },
+    "Session::forget_name": {
+      "offered": "session.deleteHost()",
+      "digest": "6d9aa8d3781b6099"
+    },
+    "Session::is_onion_listened": {
+      "omitted": "Node.js code asks a server, through server.listening; which servers listen on an address is the package's to track.",
+      "digest": "c8fdc486dc602134"
+    },
+    "Session::is_started": {
+      "offered": "session.started",
+      "digest": "eee9f9786ff4ffdd"
+    },
+    "Session::keep_onion_key": {
+      "offered": "session.keepOnionKey()",
+      "digest": "7826ae5c709a1fc9"
+    },
+    "Session::net": {
+      "offered": "the session itself, passed as { session } to every module",
+      "digest": "1521b63716e80802"
+    },
+    "Session::network_changed": {
+      "offered": "session.networkChanged()",
+      "digest": "63c250834de89610"
+    },
+    "Session::new": {
+      "offered": "new Session(options)",
+      "digest": "2c461de0a29a001c"
+    },
+    "Session::onion_clients": {
+      "omitted": "the application gives the clients an address admits, and keeps them.",
+      "digest": "41aae1a72afa477b"
+    },
+    "Session::remove_client_key": {
+      "offered": "session.removeClientKey()",
+      "digest": "1187fb7bd27a5233"
+    },
+    "Session::remove_onion_key": {
+      "offered": "server.close() of the last server on the address, which gives the key back",
+      "digest": "92d3b08e56876f65"
+    },
+    "Session::renew_circuits": {
+      "offered": "session.renewCircuits()",
+      "digest": "63c250834de89610"
+    },
+    "Session::resolve": {
+      "offered": "session.setHost()",
+      "digest": "c62099c2b0ac1d08"
+    },
+    "Session::resume": {
+      "offered": "session.resume()",
+      "digest": "63c250834de89610"
+    },
+    "Session::set_onion_clients": {
+      "offered": "server.setClientAuth()",
+      "digest": "552b30705a90d4ee"
+    },
+    "Session::set_onion_published": {
+      "offered": "listen({ onion: { publish } }) and server.setPublished()",
+      "digest": "0d9a21be3080eb8e"
+    },
+    "Session::start": {
+      "offered": "session.ready()",
+      "digest": "405d4497721c380f"
+    },
+    "Session::stop": {
+      "omitted": "close() covers what a Node.js application needs; stopping every handle at once without sealing has no Node.js convention to follow.",
+      "digest": "2e77fba31aea61f8"
+    },
+    "Session::suspend": {
+      "offered": "session.suspend()",
+      "digest": "63c250834de89610"
+    },
+    "Session::wipe_onion_key": {
+      "offered": "session.wipeOnionKey()",
+      "digest": "669d43bc380dab5e"
+    },
+    "VERSION": {
+      "offered": "version.core",
+      "digest": "24ce356f765d0aee"
+    },
+    "bridge": {
+      "offered": "the session options bridges and transports",
+      "digest": "4b8c5bb2d0982ce3"
+    },
+    "bridge::Bridge": {
+      "offered": "a line of the session option bridges",
+      "digest": "0cf105b5a32c0bd5"
+    },
+    "bridge::Bridge::addr": {
+      "omitted": "reads a parsed bridge line back; Node.js code passes the lines as text and keeps them.",
+      "digest": "da3a665558aaf0a1"
+    },
+    "bridge::Bridge::line": {
+      "omitted": "reads a parsed bridge line back; Node.js code passes the lines as text and keeps them.",
+      "digest": "b49a707e20ebbf48"
+    },
+    "bridge::Bridge::transport": {
+      "omitted": "reads a parsed bridge line back; Node.js code passes the lines as text and keeps them.",
+      "digest": "a721610317aade57"
+    },
+    "bridge::BridgeError": {
+      "offered": "ERR_INVALID_ARG_VALUE from new Session(), naming the bridge by its place",
+      "digest": "26073e87dbd25a71"
+    },
+    "bridge::BridgeError::Malformed": {
+      "offered": "ERR_INVALID_ARG_VALUE from new Session()",
+      "digest": "b30589bfdc605c2e"
+    },
+    "bridge::Transport": {
+      "offered": "an entry of the session option transports: { path, protocols }",
+      "digest": "2b1686819ef11995"
+    },
+    "bridge::Transport::arg": {
+      "digest": "2bb248a59c3cd887",
+      "offered": "the transports option's args"
+    },
+    "bridge::Transport::args": {
+      "digest": "3df04b0210210e85",
+      "offered": "the transports option's args"
+    },
+    "bridge::Transport::arguments": {
+      "omitted": "reads a transport back; Node.js code passes it as a plain object and keeps it.",
+      "digest": "6fc3cbf402374d5c"
+    },
+    "bridge::Transport::names": {
+      "omitted": "reads a transport back; Node.js code passes it as a plain object and keeps it.",
+      "digest": "6fc3cbf402374d5c"
+    },
+    "bridge::Transport::new": {
+      "offered": "{ path, protocols } in the session option transports",
+      "digest": "ff57bbaf7707348d"
+    },
+    "bridge::Transport::program": {
+      "omitted": "reads a transport back; Node.js code passes it as a plain object and keeps it.",
+      "digest": "d943113df3183492"
+    },
+    "bridge::TransportError": {
+      "offered": "ERR_INVALID_ARG_VALUE from new Session(), naming the transport",
+      "digest": "e1599c181d6746ef"
+    },
+    "bridge::TransportError::InvalidName": {
+      "offered": "ERR_INVALID_ARG_VALUE from new Session()",
+      "digest": "b30589bfdc605c2e"
+    },
+    "bridge::TransportError::NoName": {
+      "offered": "ERR_INVALID_ARG_VALUE from new Session()",
+      "digest": "b30589bfdc605c2e"
+    },
+    "bridge::TransportError::RelativePath": {
+      "offered": "ERR_INVALID_ARG_VALUE from new Session()",
+      "digest": "b30589bfdc605c2e"
+    },
+    "gate": {
+      "offered": "the session options strict and refuse, and the 'exposure' event",
+      "digest": "8c4f5b0244abee1e"
+    },
+    "gate::Endpoint": {
+      "offered": "the 'exposure' event's to, the endpoint as text",
+      "digest": "169553ae33c59682"
+    },
+    "gate::Endpoint::Abstract": {
+      "digest": "61c457d6b80bfe5d",
+      "offered": "the 'exposure' event's to, the path as node:net gives an abstract name, starting with '\\0'"
+    },
+    "gate::Endpoint::Fifo": {
+      "omitted": "the package opens no Unix pipe or FIFO, so no exposure names one.",
+      "digest": "6c4fff03e77fa8f2"
+    },
+    "gate::Endpoint::Inet": {
+      "offered": "the 'exposure' event's to, as text",
+      "digest": "61ee702d94f3784a"
+    },
+    "gate::Endpoint::Name": {
+      "offered": "the 'exposure' event's to, as text",
+      "digest": "bcd45fdc2d04b2fd"
+    },
+    "gate::Endpoint::NamedPipe": {
+      "offered": "the 'exposure' event's to, as text",
+      "digest": "bcd45fdc2d04b2fd"
+    },
+    "gate::Endpoint::Program": {
+      "offered": "the 'exposure' event's to, as text",
+      "digest": "6c4fff03e77fa8f2"
+    },
+    "gate::Endpoint::Unix": {
+      "offered": "the 'exposure' event's to, as text",
+      "digest": "6c4fff03e77fa8f2"
+    },
+    "gate::Endpoint::Unnamed": {
+      "omitted": "the package opens no Unix socket without a path, so no exposure names one.",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Exposure": {
+      "offered": "the Exposure type: the names refuse takes, and the exposure of an event or an error",
+      "digest": "cf9d52a9d045b8d6"
+    },
+    "gate::Exposure::ALL": {
+      "omitted": "a list for Rust code to iterate; the Exposure type names each one, and refuse fails with ERR_INVALID_ARG_VALUE on any other name.",
+      "digest": "94f195c331b10e2a"
+    },
+    "gate::Exposure::LocalNetwork": {
+      "offered": "the exposure 'localNetwork'",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Exposure::Loopback": {
+      "offered": "the exposure 'loopback'",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Exposure::Multipath": {
+      "omitted": "Multipath TCP is a socket outside Tor, which the package never opens, as node:net does not.",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Exposure::NamedPipe": {
+      "offered": "the exposure 'namedPipe'",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Exposure::Transport": {
+      "offered": "the exposure 'pluggableTransport'",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Exposure::UnixSocket": {
+      "offered": "the exposure 'unixSocket'",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Exposure::description": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "f79b0d7c0ad8f825"
+    },
+    "gate::Zone": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "487f8e081c22af6c"
+    },
+    "gate::Zone::LocalNetwork": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Zone::Loopback": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Zone::Tor": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "83170a0d36a2a109"
+    },
+    "gate::Zone::of": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "90be5246dfe9db98"
+    },
+    "gate::Zone::of_ip": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "c41d4c0c39160a38"
+    },
+    "gate::bootstrap_relays": {
+      "omitted": "for proofs that a program reaches only Tor's relays; the package's own proof takes the list from the core in Rust.",
+      "digest": "aa941b60e2c35926"
+    },
+    "gate::is_destination": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "78c7ec62adbeaf46"
+    },
+    "local::blocking": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "649096e6a13c1168"
+    },
+    "local::blocking::udp_socket_for": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "10283ccab92ba25c"
+    },
+    "local::udp_socket_for": {
+      "offered": "socket.send() or socket.connect() on a socket not yet bound, which binds it to the local address that reaches the destination",
+      "digest": "77df4eac325aea90"
+    },
+    "names": {
+      "offered": "underneath/dns and underneath/dns/promises",
+      "digest": "c45d9e9f77e72dc1"
+    },
+    "names::Lookup": {
+      "offered": "the LookupAddress results of dns.lookup()",
+      "digest": "7437ca5c2f2e7397"
+    },
+    "names::Lookup::addresses": {
+      "offered": "dns.lookup(name, { all: true })",
+      "digest": "bbdba13b3e75d40b"
+    },
+    "names::Lookup::into_addresses": {
+      "offered": "dns.lookup(name, { all: true })",
+      "digest": "bf9207fb9749ed3d"
+    },
+    "names::Lookup::source": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "ff160a0e0a9ff1fe"
+    },
+    "names::NameLookup": {
+      "offered": "the names dns.reverse() gives",
+      "digest": "7437ca5c2f2e7397"
+    },
+    "names::NameLookup::into_names": {
+      "offered": "dns.reverse()",
+      "digest": "b84bd969bfe16c1a"
+    },
+    "names::NameLookup::names": {
+      "offered": "dns.reverse()",
+      "digest": "eb7e4b003d9811bc"
+    },
+    "names::NameLookup::source": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "ff160a0e0a9ff1fe"
+    },
+    "names::Source": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "02eceec3e667dfb1"
+    },
+    "names::Source::Address": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "671704ff89a744f4"
+    },
+    "names::Source::AddressBook": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "671704ff89a744f4"
+    },
+    "names::Source::HostsFile": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "671704ff89a744f4"
+    },
+    "names::Source::Localhost": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "671704ff89a744f4"
+    },
+    "names::Source::Tor": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "671704ff89a744f4"
+    },
+    "names::Source::is_known": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "c70f2814890f97f5"
+    },
+    "names::blocking": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "c45d9e9f77e72dc1"
+    },
+    "names::blocking::lookup": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "78897e5c7867c134"
+    },
+    "names::blocking::lookup_addr": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "3380fd193a9a1088"
+    },
+    "names::is_localhost": {
+      "omitted": "a detail of the core's own reasoning; the package reports what Node.js code acts on: the address, the exposure, the error.",
+      "digest": "ad9ef2e0a5302612"
+    },
+    "names::is_onion_address": {
+      "offered": "onion.isOnionAddress()",
+      "digest": "ad9ef2e0a5302612"
+    },
+    "names::lookup": {
+      "offered": "dns.lookup(), dns.resolve4(), dns.resolve6() and their promises",
+      "digest": "e80bd8e723f5f110"
+    },
+    "names::lookup_addr": {
+      "offered": "dns.reverse()",
+      "digest": "3c0c92dbab7e01fc"
+    },
+    "names::lookup_addr_known": {
+      "digest": "0fa52a29d5c1e667",
+      "omitted": "node:dns has no reverse lookup that answers without the network; dns.reverse() answers from the same names and the hosts file before it goes through Tor"
+    },
+    "names::lookup_known": {
+      "digest": "760eb0044bf40e8d",
+      "omitted": "node:dns has no lookup that answers without the network; a Node.js application asks underneath/dns, which answers from the same names and the hosts file before it goes through Tor"
+    },
+    "net": {
+      "offered": "underneath/net",
+      "digest": "33cb8a4ab1593552"
+    },
+    "net::TcpListener": {
+      "offered": "net.Server, and the servers of tls, http, https and http2",
+      "digest": "ca510a51e554b096"
+    },
+    "net::TcpListener::accept": {
+      "offered": "the server's 'connection' event",
+      "digest": "496c9ce4dcfba2fb"
+    },
+    "net::TcpListener::bind": {
+      "offered": "server.listen()",
+      "digest": "67b6baaae7b0e9a1"
+    },
+    "net::TcpListener::circuit_addresses": {
+      "omitted": "the application sets it once, in listen(), and keeps it; node:net has no setter of it to read back.",
+      "digest": "ebe089bc20f37525"
+    },
+    "net::TcpListener::local_addr": {
+      "offered": "server.address()",
+      "digest": "8a8d2bbf2c4ea9f7"
+    },
+    "net::TcpListener::onion_addr": {
+      "offered": "server.address() of a server on an onion address",
+      "digest": "1b4c84a697d41f15"
+    },
+    "net::TcpListener::reachable": {
+      "offered": "'listening', which a server on an onion address emits once it is published",
+      "digest": "b6e129bc936f9b56"
+    },
+    "net::TcpListener::set_circuit_addresses": {
+      "offered": "listen({ onion: { clientAddresses: 'circuit' } })",
+      "digest": "fdc8f0be299c5920"
+    },
+    "net::TcpListener::set_ttl": {
+      "omitted": "a server through node:net sets no TTL, and a listener on an onion address has none.",
+      "digest": "b32a9f57206868e8"
+    },
+    "net::TcpListener::ttl": {
+      "omitted": "a server through node:net sets no TTL, and a listener on an onion address has none.",
+      "digest": "8aa7f1a199fba1fd"
+    },
+    "net::TcpStream": {
+      "offered": "net.Socket",
+      "digest": "46f0272167f48b6e"
+    },
+    "net::TcpStream::connect": {
+      "offered": "net.connect() and net.createConnection()",
+      "digest": "8bb588de77025409"
+    },
+    "net::TcpStream::into_split": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "586a1beeead3e372"
+    },
+    "net::TcpStream::linger": {
+      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "digest": "bd02b5e6383a3e12"
+    },
+    "net::TcpStream::local_addr": {
+      "offered": "socket.localAddress, localPort and localFamily, and socket.address()",
+      "digest": "8190037812e8c107"
+    },
+    "net::TcpStream::nodelay": {
+      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "digest": "e62c4451bb805379"
+    },
+    "net::TcpStream::onion_circuit": {
+      "offered": "socket.remoteAddress on a server that listens with clientAddresses: 'circuit'",
+      "digest": "b7bc9dc4fb9c7e4f"
+    },
+    "net::TcpStream::peek": {
+      "omitted": "node:net and node:dgram have no peek: Node.js code reads what arrives through events.",
+      "digest": "d1caafda2b734ac4"
+    },
+    "net::TcpStream::peer_addr": {
+      "offered": "socket.remoteAddress, remotePort and remoteFamily",
+      "digest": "8190037812e8c107"
+    },
+    "net::TcpStream::quickack": {
+      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "digest": "5e210aca22813c5f"
+    },
+    "net::TcpStream::readable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "59296704e2326806"
+    },
+    "net::TcpStream::ready": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "0edf5eb47224d04e"
+    },
+    "net::TcpStream::set_linger": {
+      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "digest": "e8806bf78f826b8b"
+    },
+    "net::TcpStream::set_nodelay": {
+      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "digest": "1b10171e324ccfb6"
+    },
+    "net::TcpStream::set_quickack": {
+      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "digest": "b510c65e8d5f9ed4"
+    },
+    "net::TcpStream::set_ttl": {
+      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "digest": "b915edfc9f763758"
+    },
+    "net::TcpStream::set_zero_linger": {
+      "omitted": "a stream through Tor cannot send a reset; socket.resetAndDestroy() destroys the socket without one.",
+      "digest": "87e1191906d08846"
+    },
+    "net::TcpStream::split": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "835b6890db7b3372"
+    },
+    "net::TcpStream::take_error": {
+      "omitted": "Node.js reports a socket's error as its 'error' event.",
+      "digest": "a6c04a40f410a06c"
+    },
+    "net::TcpStream::try_read": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "92dad92db1eb9c84"
+    },
+    "net::TcpStream::try_write": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "2a7c8b3250e25472"
+    },
+    "net::TcpStream::ttl": {
+      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "digest": "bcc001b0708dc56d"
+    },
+    "net::TcpStream::writable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "59296704e2326806"
+    },
+    "net::ToSocketAddrs": {
+      "omitted": "Rust's conversion of addresses; Node.js takes a host and a port apart.",
+      "digest": "65b359372b94030c"
+    },
+    "net::UdpSocket": {
+      "offered": "dgram.Socket",
+      "digest": "76932e46aae51ef4"
+    },
+    "net::UdpSocket::bind": {
+      "offered": "socket.bind()",
+      "digest": "77df4eac325aea90"
+    },
+    "net::UdpSocket::bind_device": {
+      "omitted": "node:dgram tunes no interface, type of service or traffic class, and a socket on a private address needs none.",
+      "digest": "eeb45e835c7e00c8"
+    },
+    "net::UdpSocket::broadcast": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "b5b3561a143a3c8b"
+    },
+    "net::UdpSocket::connect": {
+      "offered": "socket.connect()",
+      "digest": "e9531c4ae5e2d4ce"
+    },
+    "net::UdpSocket::device": {
+      "omitted": "node:dgram tunes no interface, type of service or traffic class, and a socket on a private address needs none.",
+      "digest": "ba0f64e8bcaf9ee7"
+    },
+    "net::UdpSocket::join_multicast_v4": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "8a845371aa11836c"
+    },
+    "net::UdpSocket::join_multicast_v6": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "9dc73aa3cc34ba4a"
+    },
+    "net::UdpSocket::leave_multicast_v4": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "8a845371aa11836c"
+    },
+    "net::UdpSocket::leave_multicast_v6": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "9dc73aa3cc34ba4a"
+    },
+    "net::UdpSocket::local_addr": {
+      "offered": "socket.address()",
+      "digest": "809b52c061e790a9"
+    },
+    "net::UdpSocket::multicast_loop_v4": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "b5b3561a143a3c8b"
+    },
+    "net::UdpSocket::multicast_loop_v6": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "b5b3561a143a3c8b"
+    },
+    "net::UdpSocket::multicast_ttl_v4": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "55ca5560d58075e7"
+    },
+    "net::UdpSocket::peek": {
+      "omitted": "node:net and node:dgram have no peek: Node.js code reads what arrives through events.",
+      "digest": "781e639a70326fc6"
+    },
+    "net::UdpSocket::peek_from": {
+      "omitted": "node:net and node:dgram have no peek: Node.js code reads what arrives through events.",
+      "digest": "e6fecf33b2acccb3"
+    },
+    "net::UdpSocket::peek_sender": {
+      "omitted": "node:net and node:dgram have no peek: Node.js code reads what arrives through events.",
+      "digest": "c30ac3488643700d"
+    },
+    "net::UdpSocket::peer_addr": {
+      "offered": "socket.remoteAddress()",
+      "digest": "809b52c061e790a9"
+    },
+    "net::UdpSocket::readable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "bdaaca0dd639b878"
+    },
+    "net::UdpSocket::ready": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "04ff73fe1d5140bc"
+    },
+    "net::UdpSocket::recv": {
+      "offered": "the socket's 'message' event",
+      "digest": "781e639a70326fc6"
+    },
+    "net::UdpSocket::recv_from": {
+      "offered": "the socket's 'message' event, with rinfo",
+      "digest": "e6fecf33b2acccb3"
+    },
+    "net::UdpSocket::send": {
+      "offered": "socket.send() on a connected socket",
+      "digest": "103bfdb76a7aed1c"
+    },
+    "net::UdpSocket::send_to": {
+      "offered": "socket.send(msg, port, address)",
+      "digest": "b687820992056682"
+    },
+    "net::UdpSocket::set_broadcast": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "77801a51a8c005c8"
+    },
+    "net::UdpSocket::set_multicast_loop_v4": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "77801a51a8c005c8"
+    },
+    "net::UdpSocket::set_multicast_loop_v6": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "77801a51a8c005c8"
+    },
+    "net::UdpSocket::set_multicast_ttl_v4": {
+      "omitted": "broadcast and multicast reach every machine on a network or in a group, so a socket never sends to them and never joins a group; setBroadcast(true), addMembership() and addSourceSpecificMembership() fail with ERR_UNDERNEATH_UNSUPPORTED.",
+      "digest": "15615216977a6d52"
+    },
+    "net::UdpSocket::set_tclass_v6": {
+      "omitted": "node:dgram tunes no interface, type of service or traffic class, and a socket on a private address needs none.",
+      "digest": "e54f98f9f3f32d77"
+    },
+    "net::UdpSocket::set_tos_v4": {
+      "omitted": "node:dgram tunes no interface, type of service or traffic class, and a socket on a private address needs none.",
+      "digest": "15615216977a6d52"
+    },
+    "net::UdpSocket::set_ttl": {
+      "offered": "socket.setTTL()",
+      "digest": "15615216977a6d52"
+    },
+    "net::UdpSocket::take_error": {
+      "omitted": "Node.js reports a socket's error as its 'error' event.",
+      "digest": "8ec2217abd61060e"
+    },
+    "net::UdpSocket::tclass_v6": {
+      "omitted": "node:dgram tunes no interface, type of service or traffic class, and a socket on a private address needs none.",
+      "digest": "e46104de665a87c0"
+    },
+    "net::UdpSocket::tos_v4": {
+      "omitted": "node:dgram tunes no interface, type of service or traffic class, and a socket on a private address needs none.",
+      "digest": "55ca5560d58075e7"
+    },
+    "net::UdpSocket::try_peek": {
+      "omitted": "node:net and node:dgram have no peek: Node.js code reads what arrives through events.",
+      "digest": "03704222f529b282"
+    },
+    "net::UdpSocket::try_peek_from": {
+      "omitted": "node:net and node:dgram have no peek: Node.js code reads what arrives through events.",
+      "digest": "806b2014c52bc72f"
+    },
+    "net::UdpSocket::try_peek_sender": {
+      "omitted": "node:net and node:dgram have no peek: Node.js code reads what arrives through events.",
+      "digest": "809b52c061e790a9"
+    },
+    "net::UdpSocket::try_recv": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "03704222f529b282"
+    },
+    "net::UdpSocket::try_recv_from": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "806b2014c52bc72f"
+    },
+    "net::UdpSocket::try_send": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "a768da2ef5317d40"
+    },
+    "net::UdpSocket::try_send_to": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "09dd550edfecb672"
+    },
+    "net::UdpSocket::ttl": {
+      "omitted": "node:dgram reads no TTL back: setTTL() returns the value it sets.",
+      "digest": "55ca5560d58075e7"
+    },
+    "net::UdpSocket::writable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "bdaaca0dd639b878"
+    },
+    "net::UnixDatagram": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "16f175e964c45d7d"
+    },
+    "net::UnixDatagram::bind": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "c1f985fa99d000c4"
+    },
+    "net::UnixDatagram::connect": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "502104ec6575307f"
+    },
+    "net::UnixDatagram::local_addr": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::UnixDatagram::pair": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "267a3cb85f59c923"
+    },
+    "net::UnixDatagram::peer_addr": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::UnixDatagram::readable": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "889641f1f51c20f7"
+    },
+    "net::UnixDatagram::ready": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "271024d5107c1c17"
+    },
+    "net::UnixDatagram::recv": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "693b2c5be7ebd635"
+    },
+    "net::UnixDatagram::recv_from": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "499fb0a7e4fb4d2a"
+    },
+    "net::UnixDatagram::send": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "1591094dd354f25b"
+    },
+    "net::UnixDatagram::send_to": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "7c3d41f72ef3a85f"
+    },
+    "net::UnixDatagram::shutdown": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "754841452b6ae5fd"
+    },
+    "net::UnixDatagram::take_error": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "6faa3810dd89ee05"
+    },
+    "net::UnixDatagram::try_recv": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "529b46ffdde6fd9d"
+    },
+    "net::UnixDatagram::try_recv_from": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "9710d0fab377d242"
+    },
+    "net::UnixDatagram::try_send": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "58e715197a7eb8d3"
+    },
+    "net::UnixDatagram::try_send_to": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "568a6990459e1de7"
+    },
+    "net::UnixDatagram::unbound": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "60c1318139e4f6f8"
+    },
+    "net::UnixDatagram::writable": {
+      "omitted": "node:dgram has no Unix datagram sockets, so there is nothing for Node.js code to move from.",
+      "digest": "889641f1f51c20f7"
+    },
+    "net::UnixListener": {
+      "offered": "net.Server listening on a path",
+      "digest": "16f175e964c45d7d"
+    },
+    "net::UnixListener::accept": {
+      "offered": "the server's 'connection' event",
+      "digest": "d652946a7304726f"
+    },
+    "net::UnixListener::bind": {
+      "offered": "server.listen(path)",
+      "digest": "39dbb77532c3266f"
+    },
+    "net::UnixListener::bind_addr": {
+      "digest": "8ce2d17d3f27e41b",
+      "offered": "server.listen('\\0name'), an abstract name on Linux and Android"
+    },
+    "net::UnixListener::local_addr": {
+      "offered": "server.address(), the path",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::UnixListener::take_error": {
+      "omitted": "Node.js reports a socket's error as its 'error' event.",
+      "digest": "6faa3810dd89ee05"
+    },
+    "net::UnixSocket": {
+      "omitted": "node:net sets no socket up before it connects or listens.",
+      "digest": "16f175e964c45d7d"
+    },
+    "net::UnixSocket::bind": {
+      "omitted": "node:net sets no socket up before it connects or listens.",
+      "digest": "502104ec6575307f"
+    },
+    "net::UnixSocket::connect": {
+      "omitted": "node:net sets no socket up before it connects or listens.",
+      "digest": "dfbb67d35fa37372"
+    },
+    "net::UnixSocket::datagram": {
+      "omitted": "node:net sets no socket up before it connects or listens.",
+      "digest": "da0d9a361d81a8eb"
+    },
+    "net::UnixSocket::listen": {
+      "omitted": "node:net sets no socket up before it connects or listens.",
+      "digest": "2a64c8e4d6858c18"
+    },
+    "net::UnixSocket::new_datagram": {
+      "omitted": "node:net sets no socket up before it connects or listens.",
+      "digest": "98e69285664e4a72"
+    },
+    "net::UnixSocket::new_stream": {
+      "omitted": "node:net sets no socket up before it connects or listens.",
+      "digest": "98e69285664e4a72"
+    },
+    "net::UnixStream": {
+      "offered": "net.Socket connected to a path",
+      "digest": "16f175e964c45d7d"
+    },
+    "net::UnixStream::connect": {
+      "offered": "net.connect({ path })",
+      "digest": "8655dc4f7eb31e0b"
+    },
+    "net::UnixStream::connect_addr": {
+      "digest": "e34bc4800cb52a77",
+      "offered": "net.connect({ path: '\\0name' }), an abstract name on Linux and Android"
+    },
+    "net::UnixStream::into_split": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "2f8c230e74a020eb"
+    },
+    "net::UnixStream::local_addr": {
+      "omitted": "a client's end of a Unix socket has no name, and node:net reports none.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::UnixStream::pair": {
+      "omitted": "node:net has no connected pair of sockets.",
+      "digest": "08cd18fbe2c5c2f7"
+    },
+    "net::UnixStream::peer_addr": {
+      "offered": "socket.path, the path connected to",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::UnixStream::peer_cred": {
+      "omitted": "node:net has no counterpart, so there is nothing for Node.js code to move from.",
+      "digest": "15ac2d59399beaad"
+    },
+    "net::UnixStream::readable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "889641f1f51c20f7"
+    },
+    "net::UnixStream::ready": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "271024d5107c1c17"
+    },
+    "net::UnixStream::split": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "fdff15722637efe3"
+    },
+    "net::UnixStream::take_error": {
+      "omitted": "Node.js reports a socket's error as its 'error' event.",
+      "digest": "6faa3810dd89ee05"
+    },
+    "net::UnixStream::try_read": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "529b46ffdde6fd9d"
+    },
+    "net::UnixStream::try_write": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "58e715197a7eb8d3"
+    },
+    "net::UnixStream::writable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "889641f1f51c20f7"
+    },
+    "net::blocking::TcpListener::circuit_addresses": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "ebe089bc20f37525"
+    },
+    "net::blocking::TcpListener::set_circuit_addresses": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "fdc8f0be299c5920"
+    },
+    "net::blocking::TcpStream::onion_circuit": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "b7bc9dc4fb9c7e4f"
+    },
+    "net::lookup_host": {
+      "offered": "dns.lookup()",
+      "digest": "cd0c0ff7947d377b"
+    },
+    "net::tcp": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "33cb8a4ab1593552"
+    },
+    "net::tcp::OwnedReadHalf": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "46f0272167f48b6e"
+    },
+    "net::tcp::OwnedReadHalf::local_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8190037812e8c107"
+    },
+    "net::tcp::OwnedReadHalf::peek": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "3cfe903adea44226"
+    },
+    "net::tcp::OwnedReadHalf::peer_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8190037812e8c107"
+    },
+    "net::tcp::OwnedReadHalf::readable": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "59296704e2326806"
+    },
+    "net::tcp::OwnedReadHalf::ready": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "0edf5eb47224d04e"
+    },
+    "net::tcp::OwnedReadHalf::reunite": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8b448577e1efc2ed"
+    },
+    "net::tcp::OwnedReadHalf::try_read": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "92dad92db1eb9c84"
+    },
+    "net::tcp::OwnedWriteHalf": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "46f0272167f48b6e"
+    },
+    "net::tcp::OwnedWriteHalf::forget": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "463f14c47c033987"
+    },
+    "net::tcp::OwnedWriteHalf::local_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8190037812e8c107"
+    },
+    "net::tcp::OwnedWriteHalf::peer_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8190037812e8c107"
+    },
+    "net::tcp::OwnedWriteHalf::ready": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "0edf5eb47224d04e"
+    },
+    "net::tcp::OwnedWriteHalf::reunite": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "985a5132dd633c62"
+    },
+    "net::tcp::OwnedWriteHalf::try_write": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "2a7c8b3250e25472"
+    },
+    "net::tcp::OwnedWriteHalf::writable": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "59296704e2326806"
+    },
+    "net::tcp::ReadHalf": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "479b033320773112"
+    },
+    "net::tcp::ReadHalf::local_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8190037812e8c107"
+    },
+    "net::tcp::ReadHalf::peek": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "3cfe903adea44226"
+    },
+    "net::tcp::ReadHalf::peer_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8190037812e8c107"
+    },
+    "net::tcp::ReadHalf::readable": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "59296704e2326806"
+    },
+    "net::tcp::ReadHalf::ready": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "0edf5eb47224d04e"
+    },
+    "net::tcp::ReadHalf::try_read": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "92dad92db1eb9c84"
+    },
+    "net::tcp::ReuniteError": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "dd850cd982f40c65"
+    },
+    "net::tcp::WriteHalf": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "479b033320773112"
+    },
+    "net::tcp::WriteHalf::local_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8190037812e8c107"
+    },
+    "net::tcp::WriteHalf::peer_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8190037812e8c107"
+    },
+    "net::tcp::WriteHalf::ready": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "0edf5eb47224d04e"
+    },
+    "net::tcp::WriteHalf::try_write": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "2a7c8b3250e25472"
+    },
+    "net::tcp::WriteHalf::writable": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "59296704e2326806"
+    },
+    "net::unix": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8f88ba5f02f96d9b"
+    },
+    "net::unix::OwnedReadHalf": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "16f175e964c45d7d"
+    },
+    "net::unix::OwnedReadHalf::local_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::unix::OwnedReadHalf::peer_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::unix::OwnedReadHalf::readable": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "889641f1f51c20f7"
+    },
+    "net::unix::OwnedReadHalf::ready": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "271024d5107c1c17"
+    },
+    "net::unix::OwnedReadHalf::reunite": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "8c3142351a07c42d"
+    },
+    "net::unix::OwnedReadHalf::try_read": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "529b46ffdde6fd9d"
+    },
+    "net::unix::OwnedWriteHalf": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "16f175e964c45d7d"
+    },
+    "net::unix::OwnedWriteHalf::forget": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "17daa0fc61a7776c"
+    },
+    "net::unix::OwnedWriteHalf::local_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::unix::OwnedWriteHalf::peer_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::unix::OwnedWriteHalf::ready": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "271024d5107c1c17"
+    },
+    "net::unix::OwnedWriteHalf::reunite": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "114608cdec70ef3a"
+    },
+    "net::unix::OwnedWriteHalf::try_write": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "58e715197a7eb8d3"
+    },
+    "net::unix::OwnedWriteHalf::writable": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "889641f1f51c20f7"
+    },
+    "net::unix::ReadHalf": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "868e8c951be0df6d"
+    },
+    "net::unix::ReadHalf::local_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::unix::ReadHalf::peer_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::unix::ReadHalf::readable": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "889641f1f51c20f7"
+    },
+    "net::unix::ReadHalf::ready": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "271024d5107c1c17"
+    },
+    "net::unix::ReadHalf::try_read": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "529b46ffdde6fd9d"
+    },
+    "net::unix::ReuniteError": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "3a8dd06962bb9868"
+    },
+    "net::unix::WriteHalf": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "868e8c951be0df6d"
+    },
+    "net::unix::WriteHalf::local_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::unix::WriteHalf::peer_addr": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "10df1c0410f2a414"
+    },
+    "net::unix::WriteHalf::ready": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "271024d5107c1c17"
+    },
+    "net::unix::WriteHalf::try_write": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "58e715197a7eb8d3"
+    },
+    "net::unix::WriteHalf::writable": {
+      "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
+      "digest": "889641f1f51c20f7"
+    },
+    "net::unix::pipe": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "ee633816c1803923"
+    },
+    "net::unix::pipe::OpenOptions": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "70f71e3a5190fbbd"
+    },
+    "net::unix::pipe::OpenOptions::new": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "74286cd179d973db"
+    },
+    "net::unix::pipe::OpenOptions::open_receiver": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "24808887ef99303c"
+    },
+    "net::unix::pipe::OpenOptions::open_sender": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "0b07a3017616d87c"
+    },
+    "net::unix::pipe::OpenOptions::read_write": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "ff222bbe6811af12"
+    },
+    "net::unix::pipe::OpenOptions::unchecked": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "333186833171d949"
+    },
+    "net::unix::pipe::Receiver": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "8e7322bcf8f8a9a7"
+    },
+    "net::unix::pipe::Receiver::from_file": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "67caa92403a2514f"
+    },
+    "net::unix::pipe::Receiver::from_file_unchecked": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "67caa92403a2514f"
+    },
+    "net::unix::pipe::Receiver::readable": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "c4fe7553ca3c1c9f"
+    },
+    "net::unix::pipe::Receiver::ready": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "efb5378f3e91cc2f"
+    },
+    "net::unix::pipe::Receiver::try_read": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "8f836c9aa3798875"
+    },
+    "net::unix::pipe::Sender": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "8e7322bcf8f8a9a7"
+    },
+    "net::unix::pipe::Sender::from_file": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "8db6d75c2c59a58b"
+    },
+    "net::unix::pipe::Sender::from_file_unchecked": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "8db6d75c2c59a58b"
+    },
+    "net::unix::pipe::Sender::ready": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "efb5378f3e91cc2f"
+    },
+    "net::unix::pipe::Sender::try_write": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "1e90003e4889901b"
+    },
+    "net::unix::pipe::Sender::writable": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "c4fe7553ca3c1c9f"
+    },
+    "net::unix::pipe::pipe": {
+      "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
+      "digest": "4559fa259d58c913"
+    },
+    "net::windows": {
+      "offered": "net.connect({ path }) and server.listen(path) with a Windows pipe's name",
+      "digest": "d6928250f367778f"
+    },
+    "net::windows::named_pipe": {
+      "offered": "net.connect({ path }) and server.listen(path) with a Windows pipe's name",
+      "digest": "d6928250f367778f"
+    },
+    "net::windows::named_pipe::ClientOptions": {
+      "offered": "net.connect({ path }) with a pipe's name",
+      "digest": "7243eddb6711e2ac"
+    },
+    "net::windows::named_pipe::ClientOptions::new": {
+      "offered": "net.connect({ path }) with a pipe's name",
+      "digest": "c703f6519aa4e5cc"
+    },
+    "net::windows::named_pipe::ClientOptions::open": {
+      "offered": "net.connect({ path }) with a pipe's name",
+      "digest": "d7cad4f6f1442c61"
+    },
+    "net::windows::named_pipe::ClientOptions::pipe_mode": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "723189ae92755979"
+    },
+    "net::windows::named_pipe::ClientOptions::read": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "ad430fe446bdcd3a"
+    },
+    "net::windows::named_pipe::ClientOptions::security_qos_flags": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "a6395c7d7c17f56c"
+    },
+    "net::windows::named_pipe::ClientOptions::write": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "ad430fe446bdcd3a"
+    },
+    "net::windows::named_pipe::NamedPipeClient": {
+      "offered": "net.Socket connected to a pipe",
+      "digest": "c36ad12b4a9ff2f3"
+    },
+    "net::windows::named_pipe::NamedPipeClient::info": {
+      "omitted": "node:net reports nothing of a pipe beyond its name.",
+      "digest": "c6db78aa69cce350"
+    },
+    "net::windows::named_pipe::NamedPipeClient::readable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "3fd3deb21f4e62fb"
+    },
+    "net::windows::named_pipe::NamedPipeClient::ready": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "57420a59dd899dab"
+    },
+    "net::windows::named_pipe::NamedPipeClient::try_read": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "4bcef26a0a1ead89"
+    },
+    "net::windows::named_pipe::NamedPipeClient::try_write": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "f30204c4e46ff8d7"
+    },
+    "net::windows::named_pipe::NamedPipeClient::writable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "3fd3deb21f4e62fb"
+    },
+    "net::windows::named_pipe::NamedPipeServer": {
+      "offered": "the net.Socket a server on a pipe accepts",
+      "digest": "c36ad12b4a9ff2f3"
+    },
+    "net::windows::named_pipe::NamedPipeServer::connect": {
+      "offered": "the server's 'connection' event",
+      "digest": "3fd3deb21f4e62fb"
+    },
+    "net::windows::named_pipe::NamedPipeServer::disconnect": {
+      "offered": "socket.destroy() on a socket the server accepted",
+      "digest": "eb2913fe2e9bb163"
+    },
+    "net::windows::named_pipe::NamedPipeServer::info": {
+      "omitted": "node:net reports nothing of a pipe beyond its name.",
+      "digest": "c6db78aa69cce350"
+    },
+    "net::windows::named_pipe::NamedPipeServer::readable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "3fd3deb21f4e62fb"
+    },
+    "net::windows::named_pipe::NamedPipeServer::ready": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "57420a59dd899dab"
+    },
+    "net::windows::named_pipe::NamedPipeServer::try_read": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "4bcef26a0a1ead89"
+    },
+    "net::windows::named_pipe::NamedPipeServer::try_write": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "f30204c4e46ff8d7"
+    },
+    "net::windows::named_pipe::NamedPipeServer::writable": {
+      "omitted": "readiness and non-blocking reads and writes are how Rust drives a socket; a Node.js stream reads through events and writes through write(), with backpressure.",
+      "digest": "3fd3deb21f4e62fb"
+    },
+    "net::windows::named_pipe::ServerOptions": {
+      "offered": "server.listen(path) with a pipe's name",
+      "digest": "d685fb088763eef0"
+    },
+    "net::windows::named_pipe::ServerOptions::access_inbound": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "83b642ae9d9b24c6"
+    },
+    "net::windows::named_pipe::ServerOptions::access_outbound": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "83b642ae9d9b24c6"
+    },
+    "net::windows::named_pipe::ServerOptions::access_system_security": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "83b642ae9d9b24c6"
+    },
+    "net::windows::named_pipe::ServerOptions::create": {
+      "offered": "server.listen(path) with a pipe's name",
+      "digest": "cce37ffce07c0fd5"
+    },
+    "net::windows::named_pipe::ServerOptions::first_pipe_instance": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "83b642ae9d9b24c6"
+    },
+    "net::windows::named_pipe::ServerOptions::in_buffer_size": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "e02008626d0a5fe8"
+    },
+    "net::windows::named_pipe::ServerOptions::max_instances": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "8cd074c859990fa4"
+    },
+    "net::windows::named_pipe::ServerOptions::new": {
+      "offered": "server.listen(path) with a pipe's name",
+      "digest": "989bbc792295abc8"
+    },
+    "net::windows::named_pipe::ServerOptions::out_buffer_size": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "e02008626d0a5fe8"
+    },
+    "net::windows::named_pipe::ServerOptions::pipe_mode": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "6c6422593b39d325"
+    },
+    "net::windows::named_pipe::ServerOptions::reject_remote_clients": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "83b642ae9d9b24c6"
+    },
+    "net::windows::named_pipe::ServerOptions::write_dac": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "83b642ae9d9b24c6"
+    },
+    "net::windows::named_pipe::ServerOptions::write_owner": {
+      "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
+      "digest": "83b642ae9d9b24c6"
+    },
+    "onion": {
+      "offered": "the onion namespace",
+      "digest": "d7d28d7bfe24423d"
+    },
+    "onion::Circuit": {
+      "offered": "socket.remoteAddress on a server that listens with clientAddresses: 'circuit'",
+      "digest": "9cb73fcec1ce698b"
+    },
+    "onion::Circuit::addr": {
+      "offered": "socket.remoteAddress and socket.remotePort",
+      "digest": "a60003ffb4b6a11b"
+    },
+    "onion::ClientKey": {
+      "offered": "onion.ClientKey",
+      "digest": "a4faf1a0b7458184"
+    },
+    "onion::ClientKey::FORM": {
+      "omitted": "a description of the key's text for Rust's messages; Node.js code reads and writes keys through readClientKey() and writeClientKey().",
+      "digest": "b5d55d0f03a1ecd8"
+    },
+    "onion::ClientKey::address": {
+      "offered": "clientKey.address",
+      "digest": "4cf542d420cac27f"
+    },
+    "onion::ClientKey::from_bytes": {
+      "offered": "onion.importClientKey()",
+      "digest": "a71c672b8006ed9c"
+    },
+    "onion::ClientKey::generate": {
+      "offered": "onion.generateClientKey()",
+      "digest": "7e21febef1306165"
+    },
+    "onion::ClientKey::parse": {
+      "digest": "06f8483953c30136",
+      "omitted": "a client key's text holds its secret, which a JavaScript string keeps beyond any clearing: the package takes a client key from a file (onion.readClientKey) or from bytes (onion.importClientKey), which it clears"
+    },
+    "onion::ClientKey::public_key": {
+      "offered": "clientKey.publicKey",
+      "digest": "675d446911ef6fdb"
+    },
+    "onion::ClientKey::read_dir": {
+      "offered": "onion.readClientKeys()",
+      "digest": "0e9f2993761d6d12"
+    },
+    "onion::ClientKey::read_file": {
+      "offered": "onion.readClientKey()",
+      "digest": "b49657ca6b513c0c"
+    },
+    "onion::ClientKey::to_bytes": {
+      "offered": "clientKey.export()",
+      "digest": "0617884da5f7f887"
+    },
+    "onion::ClientKey::write_file": {
+      "offered": "onion.writeClientKey()",
+      "digest": "5f28ad79e114447a"
+    },
+    "onion::ClientPublicKey": {
+      "offered": "onion.ClientPublicKey, with toString() and ClientPublicKey.from()",
+      "digest": "53c337f9e6983f50"
+    },
+    "onion::ClientPublicKey::from_bytes": {
+      "offered": "ClientPublicKey.from() with 32 bytes",
+      "digest": "f61946a440737e88"
+    },
+    "onion::ClientPublicKey::parse": {
+      "offered": "ClientPublicKey.from() with the key's text",
+      "digest": "45ca09af77e34469"
+    },
+    "onion::ClientPublicKey::read_dir": {
+      "offered": "onion.readClientPublicKeys()",
+      "digest": "4bca84d0a50facc7"
+    },
+    "onion::ClientPublicKey::read_file": {
+      "offered": "onion.readClientPublicKey()",
+      "digest": "b21384b06a43d557"
+    },
+    "onion::ClientPublicKey::to_bytes": {
+      "offered": "clientPublicKey.export()",
+      "digest": "0617884da5f7f887"
+    },
+    "onion::ClientPublicKey::write_file": {
+      "offered": "onion.writeClientPublicKey()",
+      "digest": "5f28ad79e114447a"
+    },
+    "onion::Defences": {
+      "offered": "listen({ onion: { introductionRate, introductionPoints } })",
+      "digest": "12f82b68794d364b"
+    },
+    "onion::Defences::introduction_points": {
+      "offered": "the introductionPoints the application gives listen()",
+      "digest": "11d2332899354a30"
+    },
+    "onion::Defences::introduction_rate": {
+      "offered": "the introductionRate the application gives listen()",
+      "digest": "2dd2a40f47afc02a"
+    },
+    "onion::Defences::new": {
+      "offered": "listen({ onion: { \u2026 } }) without defences",
+      "digest": "2290efa8340351ff"
+    },
+    "onion::Defences::proof_of_work": {
+      "omitted": "the package's binaries are built without proof of work, which links LGPL code into the core, so the defences never ask for it.",
+      "digest": "dfb06f3870e57cec"
+    },
+    "onion::Defences::with_introduction_points": {
+      "offered": "listen({ onion: { introductionPoints } })",
+      "digest": "4b5bc4720d6acccc"
+    },
+    "onion::Defences::with_introduction_rate": {
+      "offered": "listen({ onion: { introductionRate: { perSecond, burst } } })",
+      "digest": "10b3b8d6e27cc205"
+    },
+    "onion::KeyError": {
+      "offered": "the code ERR_UNDERNEATH_INVALID_KEY",
+      "digest": "b1b92af3ebd3d989"
+    },
+    "onion::KeyError::Address": {
+      "omitted": "Node.js errors carry one code, ERR_UNDERNEATH_INVALID_KEY, for every way a key is wrong, and the core's message says which.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::KeyError::KeyBytes": {
+      "omitted": "Node.js errors carry one code, ERR_UNDERNEATH_INVALID_KEY, for every way a key is wrong, and the core's message says which.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::KeyError::NoRandom": {
+      "omitted": "Node.js errors carry one code, ERR_UNDERNEATH_INVALID_KEY, for every way a key is wrong, and the core's message says which.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::KeyError::NotAddressKey": {
+      "omitted": "Node.js errors carry one code, ERR_UNDERNEATH_INVALID_KEY, for every way a key is wrong, and the core's message says which.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::KeyError::NotDescriptor": {
+      "omitted": "Node.js errors carry one code, ERR_UNDERNEATH_INVALID_KEY, for every way a key is wrong, and the core's message says which.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::KeyError::NotPublicKey": {
+      "omitted": "Node.js errors carry one code, ERR_UNDERNEATH_INVALID_KEY, for every way a key is wrong, and the core's message says which.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::KeyError::NotText": {
+      "omitted": "Node.js errors carry one code, ERR_UNDERNEATH_INVALID_KEY, for every way a key is wrong, and the core's message says which.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::KeyError::NotX25519": {
+      "omitted": "Node.js errors carry one code, ERR_UNDERNEATH_INVALID_KEY, for every way a key is wrong, and the core's message says which.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::KeyError::PartCount": {
+      "omitted": "Node.js errors carry one code, ERR_UNDERNEATH_INVALID_KEY, for every way a key is wrong, and the core's message says which.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::KeyFileError": {
+      "offered": "the codes of a key file: the system's, such as ENOENT or EACCES, where it cannot be read, and ERR_UNDERNEATH_INVALID_KEY where it holds no key or is not private",
+      "digest": "a26f0f125033751b"
+    },
+    "onion::KeyFileError::Malformed": {
+      "offered": "the code ERR_UNDERNEATH_INVALID_KEY",
+      "digest": "19526087b7431740"
+    },
+    "onion::KeyFileError::NotPrivate": {
+      "offered": "the code ERR_UNDERNEATH_INVALID_KEY",
+      "digest": "c512bced0b94bab7"
+    },
+    "onion::KeyFileError::Unreadable": {
+      "offered": "the system's code, such as ENOENT or EACCES",
+      "digest": "b0bd8df8a00567cb"
+    },
+    "onion::MAX_CLIENTS": {
+      "offered": "onion.MAX_CLIENTS",
+      "digest": "d8ff53c7caf221a3"
+    },
+    "onion::NotPrivate": {
+      "omitted": "a key file that is not private fails with ERR_UNDERNEATH_INVALID_KEY, and the core's message says why.",
+      "digest": "723a74081bbfa8e2"
+    },
+    "onion::NotPrivate::NotDir": {
+      "omitted": "a key file that is not private fails with ERR_UNDERNEATH_INVALID_KEY, and the core's message says why.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::NotPrivate::NotFile": {
+      "omitted": "a key file that is not private fails with ERR_UNDERNEATH_INVALID_KEY, and the core's message says why.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::NotPrivate::OwnedByOther": {
+      "omitted": "a key file that is not private fails with ERR_UNDERNEATH_INVALID_KEY, and the core's message says why.",
+      "digest": "972f9d5161d8592b"
+    },
+    "onion::NotPrivate::ReadableByOthers": {
+      "omitted": "a key file that is not private fails with ERR_UNDERNEATH_INVALID_KEY, and the core's message says why.",
+      "digest": "972f9d5161d8592b"
+    },
+    "onion::NotPrivate::Unchecked": {
+      "omitted": "a key file that is not private fails with ERR_UNDERNEATH_INVALID_KEY, and the core's message says why.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::NotPrivate::Unreadable": {
+      "omitted": "a key file that is not private fails with ERR_UNDERNEATH_INVALID_KEY, and the core's message says why.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::NotPrivate::WritableByOthers": {
+      "omitted": "a key file that is not private fails with ERR_UNDERNEATH_INVALID_KEY, and the core's message says why.",
+      "digest": "972f9d5161d8592b"
+    },
+    "onion::OnionAddr": {
+      "offered": "server.address() of a server on an onion address: { address, port }",
+      "digest": "816dbbaf182eb41d"
+    },
+    "onion::OnionAddr::from_public_key": {
+      "omitted": "Rust's conversion of addresses; Node.js takes a host and a port apart. onion.addressOf() gives the host.",
+      "digest": "d531cc518c0362ac"
+    },
+    "onion::OnionAddr::host": {
+      "offered": "server.address().address",
+      "digest": "96f9242802f13eb2"
+    },
+    "onion::OnionAddr::new": {
+      "omitted": "Rust's conversion of addresses; Node.js takes a host and a port apart. onion.isOnionAddress() checks a host.",
+      "digest": "9b83f376cf665b97"
+    },
+    "onion::OnionAddr::port": {
+      "offered": "server.address().port",
+      "digest": "1e3f93fb67eb245f"
+    },
+    "onion::OnionAddrError": {
+      "omitted": "Rust's conversion of addresses; Node.js takes a host and a port apart.",
+      "digest": "ab1498fe9486bdaa"
+    },
+    "onion::OnionAddrError::Host": {
+      "omitted": "Rust's conversion of addresses; Node.js takes a host and a port apart.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::OnionAddrError::Port": {
+      "omitted": "Rust's conversion of addresses; Node.js takes a host and a port apart.",
+      "digest": "802e7f65d280367e"
+    },
+    "onion::OnionKey": {
+      "offered": "onion.OnionKey",
+      "digest": "b29d3f719061f489"
+    },
+    "onion::OnionKey::address": {
+      "offered": "key.address",
+      "digest": "96f9242802f13eb2"
+    },
+    "onion::OnionKey::clients": {
+      "offered": "listen({ onion: { clientAuth } }), the clients the application gives",
+      "digest": "90c1a0ef1d824631"
+    },
+    "onion::OnionKey::defences": {
+      "offered": "the defences the application gives listen()",
+      "digest": "431c90bc498b9e63"
+    },
+    "onion::OnionKey::from_expanded": {
+      "offered": "onion.importKey() with 64 bytes",
+      "digest": "27c488115ed5eaa7"
+    },
+    "onion::OnionKey::from_seed": {
+      "offered": "onion.importKey() with 32 bytes",
+      "digest": "75e54c7740036c22"
+    },
+    "onion::OnionKey::generate": {
+      "offered": "onion.generateKey()",
+      "digest": "e2e27fabfb62674d"
+    },
+    "onion::OnionKey::onion_addr": {
+      "omitted": "Rust's conversion of addresses; Node.js takes a host and a port apart. key.address is the host.",
+      "digest": "5404a82e6339c61b"
+    },
+    "onion::OnionKey::read_file": {
+      "digest": "f9406a6098e415c7",
+      "offered": "onion.readKeyFile()"
+    },
+    "onion::OnionKey::read_service_dir": {
+      "offered": "onion.readKey()",
+      "digest": "f9406a6098e415c7"
+    },
+    "onion::OnionKey::to_expanded": {
+      "offered": "key.export()",
+      "digest": "780e159d2a6414f1"
+    },
+    "onion::OnionKey::with_client": {
+      "offered": "listen({ onion: { clientAuth } })",
+      "digest": "9aa91fcdbe4eb193"
+    },
+    "onion::OnionKey::with_clients": {
+      "offered": "listen({ onion: { clientAuth } })",
+      "digest": "4c9d55cdc37f1c41"
+    },
+    "onion::OnionKey::with_defences": {
+      "offered": "listen({ onion: { introductionRate, introductionPoints } })",
+      "digest": "d3a9030831da8beb"
+    },
+    "onion::OnionKey::without_clients": {
+      "offered": "listen({ onion: { key } }) without clientAuth, which admits every client",
+      "digest": "94abe4b190db4ace"
+    },
+    "onion::OnionKey::write_service_dir": {
+      "offered": "onion.writeKey()",
+      "digest": "f5f43482d79de06f"
+    },
+    "onion::address_of_public_key": {
+      "offered": "onion.addressOf()",
+      "digest": "013887b32a5f1741"
+    },
+    "purge": {
+      "offered": "purge(name)",
+      "digest": "27a0d3491630315b"
+    },
+    "purge_in": {
+      "offered": "purge(name, { stateDir })",
+      "digest": "80344bf95ba220fb"
+    }
+  }
+}

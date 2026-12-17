@@ -1,0 +1,16 @@
+# Prints the relays Underneath's Tor client may reach before it has a
+# directory, which the proof counts as relays besides those Onionoo lists.
+# Built in the proof's container against the addon's own lock file, so it
+# names the same release of Underneath as the addon.
+[package]
+name = "underneath-proof-relays"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+underneath = { version = "0.1.2", default-features = false, features = ["static-sqlite"] }
+
+# A workspace of its own: it is no member of another.
+[workspace]

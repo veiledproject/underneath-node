@@ -1,0 +1,187 @@
+/**
+ * Errors in Node's form: an `Error` with a `code`, and `syscall`,
+ * `hostname`, `address`, `port` or `path` where Node.js sets them.
+ *
+ * @packageDocumentation
+ */
+
+import { inspect } from 'node:util';
+
+/** An error of this package, in the form Node.js gives its own. */
+export interface UnderneathError extends Error {
+  /** Node's own code where the failure is one Node.js knows, such as `ECONNREFUSED`; otherwise one of the package's, such as `ERR_UNDERNEATH_REFUSED`. */
+  code: string;
+  /** The call that failed, as Node.js names it, such as `connect` or `getaddrinfo`. */
+  syscall?: string;
+  /** The name that was looked up. */
+  hostname?: string;
+  /** The address that was connected to or listened on. */
+  address?: string;
+  /** The port that was connected to or listened on. */
+  port?: number;
+  /** The path of the Unix socket or named pipe. */
+  path?: string;
+  /** For `ERR_UNDERNEATH_REFUSED`: what the gate refused, such as `loopback`. */
+  exposure?: string;
+}
+
+/** What a failed call concerned, which the error then carries. */
+export interface ErrorContext {
+  syscall?: string;
+  hostname?: string;
+  address?: string;
+  port?: number;
+  path?: string;
+}
+
+// The addon carries a failure's code before this character in the message,
+// since napi-rs gives every error of an async call the same code.
+const SEPARATOR = '\u001f';
+
+/** The form of a code the addon puts at the head of a message, with an exposure after a colon. */
+const CODE = /^(?:E[A-Z0-9_]+|ERR_[A-Z0-9_]+)(?::[a-zA-Z]+)?$/;
+
+/**
+ * Returns an error of this package with `code` and `message`, and the
+ * fields of `context`.
+ */
+export function codedError(
+  code: string,
+  message: string,
+  context: ErrorContext = {},
+): UnderneathError {
+  const error = new Error(message) as UnderneathError;
+  error.code = code;
+  for (const [field, value] of Object.entries(context)) {
+    if (value !== undefined) {
+      Object.defineProperty(error, field, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  return error;
+}
+
+/**
+ * Returns the error for a failure of the addon, in Node's form.
+ *
+ * A system failure reads as Node's do, such as
+ * `connect ECONNREFUSED 127.0.0.1:9`; one of the package's own keeps the
+ * core's message, which says what happened in plain words.
+ */
+export function fromNative(failure: unknown, context: ErrorContext = {}): UnderneathError {
+  if (!(failure instanceof Error)) {
+    return codedError('ERR_UNDERNEATH_FAILED', String(failure), context);
+  }
+  const at = failure.message.indexOf(SEPARATOR);
+  // Only the addon's framing, a code in its form before the separator, is
+  // decoded; any other message is kept whole.
+  if (at < 0 || !CODE.test(failure.message.slice(0, at))) {
+    // An error that already says what it is, such as a missing addon's
+    // `ERR_UNDERNEATH_BINARY` or an argument's `ERR_INVALID_ARG_TYPE`, is
+    // passed on as it is.
+    const { code } = failure as { code?: unknown };
+    if (typeof code === 'string') {
+      return failure as UnderneathError;
+    }
+    return codedError('ERR_UNDERNEATH_FAILED', failure.message, context);
+  }
+  let code = failure.message.slice(0, at);
+  const said = failure.message.slice(at + 1);
+  let exposure: string | undefined;
+  const colon = code.indexOf(':');
+  if (colon >= 0) {
+    exposure = code.slice(colon + 1);
+    code = code.slice(0, colon);
+  }
+  let message = said;
+  // A system code, such as `ECONNREFUSED` or `EAI_AGAIN`, not one of the
+  // package's own `ERR_` codes.
+  if (/^E[A-Z_]+$/.test(code) && !code.startsWith('ERR_') && context.syscall !== undefined) {
+    const target =
+      context.hostname ??
+      context.path ??
+      (context.address === undefined
+        ? undefined
+        : context.port === undefined
+          ? context.address
+          : `${context.address}:${String(context.port)}`);
+    message = [context.syscall, code, target].filter((part) => part !== undefined).join(' ');
+  }
+  const error = codedError(code, message, context);
+  if (exposure !== undefined) {
+    error.exposure = exposure;
+  }
+  return error;
+}
+
+/**
+ * Returns Node's error for an argument of the wrong type. For a `secret`
+ * argument, such as a key passed as text by mistake, the error tells its
+ * type and length and never its value.
+ */
+export function invalidArgType(
+  name: string,
+  expected: string,
+  actual: unknown,
+  secret = false,
+): UnderneathError {
+  const error = new TypeError(
+    `The "${name}" argument must be ${expected}. Received ${describe(actual, secret)}`,
+  ) as UnderneathError;
+  error.code = 'ERR_INVALID_ARG_TYPE';
+  return error;
+}
+
+/** Returns Node's error for an argument of the right type but a wrong value. */
+export function invalidArgValue(name: string, value: unknown, reason: string): UnderneathError {
+  const error = new TypeError(
+    `The argument '${name}' ${reason}. Received ${describe(value)}`,
+  ) as UnderneathError;
+  error.code = 'ERR_INVALID_ARG_VALUE';
+  return error;
+}
+
+/** Returns Node's error for a value outside the range an argument allows. */
+export function outOfRange(name: string, range: string, value: unknown): UnderneathError {
+  const error = new RangeError(
+    `The value of "${name}" is out of range. It must be ${range}. Received ${String(value)}`,
+  ) as UnderneathError;
+  error.code = 'ERR_OUT_OF_RANGE';
+  return error;
+}
+
+/** Returns Node's error for an operation aborted through an `AbortSignal`. */
+export function abortError(signal: AbortSignal): Error {
+  const error = new Error('The operation was aborted', { cause: signal.reason }) as Error & {
+    code: string;
+  };
+  error.name = 'AbortError';
+  error.code = 'ABORT_ERR';
+  return error;
+}
+
+function describe(value: unknown, secret = false): string {
+  if (value === null || value === undefined) {
+    return String(value);
+  }
+  if (typeof value === 'function') {
+    return `function ${value.name === '' ? '<anonymous>' : value.name}`;
+  }
+  if (typeof value === 'object') {
+    // An object made with no prototype has no constructor.
+    const made = (Object.getPrototypeOf(value) as { constructor?: { name?: unknown } } | null)
+      ?.constructor?.name;
+    return `an instance of ${typeof made === 'string' && made !== '' ? made : 'Object'}`;
+  }
+  if (secret) {
+    return typeof value === 'string'
+      ? `type string (${String(value.length)} characters)`
+      : `type ${typeof value}`;
+  }
+  const shown = inspect(value);
+  return `type ${typeof value} (${shown.length > 28 ? `${shown.slice(0, 25)}...` : shown})`;
+}

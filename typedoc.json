@@ -1,0 +1,52 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": [
+    "src/index.ts",
+    "src/net.ts",
+    "src/tls.ts",
+    "src/http.ts",
+    "src/https.ts",
+    "src/http2.ts",
+    "src/dgram.ts",
+    "src/dns.ts",
+    "src/dns-promises.ts",
+    "src/testing.ts"
+  ],
+  "readme": "dist/reference/README.md",
+  "projectDocuments": ["docs/README.md"],
+  "highlightLanguages": [
+    "bash",
+    "console",
+    "css",
+    "diff",
+    "html",
+    "javascript",
+    "json",
+    "jsonc",
+    "json5",
+    "sh",
+    "text",
+    "tsx",
+    "typescript",
+    "yaml"
+  ],
+  "tsconfig": "tsconfig.build.json",
+  "out": "dist/api",
+  "hostedBaseUrl": "https://underneath.dev/node/api/",
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "treatWarningsAsErrors": true,
+  "validation": {
+    "notExported": true,
+    "invalidLink": true,
+    "notDocumented": true
+  },
+  "externalSymbolLinkMappings": {
+    "@types/node": {
+      "Stream.Readable._read": "https://nodejs.org/api/stream.html#readable_readsize",
+      "Stream.Writable.write": "https://nodejs.org/api/stream.html#writablewritechunk-encoding-callback",
+      "Stream.Writable.end": "https://nodejs.org/api/stream.html#writableendchunk-encoding-callback",
+      "*": "https://nodejs.org/api/"
+    }
+  }
+}
