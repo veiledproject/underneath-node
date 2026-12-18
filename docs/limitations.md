@@ -97,7 +97,8 @@ Each is described in its chapter:
   socket in a folder only the user can enter.
 - **On Windows**, the package sets no permissions of its own. A named
   pipe is created with Windows' default security, which lets every user
-  on the machine connect to it, unless `listen({ path, admit })` names
+  on the machine read from it and take one of its instances by
+  connecting, unless `listen({ path, admit })` names
   the accounts it admits, as
   [Moving code over](modules.md) describes; an admitted account can
   also make instances of the pipe, so admit only accounts trusted as the

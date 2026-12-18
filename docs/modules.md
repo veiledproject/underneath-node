@@ -81,7 +81,7 @@ the port, `ECONNRESET` once the circuit has closed,
 `ERR_UNDERNEATH_UNSUPPORTED` beside a direct connection or one to an
 onion service, `ERR_UNDERNEATH_INVALID_ADDRESS` for an address of this
 machine or its network, `ENOTCONN` if `beside` has not connected, and
-`EPIPE` once it or `beside` is destroyed while it is being made. `beside`
+`EPIPE` if `beside` is destroyed while the connection is being made. `beside`
 with a `host` that is not an IP address, an address with a zone such as
 `fe80::1%eth0`, or with `path`, throws `ERR_INVALID_ARG_VALUE`.
 

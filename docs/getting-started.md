@@ -144,8 +144,9 @@ The repository's
 [`examples`](https://github.com/veiledproject/underneath-node/tree/main/examples)
 folder holds small programs that use the package as an application does:
 fetching a page with `underneath/net` and with `fetch`, an echo server,
-and an echo server on an onion address with a client for it. Each is
-the counterpart of an example of Underneath for Rust.
+and an echo server on an onion address with a client for it, each the
+counterpart of an example of Underneath for Rust; and `hardened.ts`,
+which fetches a page with every level of protection.
 
 ## Next
 

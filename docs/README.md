@@ -32,12 +32,14 @@ package's declarations, is at
    closing the gate, scopes, keeping nothing between runs, routing Node's
    own `fetch` and HTTP with `useForDefaults()`, `watch()`, and the lock,
    with one entry point that takes the steps of the whole process.
-4. [Sessions](sessions.md): options, events, the gate, one session per
-   name, closing and exit, state between runs, and serverless hosts.
+4. [Sessions](sessions.md): options, events, the gate, scopes, names
+   given in code, one session per name, closing and exit, state between
+   runs, and serverless hosts.
 5. [Onion services](onion-services.md): keys, listening, clients'
    addresses, client authorization, and defences against floods.
 6. [Moving code over](modules.md) from `node:net`, `tls`, `http`,
-   `https`, `http2`, `dns`, `dgram` and `fetch`, and how a socket differs.
+   `https`, `http2`, `dns`, `dgram` and `fetch`, how a socket differs, and
+   where `Dispatcher` differs from undici's `Agent`.
 7. [Errors](errors.md): every code the package uses, and how to branch on
    them.
 8. [Testing](testing.md) with `underneath/testing`: routes, lookups,
