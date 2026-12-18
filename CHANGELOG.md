@@ -42,6 +42,11 @@ longer use undici.
   had: Homebrew's liblzma on macOS, liblzma 5.4 or later on Linux, and
   the Visual C++ runtime on Windows. Each addon now carries liblzma and
   the C runtime itself, and needs only the system's own libraries.
+- A request over a kept HTTP/1.1 connection, through `underneath/http`,
+  `underneath/https` or `fetch`, could wait forever for its response.
+  The socket completed the empty write with which Node's HTTP client ends
+  a request later than it counted it written, and a response that ended
+  between the two made the client hand the connection back twice.
 - A TLS connection could lose the end of what it was sending when the
   other end had already ended its side: a server's last answer, or a
   client's, arrived empty. The connection under TLS now waits for TLS to

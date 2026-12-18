@@ -42,6 +42,25 @@ describe('underneath/net', () => {
     assert.equal(socket.bytesRead, 17);
   });
 
+  it('completes an empty write at once, as Node’s HTTP client needs of its last write', async () => {
+    // Node's HTTP client finishes a request with an empty write; were it to
+    // complete later than the socket counts it written, the client could
+    // hand a kept connection back twice.
+    const socket = connect({ port, host: '127.0.0.1', session });
+    await once(socket, 'connect');
+    let written = false;
+    socket.write(Buffer.alloc(0), () => {
+      written = true;
+    });
+    assert.equal(socket.writableLength, 0);
+    await new Promise((resolve) => {
+      process.nextTick(resolve);
+    });
+    assert.equal(written, true);
+    socket.end('after');
+    assert.equal(await readAll(socket), 'after');
+  });
+
   it('accepts the argument forms of net.connect', async () => {
     const forms: (() => Socket)[] = [
       () => new Socket({ session }).connect(port, '127.0.0.1'),

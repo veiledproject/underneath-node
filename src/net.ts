@@ -408,6 +408,17 @@ export class Socket extends Duplex {
     _encoding: BufferEncoding,
     callback: (error?: Error | null) => void,
   ): void {
+    // An empty write has nothing to send, and completes at once. Node's
+    // HTTP client ends a request with one that carries its 'finish': sent
+    // to the addon, it would complete later, while the socket already
+    // counts nothing to write, and a response that ended between the two
+    // would see the request finished before its 'finish'. The client then
+    // hands its kept connection back twice, and the request that has it
+    // by then never hears its response.
+    if (chunk.length === 0 && this.#native !== undefined) {
+      callback();
+      return;
+    }
     this.#nativeReady
       .then((native) => native.write(chunk))
       .then(
