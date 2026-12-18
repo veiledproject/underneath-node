@@ -32,6 +32,7 @@ import {
   dispatchError,
   type DispatchHandler,
   type LegacyDispatchHandler,
+  takesUpgrade,
 } from './dispatch-handler.ts';
 import { type DispatchOptions, type Prepared, prepare } from './dispatch-request.ts';
 import { Engine, type OriginStats } from './dispatch.ts';
@@ -105,9 +106,9 @@ export interface DispatcherOptions {
   allowH2?: boolean;
   /** How many streams one HTTP/2 connection carries at most. Default: 100. */
   maxConcurrentStreams?: number;
-  /** The initial window of each HTTP/2 stream, in bytes. Default: Node's. */
+  /** The initial window of each HTTP/2 stream, in bytes. Default: 262144, undici's. */
   initialWindowSize?: number;
-  /** The window of each HTTP/2 connection, in bytes. Default: Node's. */
+  /** The window of each HTTP/2 connection, in bytes. Default: 524288, undici's. */
   connectionWindowSize?: number;
   /** How often an HTTP/2 connection is pinged, in milliseconds; `0` never. Default: 60 s. */
   pingInterval?: number;
@@ -133,23 +134,33 @@ export interface DispatcherOptions {
   maxHeaderSize?: number;
   /** The largest response body, in bytes; `-1` for no limit. Default: `-1`. */
   maxResponseSize?: number;
-  /** How many requests one connection carries before it closes. Default: no limit. */
+  /** How many requests one connection carries before it closes, over HTTP/1.1 and HTTP/2. Default: no limit. */
   maxRequestsPerClient?: number;
   /** How many TLS sessions to keep for resumption; `connect.maxCachedSessions` wins. Default: 100. */
   maxCachedSessions?: number;
   /**
-   * `0` closes each connection after its request. Any other value keeps
-   * connections for further requests, one request at a time on each.
-   * Default: 1.
+   * `0` closes each connection after its request, over HTTP/1.1 and
+   * HTTP/2. Any other value keeps connections for further requests, one
+   * request at a time on each HTTP/1.1 connection: there is no HTTP/1.1
+   * pipelining. Default: 1.
    */
   pipelining?: number;
-  /** How many connections each origin may have at once; `null` for no limit. Default: `null`. */
+  /**
+   * How many connections each origin may have at once, over HTTP/1.1 and
+   * HTTP/2; a request that finds them all busy waits, and `dispatch()`
+   * returns `false` for it. `null` for no limit. Default: `null`.
+   */
   connections?: number | null;
   /** Connects every request to this Unix socket or named pipe, through the session's gate. */
   socketPath?: string;
   /** How many origins the dispatcher may serve. Default: no limit. */
   maxOrigins?: number;
-  /** Taken for compatibility; Node's HTTP client checks a request body's length itself. */
+  /**
+   * Whether a request body must be as long as the `content-length` header
+   * it is sent with. A body of known length that differs is refused before
+   * anything is sent, and a stream fails once it is longer or ends shorter,
+   * with `UND_ERR_REQ_CONTENT_LENGTH_MISMATCH`. Default: `true`.
+   */
   strictContentLength?: boolean;
   /** Taken for compatibility and not used: every connection is the session's. */
   localAddress?: string;
@@ -157,7 +168,7 @@ export interface DispatcherOptions {
   autoSelectFamily?: boolean;
   /** Taken for compatibility and not used: the session connects. */
   autoSelectFamilyAttemptTimeout?: number;
-  /** Taken for compatibility. */
+  /** Taken for compatibility and not used: connections close when idle, after `keepAliveTimeout`. */
   clientTtl?: number | null;
   /** Taken for compatibility: options of undici's own WebSocket client, which reads them from its dispatcher. */
   webSocket?: {
@@ -196,6 +207,35 @@ function numberOption(
   }
   if (typeof value !== 'number' || Number.isNaN(value) || value < min) {
     throw invalid(`invalid ${name}`);
+  }
+  return value;
+}
+
+/** The largest window HTTP/2 allows, 2^31 - 1 bytes. */
+const MAX_WINDOW = 2 ** 31 - 1;
+
+/**
+ * An HTTP/2 option, from `h2Options` or else from the dispatcher's own
+ * options: an integer from `min` to `max`, checked as undici checks it, so
+ * that a mistake throws here rather than when a connection starts.
+ */
+function h2Option(
+  h2: Record<string, unknown>,
+  given: Record<string, unknown>,
+  name: string,
+  fallback: number,
+  min: number,
+  max = Number.MAX_SAFE_INTEGER,
+): number {
+  const nested = h2[name];
+  const value = nested ?? given[name];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw invalid(
+      `${nested === undefined ? '' : 'h2Options.'}${name} must be an integer from ${String(min)} to ${String(max)}`,
+    );
   }
   return value;
 }
@@ -281,7 +321,7 @@ export class Dispatcher extends EventEmitter {
     if (tls.secureContext === undefined) {
       createSecureContext(tls);
     }
-    const h2 = options.h2Options ?? {};
+    const h2 = (options.h2Options ?? {}) as Record<string, unknown>;
     const pipelining = numberOption(given, 'pipelining', 1);
     const connections =
       given['connections'] === null ? null : numberOption(given, 'connections', 0);
@@ -311,14 +351,15 @@ export class Dispatcher extends EventEmitter {
           ? undefined
           : numberOption(given, 'maxRequestsPerClient', 0),
       socketPath,
+      strictContentLength: options.strictContentLength !== false,
       allowH2: options.allowH2 ?? true,
       preferH2: preferH2 === true,
-      useH2c: h2.useH2c === true,
-      maxConcurrentStreams:
-        h2.maxConcurrentStreams ?? numberOption(given, 'maxConcurrentStreams', 100, 1),
-      initialWindowSize: h2.initialWindowSize ?? options.initialWindowSize,
-      connectionWindowSize: h2.connectionWindowSize ?? options.connectionWindowSize,
-      pingInterval: h2.pingInterval ?? numberOption(given, 'pingInterval', 60_000),
+      useH2c: h2['useH2c'] === true,
+      maxConcurrentStreams: h2Option(h2, given, 'maxConcurrentStreams', 100, 1),
+      // undici's windows, larger than Node's own.
+      initialWindowSize: h2Option(h2, given, 'initialWindowSize', 262_144, 1, MAX_WINDOW),
+      connectionWindowSize: h2Option(h2, given, 'connectionWindowSize', 524_288, 1, MAX_WINDOW),
+      pingInterval: h2Option(h2, given, 'pingInterval', 60_000, 0),
       maxOrigins: numberOption(given, 'maxOrigins', Infinity, 1),
       emit: (event, origin, _targets, ...rest) => {
         this.emit(event, origin, [this], ...rest);
@@ -346,7 +387,10 @@ export class Dispatcher extends EventEmitter {
   /**
    * Sends a request and drives `handler`, of the form of undici 8 or the
    * earlier one, with its response. Returns `false` if the request was
-   * refused, after failing the handler; otherwise `true`.
+   * refused, after failing the handler, or if it waits for room on a
+   * connection of its origin, in which case the dispatcher emits
+   * `'drain'` once its origin's requests have connections again; otherwise
+   * `true`, as undici's dispatchers do.
    *
    * @throws An error with the code `UND_ERR_INVALID_ARG` for a handler that
    *   is not an object.
@@ -359,15 +403,16 @@ export class Dispatcher extends EventEmitter {
     let prepared: Prepared;
     try {
       prepared = prepare(options);
+      if ((prepared.upgrade !== null || prepared.method === 'CONNECT') && !takesUpgrade(handler)) {
+        throw invalid('invalid onUpgrade method');
+      }
     } catch (failure) {
       adapt(handler, new DispatchController()).error(
         failure instanceof Error ? failure : new Error(String(failure)),
       );
       return false;
     }
-    const refused = this.#engine.closed;
-    this.#engine.run(prepared, handler);
-    return !refused;
+    return this.#engine.run(prepared, handler);
   }
 
   /**

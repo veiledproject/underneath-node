@@ -19,7 +19,7 @@ import type { Duplex } from 'node:stream';
 import type { ConnectionOptions, TLSSocket } from 'node:tls';
 
 import { adapt, DispatchController, dispatchError, type Sink } from './dispatch-handler.ts';
-import { lengthOf, type Prepared, writeBody } from './dispatch-request.ts';
+import { lengthMismatch, lengthOf, type Prepared, writeBody } from './dispatch-request.ts';
 import { Agent as HttpAgent } from './http.ts';
 import { Agent as HttpsAgent } from './https.ts';
 import { isIP } from './ip.ts';
@@ -45,13 +45,15 @@ export interface EngineOptions {
   maxHeaderSize: number | undefined;
   maxResponseSize: number;
   maxRequestsPerClient: number | undefined;
+  /** Whether a body must be as long as the `content-length` it is sent with. */
+  strictContentLength: boolean;
   socketPath: string | undefined;
   allowH2: boolean;
   preferH2: boolean;
   useH2c: boolean;
   maxConcurrentStreams: number;
-  initialWindowSize: number | undefined;
-  connectionWindowSize: number | undefined;
+  initialWindowSize: number;
+  connectionWindowSize: number;
   pingInterval: number;
   maxOrigins: number;
   /** Emits an event of the dispatcher. */
@@ -64,11 +66,11 @@ export interface OriginStats {
   connected: number;
   /** Open connections that carry no request. */
   free: number;
-  /** Requests on their way. */
+  /** Requests on a connection: sent, or being sent, and not answered in full yet. */
   running: number;
   /** Requests waiting for a connection. */
   queued: number;
-  /** Requests sent and not answered yet; the same as `running` here. */
+  /** Requests not sent yet; the same as `queued` here. */
   pending: number;
   /** All the requests of the origin: `running` and `queued`. */
   size: number;
@@ -76,8 +78,13 @@ export interface OriginStats {
 
 /** An HTTP/2 session of an origin, and how many streams it carries. */
 interface H2Entry {
+  /** The origin and TLS name it serves. */
+  key: string;
   session: nodeHttp2.ClientHttp2Session;
   streams: number;
+  /** How many requests it has carried. */
+  served: number;
+  /** Whether it takes no more requests: `goaway`, or retired by the dispatcher's options. */
   goaway: boolean;
   idle: NodeJS.Timeout | undefined;
   ping: NodeJS.Timeout | undefined;
@@ -113,28 +120,47 @@ function connectTimeoutError(host: string, port: number, ms: number): Error {
   );
 }
 
-// One wait for each session that has not joined the Tor network yet, which
-// every connection of its dispatchers shares, rather than a listener each.
-const joining = new WeakMap<Session, Promise<void>>();
+// The connections waiting for each session to join the Tor network, which
+// share one listener of the session rather than one each. A connection
+// leaves the set once it opens or closes, so the set never holds a
+// connection that is gone.
+const joining = new WeakMap<Session, { waiters: Set<() => void>; ready: () => void }>();
 
-/** Resolves once `session` has joined the Tor network. */
-function joined(session: Session): Promise<void> {
-  let waiting = joining.get(session);
-  if (waiting === undefined) {
-    waiting = new Promise<void>((resolve) => {
-      session.once('ready', () => {
-        joining.delete(session);
-        resolve();
-      });
-    });
-    joining.set(session, waiting);
+/** Calls `start` once `session` has joined the Tor network; returns what stops the wait. */
+function onJoined(session: Session, start: () => void): () => void {
+  let wait = joining.get(session);
+  if (wait === undefined) {
+    const waiters = new Set<() => void>();
+    const ready = (): void => {
+      joining.delete(session);
+      for (const waiter of waiters) {
+        waiter();
+      }
+    };
+    session.once('ready', ready);
+    wait = { waiters, ready };
+    joining.set(session, wait);
   }
-  return waiting;
+  const held = wait;
+  held.waiters.add(start);
+  return () => {
+    held.waiters.delete(start);
+    // The listener goes with the last connection that waited.
+    if (held.waiters.size === 0 && joining.get(session) === held) {
+      joining.delete(session);
+      session.off('ready', held.ready);
+    }
+  };
 }
 
 /** The host of `url` without the brackets of an IPv6 address. */
 function hostOf(url: URL): string {
   return url.hostname.replace(/^\[(.*)\]$/, '$1');
+}
+
+/** The authority of `host` and `port` in a URL, an IPv6 address in brackets. */
+function authorityOf(host: string, port: number): string {
+  return `${isIP(host) === 6 ? `[${host}]` : host}:${String(port)}`;
 }
 
 function portOf(url: URL): number {
@@ -152,6 +178,16 @@ function servernameOf(p: Prepared): string {
       : p.host.replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1');
   // TLS sends no name for an address.
   return isIP(host) === 0 ? host : '';
+}
+
+/** The `content-length` a request gives, if it gives one. */
+function declaredLength(headers: readonly string[]): number | undefined {
+  for (let i = 0; i + 1 < headers.length; i += 2) {
+    if ((headers[i] ?? '').toLowerCase() === 'content-length') {
+      return Number(headers[i + 1]);
+    }
+  }
+  return undefined;
 }
 
 /** A raw list of headers from the object Node's HTTP/2 gives, without pseudo-headers. */
@@ -190,6 +226,7 @@ function rawOfEvent(headers: nodeHttp2.IncomingHttpHeaders, raw: unknown): strin
 class Limits {
   #headers: NodeJS.Timeout | undefined;
   #body: NodeJS.Timeout | undefined;
+  #answered = false;
   #received = 0;
   readonly #controller: DispatchController;
   readonly #headersTimeout: number;
@@ -203,9 +240,13 @@ class Limits {
     this.#maxResponseSize = options.maxResponseSize;
   }
 
-  /** The request is sent: the response's headers are due within `headersTimeout`. */
+  /**
+   * The request is sent, or its headers are, waiting for 100 Continue: the
+   * response's headers are due within `headersTimeout`. Once they came,
+   * nothing is due.
+   */
   sent(): void {
-    if (this.#headersTimeout > 0 && this.#headers === undefined) {
+    if (this.#headersTimeout > 0 && this.#headers === undefined && !this.#answered) {
       this.#headers = setTimeout(() => {
         this.#controller.abort(
           dispatchError('HeadersTimeoutError', 'UND_ERR_HEADERS_TIMEOUT', 'Headers Timeout Error'),
@@ -215,11 +256,22 @@ class Limits {
     }
   }
 
-  /** The response's headers came; returns an error if its length is over the limit. */
-  headers(raw: readonly string[]): Error | undefined {
+  /** 100 Continue came: the body is sent, and the wait starts again once it is. */
+  continued(): void {
     clearTimeout(this.#headers);
     this.#headers = undefined;
-    if (this.#maxResponseSize >= 0) {
+  }
+
+  /**
+   * The response's headers came; returns an error if the length they
+   * declare is over the limit. A response with no body, to `HEAD` or with
+   * status 204 or 304, may declare the length of what it would have sent.
+   */
+  headers(raw: readonly string[], method: string, status: number): Error | undefined {
+    clearTimeout(this.#headers);
+    this.#headers = undefined;
+    this.#answered = true;
+    if (this.#maxResponseSize >= 0 && method !== 'HEAD' && status !== 204 && status !== 304) {
       for (let i = 0; i + 1 < raw.length; i += 2) {
         if (
           (raw[i] ?? '').toLowerCase() === 'content-length' &&
@@ -299,8 +351,11 @@ class PlainAgent extends HttpAgent {
     options: nodeHttp.ClientRequestArgs,
     callback?: (error: Error | null, socket: Duplex) => void,
   ): Duplex {
+    // The origin first: nothing may throw once the connection is opening.
+    const origin = new URL(
+      `http://${authorityOf(options.host ?? 'localhost', Number(options.port ?? 80))}`,
+    );
     const socket = super.createConnection(options, callback);
-    const origin = new URL(`http://${options.host ?? 'localhost'}:${String(options.port ?? 80)}`);
     this.#watcher.watch(socket, origin, 'connect');
     return socket;
   }
@@ -383,8 +438,10 @@ class SecureAgent extends HttpsAgent {
       }
       return spare.socket;
     }
+    const origin = new URL(
+      `https://${authorityOf(options.host ?? 'localhost', Number(options.port ?? 443))}`,
+    );
     const socket = super.createConnection(options, callback);
-    const origin = new URL(`https://${options.host ?? 'localhost'}:${String(options.port ?? 443)}`);
     this.#watcher.watch(socket, origin, 'secureConnect');
     return socket;
   }
@@ -410,7 +467,10 @@ function spareKey(host: string, port: number, servername: string): string {
 interface Flight {
   controller: DispatchController;
   origin: string;
+  /** Whether it has no connection yet. */
   queued: boolean;
+  /** Whether it waits for room on a connection, under `connections`. */
+  waiting: boolean;
 }
 
 /**
@@ -427,10 +487,16 @@ export class Engine implements Watcher {
   readonly #known = new Map<string, 'h1' | 'h2'>();
   readonly #probing = new Map<string, Promise<void>>();
   readonly #h2 = new Map<string, H2Entry[]>();
+  /** The requests of each HTTP/2 origin that wait for room under `connections`. */
+  readonly #waiting = new Map<string, (() => void)[]>();
   readonly #flights = new Set<Flight>();
   readonly #origins = new Set<string>();
+  /** The origins whose requests waited for room, which get `'drain'` once none does. */
+  readonly #needDrain = new Set<string>();
   readonly #connected = new Map<string, number>();
   readonly #served = new WeakMap<Duplex, number>();
+  /** The connections `#open` is opening, which `destroy()` cancels. */
+  readonly #opening = new Set<Duplex>();
   #closing: Promise<void> | undefined;
   #destroyed = false;
   #settled: (() => void) | undefined;
@@ -493,7 +559,7 @@ export class Engine implements Watcher {
         free: Math.max(0, connected - running),
         running,
         queued,
-        pending: running,
+        pending: queued,
         size: running + queued,
       };
     }
@@ -501,23 +567,26 @@ export class Engine implements Watcher {
   }
 
   /**
-   * Starts `p` with `handler`. Fails the handler at once, asynchronously,
-   * if the engine is closed or the request is over a limit.
+   * Starts `p` with `handler`. Fails the handler at once if the engine is
+   * closed or the request is over a limit, and then returns `false`. Also
+   * returns `false` when the request waits for room on a connection of its
+   * origin: the engine then emits `'drain'` for the origin once its
+   * requests have connections again.
    */
-  run(p: Prepared, handler: object): void {
+  run(p: Prepared, handler: object): boolean {
     const controller = new DispatchController();
     const inner = adapt(handler, controller);
-    const flight: Flight = { controller, origin: p.origin.origin, queued: true };
+    const flight: Flight = { controller, origin: p.origin.origin, queued: true, waiting: false };
     const sink = this.#tracked(inner, flight);
     if (this.#destroyed) {
       sink.error(
         dispatchError('ClientDestroyedError', 'UND_ERR_DESTROYED', 'The client is destroyed'),
       );
-      return;
+      return false;
     }
     if (this.#closing !== undefined) {
       sink.error(dispatchError('ClientClosedError', 'UND_ERR_CLOSED', 'The client is closed'));
-      return;
+      return false;
     }
     if (!this.#origins.has(flight.origin)) {
       if (this.#origins.size >= this.#options.maxOrigins) {
@@ -528,21 +597,87 @@ export class Engine implements Watcher {
             'Maximum allowed origins reached',
           ),
         );
-        return;
+        return false;
       }
       this.#origins.add(flight.origin);
+    }
+    // A body whose length is known is checked before anything is sent; a
+    // stream is counted as it is written.
+    const declared = declaredLength(p.headers);
+    const length = lengthOf(p.body);
+    if (
+      this.#options.strictContentLength &&
+      p.body !== null &&
+      declared !== undefined &&
+      length !== undefined &&
+      declared !== length
+    ) {
+      sink.error(lengthMismatch());
+      this.#forget(flight.origin);
+      return false;
     }
     this.#flights.add(flight);
     controller.onAbort = (reason) => {
       sink.error(reason);
     };
+    // The handler gets its controller before anything is sent, so that an
+    // abort while the request waits for a connection ends it there.
+    sink.start();
     this.#route(p, sink, controller, flight);
+    if (flight.waiting && !sink.done) {
+      this.#needDrain.add(flight.origin);
+      return false;
+    }
+    return true;
+  }
+
+  /** `flight` has a connection now; emits `'drain'` for its origin once none of its requests waits. */
+  #dequeued(flight: Flight): void {
+    flight.queued = false;
+    flight.waiting = false;
+    if (!this.#needDrain.has(flight.origin)) {
+      return;
+    }
+    for (const other of this.#flights) {
+      if (other.origin === flight.origin && other.waiting) {
+        return;
+      }
+    }
+    this.#needDrain.delete(flight.origin);
+    this.#options.emit('drain', new URL(flight.origin), []);
+  }
+
+  /** Forgets `origin` once nothing of it is left: no request, connection or opening. */
+  #forget(origin: string): void {
+    if ((this.#connected.get(origin) ?? 0) > 0) {
+      return;
+    }
+    for (const flight of this.#flights) {
+      if (flight.origin === origin) {
+        return;
+      }
+    }
+    const prefix = `${origin}|`;
+    for (const key of [...this.#h2.keys(), ...this.#probing.keys(), ...this.#waiting.keys()]) {
+      if (key.startsWith(prefix)) {
+        return;
+      }
+    }
+    this.#origins.delete(origin);
+    this.#connected.delete(origin);
+    this.#needDrain.delete(origin);
+    for (const key of [...this.#known.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.#known.delete(key);
+      }
+    }
   }
 
   /** Removes `flight` once its handler has ended. */
   #tracked(inner: Sink, flight: Flight): Sink {
     const settle = (): void => {
       this.#flights.delete(flight);
+      this.#forget(flight.origin);
       if (this.#flights.size === 0) {
         this.#settled?.();
       }
@@ -552,7 +687,6 @@ export class Engine implements Watcher {
         return inner.done;
       },
       start: () => {
-        flight.queued = false;
         inner.start();
       },
       info: (status, raw) => {
@@ -592,19 +726,19 @@ export class Engine implements Watcher {
     const options = this.#options;
     // An upgrade or a tunnel takes a connection of its own, over HTTP/1.1.
     if (p.upgrade !== null || p.method === 'CONNECT') {
-      this.#h1(p, sink, controller);
+      this.#h1(p, sink, controller, flight);
       return;
     }
     if (p.origin.protocol === 'http:') {
       if (options.useH2c && options.allowH2) {
         this.#h2Route(p, sink, controller, flight, false);
       } else {
-        this.#h1(p, sink, controller);
+        this.#h1(p, sink, controller, flight);
       }
       return;
     }
     if (!options.allowH2) {
-      this.#h1(p, sink, controller);
+      this.#h1(p, sink, controller, flight);
       return;
     }
     this.#h2Route(p, sink, controller, flight, true);
@@ -619,12 +753,24 @@ export class Engine implements Watcher {
   ): void {
     const key = `${p.origin.origin}|${servernameOf(p)}`;
     if (secure && this.#known.get(key) === 'h1') {
-      this.#h1(p, sink, controller);
+      this.#h1(p, sink, controller, flight);
       return;
     }
     const entry = this.#usable(key);
     if (entry !== undefined) {
-      this.#h2Request(entry, p, sink, controller);
+      this.#h2Request(entry, p, sink, controller, flight);
+      return;
+    }
+    const cap = this.#options.connections;
+    if (cap !== null && !this.#probing.has(key) && (this.#h2.get(key)?.length ?? 0) >= cap) {
+      // Every connection the origin may have is open and full: the request
+      // waits for a stream to end or a connection to close.
+      flight.waiting = true;
+      const list = this.#waiting.get(key) ?? [];
+      list.push(() => {
+        this.#route(p, sink, controller, flight);
+      });
+      this.#waiting.set(key, list);
       return;
     }
     this.#open(key, p, secure).then(
@@ -635,6 +781,17 @@ export class Engine implements Watcher {
         sink.error(error instanceof Error ? error : new Error(String(error)));
       },
     );
+  }
+
+  /** Routes again the requests waiting for room on the HTTP/2 connections of `key`. */
+  #wake(key: string): void {
+    const list = this.#waiting.get(key);
+    if (list !== undefined) {
+      this.#waiting.delete(key);
+      for (const route of list) {
+        route();
+      }
+    }
   }
 
   /** An HTTP/2 session of `key` with room for another stream, if there is one. */
@@ -670,12 +827,22 @@ export class Engine implements Watcher {
       const host = hostOf(p.origin);
       const port = portOf(p.origin);
       const servername = servernameOf(p);
+      // A connection closed before it is open, as `destroy()` closes it,
+      // fails the requests that wait for it.
+      const track = (socket: Duplex): void => {
+        this.#opening.add(socket);
+        socket.once('close', () => {
+          this.#opening.delete(socket);
+          reject(dispatchError('SocketError', 'UND_ERR_SOCKET', 'closed'));
+        });
+      };
       if (!secure) {
         const socket = this.#socketTo(host, port);
+        track(socket);
         this.watch(socket, p.origin, 'connect');
         socket.once('connect', () => {
-          this.#session(key, p.origin, socket);
-          resolve();
+          this.#opening.delete(socket);
+          this.#start(key, p.origin, socket, resolve, reject);
         });
         socket.once('error', reject);
         return;
@@ -694,20 +861,23 @@ export class Engine implements Watcher {
         ...options,
         _agentKey: this.#secure.getName(options),
       } as nodeHttp.ClientRequestArgs) as unknown as TLSSocket;
+      track(tls);
       tls.once('secureConnect', () => {
+        this.#opening.delete(tls);
         tls.off('error', reject);
         if (tls.alpnProtocol === 'h2') {
           this.#known.set(key, 'h2');
-          this.#session(key, p.origin, tls);
+          this.#start(key, p.origin, tls, resolve, reject);
         } else {
           this.#known.set(key, 'h1');
           this.#secure.spare(spareKey(host, port, servername), tls);
+          resolve();
         }
-        resolve();
       });
       tls.once('error', reject);
     }).finally(() => {
       this.#probing.delete(key);
+      this.#forget(p.origin.origin);
     });
     this.#probing.set(key, opening);
     return opening;
@@ -721,6 +891,28 @@ export class Engine implements Watcher {
       : connect({ path: socketPath, session });
   }
 
+  /**
+   * Starts an HTTP/2 session over `socket` and settles the opening: an
+   * error of Node's HTTP/2 as it starts fails the requests that wait,
+   * rather than being thrown where nothing catches it.
+   */
+  #start(
+    key: string,
+    origin: URL,
+    socket: Duplex,
+    resolve: () => void,
+    reject: (error: Error) => void,
+  ): void {
+    try {
+      this.#session(key, origin, socket);
+    } catch (failure) {
+      socket.destroy();
+      reject(failure instanceof Error ? failure : new Error(String(failure)));
+      return;
+    }
+    resolve();
+  }
+
   /** Starts an HTTP/2 session of `key` over `socket`, already connected. */
   #session(key: string, origin: URL, socket: Duplex): void {
     const options = this.#options;
@@ -730,15 +922,21 @@ export class Engine implements Watcher {
       createConnection: () => socket,
       settings: {
         enablePush: false,
-        ...(options.initialWindowSize === undefined
-          ? {}
-          : { initialWindowSize: options.initialWindowSize }),
+        initialWindowSize: options.initialWindowSize,
         ...(options.maxHeaderSize === undefined
           ? {}
           : { maxHeaderListSize: options.maxHeaderSize }),
       },
     });
-    const entry: H2Entry = { session, streams: 0, goaway: false, idle: undefined, ping: undefined };
+    const entry: H2Entry = {
+      key,
+      session,
+      streams: 0,
+      served: 0,
+      goaway: false,
+      idle: undefined,
+      ping: undefined,
+    };
     const list = this.#h2.get(key) ?? [];
     list.push(entry);
     this.#h2.set(key, list);
@@ -757,6 +955,8 @@ export class Engine implements Watcher {
           this.#known.delete(key);
         }
       }
+      this.#wake(key);
+      this.#forget(origin.origin);
     };
     session.on('error', remove);
     session.on('goaway', () => {
@@ -764,8 +964,10 @@ export class Engine implements Watcher {
     });
     session.once('close', remove);
     session.once('connect', () => {
-      if (options.connectionWindowSize !== undefined) {
+      try {
         session.setLocalWindowSize(options.connectionWindowSize);
+      } catch (failure) {
+        session.destroy(failure instanceof Error ? failure : new Error(String(failure)));
       }
     });
     if (options.pingInterval > 0) {
@@ -794,7 +996,13 @@ export class Engine implements Watcher {
     }
   }
 
-  #h2Request(entry: H2Entry, p: Prepared, sink: Sink, controller: DispatchController): void {
+  #h2Request(
+    entry: H2Entry,
+    p: Prepared,
+    sink: Sink,
+    controller: DispatchController,
+    flight: Flight,
+  ): void {
     const limits = new Limits(controller, p, this.#options);
     const headers: nodeHttp2.OutgoingHttpHeaders = {
       ':method': p.method,
@@ -829,6 +1037,10 @@ export class Engine implements Watcher {
       headers['content-length'] = String(length);
     }
     const endStream = p.body === null || length === 0;
+    const expecting = p.expectContinue && !endStream;
+    if (expecting) {
+      headers.expect = '100-continue';
+    }
     entry.streams += 1;
     clearTimeout(entry.idle);
     entry.session.ref();
@@ -838,8 +1050,13 @@ export class Engine implements Watcher {
         released = true;
         entry.streams -= 1;
         if (entry.streams === 0) {
-          this.#idle(entry);
+          if (entry.goaway) {
+            entry.session.close();
+          } else {
+            this.#idle(entry);
+          }
         }
+        this.#wake(entry.key);
       }
     };
     let stream: nodeHttp2.ClientHttp2Stream;
@@ -849,6 +1066,20 @@ export class Engine implements Watcher {
       release();
       sink.error(failure instanceof Error ? failure : new Error(String(failure)));
       return;
+    }
+    this.#dequeued(flight);
+    entry.served += 1;
+    const { maxRequestsPerClient, keepAlive } = this.#options;
+    if (
+      !keepAlive ||
+      p.reset ||
+      (maxRequestsPerClient !== undefined &&
+        maxRequestsPerClient > 0 &&
+        entry.served >= maxRequestsPerClient)
+    ) {
+      // Retired, as an HTTP/1.1 connection would close: it takes no more
+      // requests, and closes once the streams it carries have ended.
+      entry.goaway = true;
     }
     let trailers: string[] = [];
     const fail = (error: Error): void => {
@@ -868,7 +1099,6 @@ export class Engine implements Watcher {
       limits.resume();
       stream.resume();
     };
-    sink.start();
     stream.on(
       'headers',
       (informational: nodeHttp2.IncomingHttpHeaders, _flags: number, raw: unknown) => {
@@ -882,7 +1112,7 @@ export class Engine implements Watcher {
       'response',
       (response: nodeHttp2.IncomingHttpHeaders, _flags: number, raw: unknown) => {
         const list = rawOfEvent(response, raw);
-        const tooLarge = limits.headers(list);
+        const tooLarge = limits.headers(list, p.method, Number(response[':status']));
         if (tooLarge !== undefined) {
           fail(tooLarge);
           return;
@@ -910,10 +1140,15 @@ export class Engine implements Watcher {
         trailers = rawOfEvent(received, raw);
       },
     );
+    let continued = false;
     stream.once('end', () => {
       limits.clear();
       release();
       sink.end(trailers);
+      if (expecting && !continued && !stream.destroyed) {
+        // The server answered without 100 Continue: the body is not sent.
+        stream.close();
+      }
     });
     // Every error, not the first alone: a stream destroyed with one may
     // emit another, which would otherwise be uncaught.
@@ -933,17 +1168,28 @@ export class Engine implements Watcher {
         );
       }
     });
-    if (endStream) {
-      limits.sent();
-    } else {
+    const upload = (): void => {
       stream.once('finish', () => {
         limits.sent();
       });
-      void writeBody(stream, p.body);
+      void writeBody(stream, p.body, this.#expected(p));
+    };
+    if (endStream) {
+      limits.sent();
+    } else if (expecting) {
+      // The wait for 100 Continue is bounded as the wait for headers is.
+      limits.sent();
+      stream.once('continue', () => {
+        continued = true;
+        limits.continued();
+        upload();
+      });
+    } else {
+      upload();
     }
   }
 
-  #h1(p: Prepared, sink: Sink, controller: DispatchController): void {
+  #h1(p: Prepared, sink: Sink, controller: DispatchController, flight: Flight): void {
     const options = this.#options;
     const secure = p.origin.protocol === 'https:';
     const limits = new Limits(controller, p, options);
@@ -1020,7 +1266,11 @@ export class Engine implements Watcher {
       limits.resume();
       res?.resume();
     };
+    // Node's agent queues a request that finds every connection it may
+    // open busy; it waits for room, as one in undici's queue does.
+    flight.waiting = Object.values(agent.requests).some((queue) => queue?.includes(req) === true);
     req.on('socket', (socket: Duplex) => {
+      this.#dequeued(flight);
       const served = (this.#served.get(socket) ?? 0) + 1;
       this.#served.set(socket, served);
       if (
@@ -1035,8 +1285,16 @@ export class Engine implements Watcher {
     // Every error, not the first alone: a request destroyed with one, such
     // as a response over `maxResponseSize`, may emit another as its
     // connection closes, which would otherwise be uncaught.
-    req.on('error', (error: Error) => {
-      fail(error);
+    req.on('error', (error: Error & { code?: string }) => {
+      fail(
+        error.code === 'HPE_HEADER_OVERFLOW'
+          ? dispatchError(
+              'HeadersOverflowError',
+              'UND_ERR_HEADERS_OVERFLOW',
+              'Headers Overflow Error',
+            )
+          : error,
+      );
     });
     req.on('information', (info: nodeHttp.InformationEvent) => {
       if (info.statusCode !== 101) {
@@ -1054,7 +1312,7 @@ export class Engine implements Watcher {
     req.once('connect', handOver);
     req.once('response', (response: nodeHttp.IncomingMessage) => {
       res = response;
-      const tooLarge = limits.headers(response.rawHeaders);
+      const tooLarge = limits.headers(response.rawHeaders, p.method, response.statusCode ?? 0);
       if (tooLarge !== undefined) {
         fail(tooLarge);
         return;
@@ -1084,18 +1342,36 @@ export class Engine implements Watcher {
         }
       });
     });
-    sink.start();
     req.once('finish', () => {
       limits.sent();
     });
     if (p.expectContinue && p.body !== null) {
+      let continued = false;
       req.once('continue', () => {
-        void writeBody(req, p.body);
+        continued = true;
+        limits.continued();
+        void writeBody(req, p.body, this.#expected(p));
+      });
+      // A final answer that comes instead of 100 Continue ends the request
+      // without its body, and its connection with it.
+      req.once('response', (response: nodeHttp.IncomingMessage) => {
+        if (!continued) {
+          response.once('end', () => {
+            req.destroy();
+          });
+        }
       });
       req.flushHeaders();
+      // The wait for 100 Continue is bounded as the wait for headers is.
+      limits.sent();
     } else {
-      void writeBody(req, p.body);
+      void writeBody(req, p.body, this.#expected(p));
     }
+  }
+
+  /** The length a streamed body must have, if `strictContentLength` holds it to one. */
+  #expected(p: Prepared): number | undefined {
+    return this.#options.strictContentLength ? declaredLength(p.headers) : undefined;
   }
 
   /** Watches a connection the engine opened: its deadline and the dispatcher's events. */
@@ -1122,7 +1398,9 @@ export class Engine implements Watcher {
       if (options.session.started) {
         start();
       } else {
-        void joined(options.session).then(start);
+        const forget = onJoined(options.session, start);
+        socket.once('close', forget);
+        socket.once(connected, forget);
         // Under TLS, the connection under it says when it is open.
         const under =
           connected === 'secureConnect'
@@ -1133,6 +1411,11 @@ export class Engine implements Watcher {
     }
     socket.once(connected, () => {
       clearTimeout(timer);
+      if (this.#destroyed) {
+        // Opened after `destroy()`: nothing may use it.
+        socket.destroy();
+        return;
+      }
       open = true;
       this.#connected.set(key, (this.#connected.get(key) ?? 0) + 1);
       options.emit('connect', origin, []);
@@ -1153,6 +1436,7 @@ export class Engine implements Watcher {
           [],
           dispatchError('SocketError', 'UND_ERR_SOCKET', 'closed'),
         );
+        this.#forget(key);
       }
     });
   }
@@ -1169,6 +1453,8 @@ export class Engine implements Watcher {
         });
       }
       this.#teardown(false);
+      // As undici's: a dispatcher that has closed is destroyed too.
+      this.#destroyed = true;
     })();
     return this.#closing;
   }
@@ -1190,6 +1476,10 @@ export class Engine implements Watcher {
   }
 
   #teardown(hard: boolean): void {
+    for (const socket of this.#opening) {
+      socket.destroy();
+    }
+    this.#opening.clear();
     this.#plain.destroy();
     this.#secure.destroy();
     for (const list of this.#h2.values()) {
@@ -1205,5 +1495,6 @@ export class Engine implements Watcher {
     }
     this.#h2.clear();
     this.#known.clear();
+    this.#waiting.clear();
   }
 }

@@ -927,6 +927,7 @@ export interface LegacyDispatchHandler {
     onResponseStarted?(): void;
 }
 export declare function isLater(handler: object): boolean;
+export declare function takesUpgrade(handler: object): boolean;
 export declare function adapt(handler: object, controller: DispatchController): Sink;
 ```
 
@@ -934,6 +935,7 @@ export declare function adapt(handler: object, controller: DispatchController): 
 
 ```ts
 import { Readable, type Writable } from "node:stream";
+import { type DispatchError } from "./dispatch-handler.ts";
 export type DispatchHeaders = Record<string, string | string[] | number | undefined> | readonly (string | string[] | Buffer)[] | Iterable<readonly [
     string,
     string | string[] | undefined
@@ -972,7 +974,8 @@ export interface Prepared {
 }
 export declare function prepare(options: DispatchOptions): Prepared;
 export declare function lengthOf(body: DispatchBody): number | undefined;
-export declare function writeBody(out: Writable, body: DispatchBody): Promise<void>;
+export declare function lengthMismatch(): DispatchError;
+export declare function writeBody(out: Writable, body: DispatchBody, expected?: number): Promise<void>;
 ```
 
 ## dispatch
@@ -995,13 +998,14 @@ export interface EngineOptions {
     maxHeaderSize: number | undefined;
     maxResponseSize: number;
     maxRequestsPerClient: number | undefined;
+    strictContentLength: boolean;
     socketPath: string | undefined;
     allowH2: boolean;
     preferH2: boolean;
     useH2c: boolean;
     maxConcurrentStreams: number;
-    initialWindowSize: number | undefined;
-    connectionWindowSize: number | undefined;
+    initialWindowSize: number;
+    connectionWindowSize: number;
     pingInterval: number;
     maxOrigins: number;
     emit: (event: string, ...args: unknown[]) => void;
@@ -1023,7 +1027,7 @@ export declare class Engine implements Watcher {
     get closed(): boolean;
     get destroyed(): boolean;
     get stats(): Record<string, OriginStats>;
-    run(p: Prepared, handler: object): void;
+    run(p: Prepared, handler: object): boolean;
     watch(socket: Duplex, origin: URL, connected: "connect" | "secureConnect"): void;
     close(): Promise<void>;
     destroy(error: Error | null): Promise<void>;
