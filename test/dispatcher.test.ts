@@ -25,7 +25,7 @@ import {
   type Session,
 } from '../src/index.ts';
 import { selfSigned } from './certificate.ts';
-import { testSession } from './support.ts';
+import { testSession, until } from './support.ts';
 
 type Request = IncomingMessage | Http2ServerRequest;
 type Response = ServerResponse | Http2ServerResponse;
@@ -40,6 +40,8 @@ interface Echo {
 }
 
 const timers = new Set<NodeJS.Timeout>();
+/** How many requests for /slow-headers the servers have received. */
+let slowHeaders = 0;
 
 /** The one handler of every test server, over HTTP/1.1 and HTTP/2 alike. */
 function answer(req: Request, res: Response): void {
@@ -80,6 +82,7 @@ function answer(req: Request, res: Response): void {
       reply.end();
       return;
     case '/slow-headers': {
+      slowHeaders += 1;
       const timer = setTimeout(() => {
         timers.delete(timer);
         reply.end('late');
@@ -897,15 +900,22 @@ describe('Dispatcher', () => {
     );
 
     it('destroy() aborts every request on its way', { timeout: 20_000 }, async () => {
+      // Each request is under way, the server holding it, when destroy() comes.
+      const underWay = async (before: number): Promise<void> => {
+        await until(() => slowHeaders > before, 10_000);
+        assert.ok(slowHeaders > before, 'the request never reached the server');
+      };
       const dispatcher = make();
+      let before = slowHeaders;
       const pending = dispatcher.request({ origin: plain(), path: '/slow-headers', method: 'GET' });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await underWay(before);
       await dispatcher.destroy();
       await assert.rejects(pending, { code: 'UND_ERR_DESTROYED' });
       assert.equal(dispatcher.destroyed, true);
       const other = make();
+      before = slowHeaders;
       const second = other.request({ origin: plain(), path: '/slow-headers', method: 'GET' });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await underWay(before);
       await other.destroy(new Error('gone'));
       await assert.rejects(second, { message: 'gone' });
     });

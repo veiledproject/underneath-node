@@ -22,7 +22,7 @@ import {
   type DispatchInterceptor,
   type Session,
 } from '../src/index.ts';
-import { testSession } from './support.ts';
+import { testSession, until } from './support.ts';
 
 type Request = IncomingMessage | Http2ServerRequest;
 type Response = ServerResponse | Http2ServerResponse;
@@ -281,12 +281,17 @@ describe('Dispatcher, edge cases', () => {
         body: source,
         signal: controller.signal,
       });
-      while (!received.includes('/drain')) {
-        await sleep(5);
-      }
+      await until(() => received.includes('/drain'), 10_000);
+      assert.ok(received.includes('/drain'), 'the request never reached the server');
+      const destroyed = source.destroyed ? Promise.resolve() : once(source, 'close');
       controller.abort(new Error('stop'));
       await assert.rejects(sent, { message: 'stop' });
-      await sleep(20);
+      await Promise.race([
+        destroyed,
+        new Promise((resolve) => {
+          setTimeout(resolve, 5_000).unref();
+        }),
+      ]);
       assert.equal(source.destroyed, true);
       await dispatcher.destroy();
     });
