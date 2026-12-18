@@ -12,7 +12,7 @@ import { describe, it } from 'node:test';
 import dgram, { createSocket, type RemoteInfo, Socket, type SocketEventMap } from '../src/dgram.ts';
 import { type ExposureEvent, isNetworkLocked, type Session } from '../src/index.ts';
 import { TestSession } from '../src/testing.ts';
-import { hostsFile, testSession } from './support.ts';
+import { hostsFile, testSession, until } from './support.ts';
 
 const locked = isNetworkLocked() ? 'Node’s own networking is locked' : false;
 
@@ -290,19 +290,25 @@ async function bothWays(
   const real = testSession(options);
   const test = new TestSession(options);
   const seen: Seen[] = [];
-  for (const session of [real, test]) {
+  // The test session first: the real one then waits for as many events.
+  let expected = 0;
+  for (const session of [test, real]) {
     const exposures: ExposureEvent[] = [];
     session.on('exposure', (event) => exposures.push(event));
     const result = await scenario(through(session), session);
-    // The events of the session come on a later turn of the event loop.
+    // The addon delivers its events from its own thread, apart from the
+    // results of the calls, and on a slow machine they may come well after
+    // those results; then a while longer, so that an event too many shows.
+    await until(() => exposures.length >= expected, 10_000);
     await new Promise((resolve) => setTimeout(resolve, 20));
+    expected = exposures.length;
     await session.close();
     const ports = [
       ...exposures.map((event) => Number(event.to.slice(event.to.lastIndexOf(':') + 1))),
     ].filter((port) => port !== 0);
     seen.push({ ...result, session: normal(exposures, ports) as unknown[] });
   }
-  const [fromReal, fromTest] = seen;
+  const [fromTest, fromReal] = seen;
   assert.ok(fromReal !== undefined);
   assert.deepEqual(fromTest, fromReal);
   return fromReal;
