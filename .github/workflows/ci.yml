@@ -27,8 +27,10 @@ permissions:
 
 concurrency:
   # A newer push to a pull request supersedes the run of the one before.
-  # Runs of a branch and of a release are never cancelled.
-  group: ci-${{ github.ref }}
+  # Every other run has a group of its own, so none is cancelled: GitHub
+  # cancels a pending run when another joins its group, and a release
+  # promotes the packs of main's run of the tagged commit.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
