@@ -7,7 +7,7 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-18
 
 Built on Underneath 0.2.1.
 
