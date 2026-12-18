@@ -44,3 +44,14 @@ updates:
     groups:
       images:
         patterns: ['*']
+  # The image of the oldest Node.js the package supports, which stays on
+  # its line: its patch releases only.
+  - package-ecosystem: docker
+    directory: /ci/glibc
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']

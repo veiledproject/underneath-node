@@ -1,0 +1,256 @@
+# Builds the native addon for every platform the package ships for, as the
+# release builds it, puts each in its platform package, packs every
+# package, and loads the packed addons where this runner can: on x64 Linux
+# with glibc, in the oldest Debian the package supports, and with musl, in
+# Alpine. The release calls it, and it also runs on its own, weekly and on
+# changes to how the addon is built, so that a build that no longer works
+# is found long before a version is tagged.
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - 'ci/**'
+      - 'npm/**'
+      - 'scripts/add-platforms.ts'
+      - 'scripts/licences.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/build.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'ci/**'
+      - 'npm/**'
+      - 'scripts/add-platforms.ts'
+      - 'scripts/licences.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/build.yml'
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+  # The release builds what it publishes here.
+  workflow_call:
+
+permissions:
+  contents: read # to check out the repository
+
+concurrency:
+  # A newer push to a pull request supersedes the run of the one before.
+  # Runs of main, of the schedule and of a release are never cancelled.
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The addon for each platform, as the package of that platform ships it.
+  build-native:
+    name: build (${{ matrix.target }})
+    permissions:
+      contents: read # to check out the repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, runner: macos-26 }
+          - { target: x86_64-apple-darwin, runner: macos-26-intel }
+          - { target: x86_64-pc-windows-msvc, runner: windows-2025 }
+          - { target: aarch64-pc-windows-msvc, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # No cache: in a release, one poisoned by a branch would reach npm.
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build:native
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: addon-${{ matrix.target }}
+          path: dist/native/*.node
+          if-no-files-found: error
+
+  # The addons for Linux with glibc, built against glibc 2.17, so they load
+  # on every Linux that Node.js's own builds run on; the step after the
+  # build refuses an addon that needs more. napi-rs's cross toolchains build
+  # four of them; their GCC 4.8 cannot compile liblzma's CLMUL code for
+  # x86_64, which Zig's clang builds through cargo-zigbuild instead.
+  build-glibc:
+    name: build (${{ matrix.target }})
+    permissions:
+      contents: read # to check out the repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, zig: true }
+          - { target: aarch64-unknown-linux-gnu, zig: false }
+          - { target: armv7-unknown-linux-gnueabihf, zig: false }
+          - { target: powerpc64le-unknown-linux-gnu, zig: false }
+          - { target: s390x-unknown-linux-gnu, zig: false }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      # Neither has a manifest Dependabot reads; check both at each release.
+      ZIG_VERSION: 0.17.1
+      ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+      CARGO_ZIGBUILD_VERSION: 0.25.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: rustup target add "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+      - run: npm ci
+      - name: Zig and cargo-zigbuild
+        if: matrix.zig
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" \
+            "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+          echo "$ZIG_SHA256  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components 1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+          cargo install --locked "cargo-zigbuild@$CARGO_ZIGBUILD_VERSION"
+      - if: matrix.zig
+        run: >-
+          npx napi build --manifest-path native/Cargo.toml --platform --release
+          --target "$TARGET.2.17" -x --output-dir dist/native --no-js
+        env:
+          TARGET: ${{ matrix.target }}
+      - if: ${{ !matrix.zig }}
+        run: >-
+          npx napi build --manifest-path native/Cargo.toml --platform --release
+          --target "$TARGET" --use-napi-cross --output-dir dist/native --no-js
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: The addon needs glibc 2.17 at most
+        shell: bash
+        run: |
+          # readelf reads the symbols of every architecture, as objdump does not.
+          needed=$(readelf --dyn-syms -W dist/native/*.node | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
+          if [ -z "$needed" ]; then
+            echo "the addon names no glibc version" >&2
+            exit 1
+          fi
+          echo "the addon needs glibc $needed"
+          if [ "$(printf '%s\n2.17\n' "$needed" | sort -V | tail -1)" != 2.17 ]; then
+            echo "the addon needs glibc $needed, newer than 2.17" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: addon-${{ matrix.target }}
+          path: dist/native/*.node
+          if-no-files-found: error
+
+  build-container:
+    name: build (${{ matrix.target }})
+    permissions:
+      contents: read # to check out the repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-26.04, image: musl }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-26.04-arm, image: musl }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag "underneath-node-$IMAGE" "ci/$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}
+      - run: |
+          mkdir -p out
+          docker run --rm --volume "$PWD:/src:ro" --volume "$PWD/out:/out" \
+            "underneath-node-$IMAGE" /src/ci/build.sh "$TARGET"
+        env:
+          IMAGE: ${{ matrix.image }}
+          TARGET: ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: addon-${{ matrix.target }}
+          path: out/*.node
+          if-no-files-found: error
+
+  # Every package packed as the release packs it, and the packed addon
+  # installed and loaded on the oldest glibc and on musl, as a user's npm
+  # would install it, from the packs rather than the registry.
+  rehearse:
+    name: Pack and load
+    needs: [build-native, build-glibc, build-container]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: addon-*
+          path: artifacts
+          merge-multiple: true
+      - run: npm ci
+      - name: Put each addon in its package
+        shell: bash
+        run: |
+          for folder in npm/*/; do
+            file=$(node -p "require('./${folder}package.json').main")
+            cp "artifacts/$file" "$folder" || { echo "no $file was built" >&2; exit 1; }
+            cp LICENSE "$folder"
+            node scripts/licences.ts "$(basename "$folder")" "${folder}THIRD-PARTY-LICENCES.md"
+          done
+      - run: npm run build
+      - run: npm run add-platforms
+      - name: Pack every package
+        shell: bash
+        run: |
+          mkdir packs
+          for folder in npm/*/; do
+            (cd "$folder" && npm pack --ignore-scripts --pack-destination ../../packs)
+          done
+          npm pack --ignore-scripts --pack-destination packs
+          ls -l packs
+      # Each image installs the package and its platform's pack, with no
+      # registry for the addon, and loads it.
+      - name: Load on the oldest glibc and on musl
+        shell: bash
+        run: |
+          docker build --quiet --tag underneath-node-glibc ci/glibc
+          docker build --quiet --target node --tag underneath-node-alpine ci/musl
+          for pair in glibc:linux-x64-gnu alpine:linux-x64-musl; do
+            image=${pair%%:*}
+            platform=${pair#*:}
+            docker run --rm --network none --volume "$PWD/packs:/packs:ro" \
+              "underneath-node-$image" sh -euc '
+                mkdir /app && cd /app && npm init --yes > /dev/null
+                npm install --offline --omit=optional --ignore-scripts /packs/underneath-[0-9]*.tgz \
+                  /packs/veiledproject-underneath-'"$platform"'-*.tgz
+                node --input-type=module -e "
+                  import { loadNative, version } from \"underneath\";
+                  loadNative();
+                  console.log(JSON.stringify(version));
+                "'
+          done

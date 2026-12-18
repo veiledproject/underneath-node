@@ -16,3 +16,10 @@ read-only, and each script works on a copy.
 
       docker build -t underneath-node-emulated ci/emulated
       docker run --rm -v "$PWD:/src:ro" underneath-node-emulated /src/ci/emulated/run.sh s390x-unknown-linux-gnu
+
+- `glibc/`: the oldest Linux with glibc that `build.yml` loads the packed
+  x64 addon on before a release, Debian 11 with the oldest Node.js the
+  package supports. It holds Node.js alone; the build mounts the packs.
+
+`build.sh` builds the musl addons in the `musl` image for the release, and
+`offline.sh` runs the tests with loopback alone.
