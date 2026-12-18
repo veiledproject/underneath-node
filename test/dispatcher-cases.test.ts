@@ -732,8 +732,10 @@ describe('Dispatcher, edge cases', () => {
           refs.push(await upgraded());
         }
         await dispatcher.close();
-        for (let i = 0; i < 10 && refs.some((ref) => ref.deref() !== undefined); i += 1) {
-          await sleep(10);
+        // A closed socket is released once its handle's last callbacks have
+        // run, which a slow machine, or one under QEMU, takes a while to do.
+        for (let i = 0; i < 150 && refs.some((ref) => ref.deref() !== undefined); i += 1) {
+          await sleep(20);
           gc();
         }
         assert.equal(refs.filter((ref) => ref.deref() !== undefined).length, 0);

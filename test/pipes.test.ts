@@ -13,7 +13,7 @@ import type { Session } from '../src/index.ts';
 import { connect, createServer, type ListenOptions, type Socket } from '../src/net.ts';
 import { TestSession } from '../src/testing.ts';
 import * as tls from '../src/tls.ts';
-import { readAll, testSession } from './support.ts';
+import { testSession } from './support.ts';
 
 const windows = process.platform === 'win32';
 
@@ -30,30 +30,71 @@ async function listenError(
 }
 
 describe('a named pipe that admits named accounts', () => {
-  it('admits its owner, and gives each client’s account', { skip: !windows }, async () => {
+  /**
+   * Connects to `path`, sends a line and returns the first answer, or the
+   * error, within ten seconds, so a pipe that never answers fails the test
+   * with what happened rather than hang it.
+   */
+  async function ask(path: string, session: Session): Promise<string> {
+    const socket = connect({ path, session });
+    try {
+      const answered = once(socket, 'data', { signal: AbortSignal.timeout(10_000) });
+      socket.write('hello\n');
+      const [chunk] = (await answered) as [Buffer];
+      return chunk.toString();
+    } finally {
+      socket.destroy();
+    }
+  }
+
+  /** Listens on `path` with `options`, answering each client with its account. */
+  async function serve(
+    session: Session,
+    options: ListenOptions,
+  ): Promise<ReturnType<typeof createServer>> {
+    const server = createServer({ session }, (socket: Socket) => {
+      socket.on('error', () => undefined);
+      socket.once('data', () => {
+        socket.write(`account ${socket.clientAccount ?? 'none'}`);
+      });
+    });
+    const listening = once(server, 'listening', { signal: AbortSignal.timeout(10_000) });
+    server.listen(options);
+    await listening;
+    return server;
+  }
+
+  it('serves a plain pipe of a real session', { skip: !windows, timeout: 30_000 }, async () => {
     const session = testSession();
     try {
-      const path = `\\\\.\\pipe\\underneath-admit-${String(process.pid)}`;
-      const accounts: (string | undefined)[] = [];
-      const server = createServer({ session }, (socket: Socket) => {
-        accounts.push(socket.clientAccount);
-        socket.resume().end('admitted');
-      });
-      // The built-in Users group: the process's own account is admitted as
-      // the pipe's owner whatever the list holds.
-      server.listen({ path, admit: ['S-1-5-32-545'] });
-      await once(server, 'listening');
-      assert.equal(await readAll(connect({ path, session })), 'admitted');
-      assert.equal(await readAll(connect({ path, session })), 'admitted');
-      assert.equal(accounts.length, 2);
-      for (const account of accounts) {
-        assert.match(account ?? '', /^S-1-\d+(-\d+)+$/);
-      }
+      const path = `\\\\.\\pipe\\underneath-plain-${String(process.pid)}`;
+      const server = await serve(session, { path });
+      assert.match(await ask(path, session), /^account S-1-\d+(-\d+)+$/);
       server.close();
     } finally {
       await session.close();
     }
   });
+
+  it(
+    'admits its owner, and gives each client’s account',
+    { skip: !windows, timeout: 30_000 },
+    async () => {
+      const session = testSession();
+      try {
+        const path = `\\\\.\\pipe\\underneath-admit-${String(process.pid)}`;
+        // The built-in Users group: the process's own account is admitted as
+        // the pipe's owner whatever the list holds.
+        const server = await serve(session, { path, admit: ['S-1-5-32-545'] });
+        const first = await ask(path, session);
+        assert.match(first, /^account S-1-\d+(-\d+)+$/);
+        assert.equal(await ask(path, session), first);
+        server.close();
+      } finally {
+        await session.close();
+      }
+    },
+  );
 
   it('is for Windows alone', { skip: windows }, async () => {
     const admit = ['S-1-5-32-545'];
