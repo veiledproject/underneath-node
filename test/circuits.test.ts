@@ -118,6 +118,22 @@ describe('a connection beside another', () => {
     }
   });
 
+  it('fails beside a socket still connecting, and with a path', async () => {
+    await using session = new TestSession({
+      routes: { 'ftp.example.com:21': (socket: Socket) => socket.resume() },
+      bootstrap: { delay: 50, fails: false },
+    });
+    const control = connect({ host: 'ftp.example.com', port: 21, session });
+    assert.equal(
+      await codeOf(connect({ host: '198.51.100.7', port: 2121, beside: control })),
+      'ENOTCONN',
+    );
+    assert.throws(() => connect({ path: '/tmp/x.sock', beside: control } as never), {
+      code: 'ERR_INVALID_ARG_VALUE',
+    });
+    control.destroy();
+  });
+
   it('takes an IP address and a socket', async () => {
     await using session = new TestSession();
     const first = connect({ host: 'example.com', port: 80, session });

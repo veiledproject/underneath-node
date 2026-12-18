@@ -310,6 +310,16 @@ async fn deliver(
     status == napi::Status::Ok
 }
 
+/// Returns whether connecting a pipe's instance failed for its client
+/// alone: one of an account the pipe does not admit, or one that closed
+/// its end first (`ERROR_NO_DATA`).
+#[cfg(windows)]
+fn client_gone(error: &std::io::Error) -> bool {
+    const ERROR_NO_DATA: i32 = 232;
+    error.kind() == std::io::ErrorKind::PermissionDenied
+        || error.raw_os_error() == Some(ERROR_NO_DATA)
+}
+
 /// Accepts clients of a named pipe: each instance waits for one client,
 /// and the next instance is made before the connected one is handed on.
 #[cfg(windows)]
@@ -330,8 +340,22 @@ async fn accept_pipes(
     }
     loop {
         if let Err(error) = server.connect().await {
-            deliver(&sink, &delivering, Err(failure(&error))).await;
-            return;
+            // A client the pipe does not admit, which the core has already
+            // disconnected, or one that left before it was connected, ends
+            // only its own connection: the next instance takes the next
+            // client. Any other failure ends accepting.
+            if !client_gone(&error) {
+                deliver(&sink, &delivering, Err(failure(&error))).await;
+                return;
+            }
+            match options.create(&net, &path) {
+                Ok(next) => server = next,
+                Err(error) => {
+                    deliver(&sink, &delivering, Err(failure(&error))).await;
+                    return;
+                }
+            }
+            continue;
         }
         let next = match options.create(&net, &path) {
             Ok(next) => next,

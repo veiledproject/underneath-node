@@ -74,9 +74,11 @@ it only from the address the first came from, such as FTP's passive
 data connections. `host` must then be an IP address of the public
 internet. Nothing is chosen anew: if the circuit cannot carry the
 connection, it fails, with `ECONNREFUSED` where the exit relay refuses
-the port, `ECONNRESET` once the circuit has closed, and
+the port, `ECONNRESET` once the circuit has closed,
 `ERR_UNDERNEATH_UNSUPPORTED` beside a direct connection or one to an
-onion service. A scope with `exit: { ports }` picks a circuit whose exit
+onion service, `ERR_UNDERNEATH_INVALID_ADDRESS` for an address of this
+machine or its network, `ENOTCONN` if `beside` has not
+connected, and `EPIPE` once it is destroyed. A scope with `exit: { ports }` picks a circuit whose exit
 relay allows the ports the protocol will need.
 
 ```ts
@@ -143,7 +145,7 @@ would take connections from the public network around Tor.
 | `localAddress`, `localPort`, `localFamily` | this end's address                                              | `undefined` through Tor: only the exit relay has a socket                                                                                                                                          |
 | `address()`                                | this end's address                                              | `{}` through Tor                                                                                                                                                                                   |
 | `unref()` while connecting                 | lets the process exit                                           | the connection attempt keeps the event loop alive until it settles                                                                                                                                 |
-| `'lookup'`                                 | emitted after this machine looks the name up, before connecting | emitted just before `'connect'` for a name: with the address the session gave the name, and with no address where the exit relay looked it up                                                      |
+| `'lookup'`                                 | emitted after this machine looks the name up, before connecting | emitted immediately before `'connect'` for a name: with the address the session gave the name, and with no address where the exit relay looked it up                                               |
 | `'lookup'` with an error                   | emitted when the name cannot be looked up                       | not emitted: a name that cannot be reached fails the connection with `'error'`                                                                                                                     |
 | `'connectionAttempt'` and the like         | emitted for each address tried in turn                          | not emitted: through Tor there is no address to try, and a direct connection tries the one address it is given                                                                                     |
 | `server.listen()` with no host             | every interface                                                 | `localhost`                                                                                                                                                                                        |

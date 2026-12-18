@@ -90,9 +90,11 @@ export interface TcpConnectOpts extends CommonConnectOpts {
    * if the circuit cannot carry the connection, it fails with
    * `ECONNREFUSED` where the exit relay refuses the port or the address,
    * `ECONNRESET` once the circuit has closed, which it does when no
-   * connection uses it, and `ERR_UNDERNEATH_UNSUPPORTED` beside a direct
+   * connection uses it, `ERR_UNDERNEATH_UNSUPPORTED` beside a direct
    * connection or one to an onion service, which leave through no exit
-   * relay. `session.with({ exit: { ports } })` picks a circuit whose exit
+   * relay, `ERR_UNDERNEATH_INVALID_ADDRESS` for an address of this machine
+   * or its network, `ENOTCONN` if `beside` has not
+   * connected, and `EPIPE` once it is destroyed. `session.with({ exit: { ports } })` picks a circuit whose exit
    * relay allows the ports a protocol will need.
    */
   beside?: Socket;
@@ -135,7 +137,7 @@ let warnedOfClientAddress = false;
  *
  * - `setNoDelay` and `setKeepAlive` do nothing, on any connection: a
  *   stream through Tor has neither.
- * - `'lookup'` comes just before `'connect'` for a name, with the address
+ * - `'lookup'` comes immediately before `'connect'` for a name, with the address
  *   the session gave the name, and with no address where the exit relay
  *   looked it up.
  * - `'connectionAttempt'`, `'connectionAttemptFailed'` and
@@ -281,7 +283,10 @@ export class Socket extends Duplex {
     if (host !== undefined && typeof host !== 'string') {
       throw invalidArgType('options.host', 'of type string', host);
     }
-    const beside: unknown = 'path' in options ? undefined : options.beside;
+    const beside: unknown = (options as { beside?: unknown }).beside;
+    if (beside !== undefined && 'path' in options) {
+      throw invalidArgValue('options.beside', beside, 'cannot be used with options.path');
+    }
     if (beside !== undefined) {
       if (!(beside instanceof Socket)) {
         throw invalidArgType('options.beside', 'an instance of Socket', beside);
@@ -310,10 +315,7 @@ export class Socket extends Duplex {
         if (beside instanceof Socket) {
           const first = beside.#native;
           if (first === undefined) {
-            throw codedError(
-              'ERR_SOCKET_CLOSED',
-              'the socket beside which to connect is not connected',
-            );
+            throw codedError('ENOTCONN', 'the socket beside which to connect is not connected');
           }
           connecting = first.connectBeside(host, to);
         } else {
@@ -1114,6 +1116,12 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
           options.admit === undefined
             ? native.listenPath(options.path)
             : native.listenPath(options.path, accountsOf(options.admit));
+      } else if (options.admit !== undefined) {
+        throw invalidArgValue(
+          'options.admit',
+          options.admit,
+          'is for a named pipe, with options.path',
+        );
       } else if (options.onion !== undefined) {
         const key = nativeOnionKey(options.onion.key);
         const port = portOf(options.port, 'options.port');
