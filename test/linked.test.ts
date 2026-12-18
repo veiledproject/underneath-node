@@ -1,7 +1,7 @@
 // The check that an addon names only the system's own libraries, on the
-// addon this machine built, and on the names it must refuse: those that
-// the 0.1.0 addons for macOS, x64 Linux with glibc and Windows needed,
-// which only the runners that built them had.
+// addon this machine built or installed, and on the names it must refuse:
+// those that the 0.1.0 addons for macOS, x64 Linux with glibc and Windows
+// needed, which only the runners that built them had.
 
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -10,17 +10,53 @@ import { describe, it } from 'node:test';
 
 import { foreign, linked } from '../scripts/linked.ts';
 
-const built = join(import.meta.dirname, '..', 'dist', 'native');
-const addons = existsSync(built) ? readdirSync(built).filter((name) => name.endsWith('.node')) : [];
+const root = join(import.meta.dirname, '..');
+
+/**
+ * The addons here: those `npm run build:native` wrote, and that of each
+ * platform package installed where npm installs it, which is where CI puts
+ * the pack it tests after removing its build.
+ */
+function addons(): string[] {
+  const found: string[] = [];
+  const built = join(root, 'dist', 'native');
+  if (existsSync(built)) {
+    found.push(
+      ...readdirSync(built)
+        .filter((name) => name.endsWith('.node'))
+        .map((name) => join(built, name)),
+    );
+  }
+  const scope = join(root, 'node_modules', '@veiledproject');
+  if (existsSync(scope)) {
+    for (const folder of readdirSync(scope).filter((name) => name.startsWith('underneath-'))) {
+      const manifest = join(scope, folder, 'package.json');
+      if (!existsSync(manifest)) {
+        continue;
+      }
+      const { main } = JSON.parse(readFileSync(manifest, 'utf8')) as { main?: string };
+      if (main !== undefined && existsSync(join(scope, folder, main))) {
+        found.push(join(scope, folder, main));
+      }
+    }
+  }
+  return found;
+}
+
+const found = addons();
 
 describe('the libraries an addon needs', () => {
-  it('are the system’s own, for the addon built here', { skip: addons.length === 0 }, () => {
-    for (const name of addons) {
-      const found = linked(readFileSync(join(built, name)));
-      assert.ok(found.libraries.length > 0, name);
-      assert.deepEqual(foreign(found), [], name);
-    }
-  });
+  it(
+    'are the system’s own, for the addon built or installed here',
+    { skip: found.length === 0 },
+    () => {
+      for (const path of found) {
+        const named = linked(readFileSync(path));
+        assert.ok(named.libraries.length > 0, path);
+        assert.deepEqual(foreign(named), [], path);
+      }
+    },
+  );
 
   it('refuse a library that only the machine that built it had', () => {
     assert.deepEqual(
