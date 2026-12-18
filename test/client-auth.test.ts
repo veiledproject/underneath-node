@@ -138,6 +138,21 @@ describe('a session’s client keys', () => {
     assert.throws(() => new Session({ clientKeys: [{}] as never }), {
       code: 'ERR_INVALID_ARG_TYPE',
     });
+    // One key a service, which may be given twice, but not with another.
+    const service = onion.generateKey().address;
+    const first = onion.generateClientKey(service);
+    const second = onion.generateClientKey(service);
+    assert.throws(() => new Session({ clientKeys: [first, second] }), {
+      code: 'ERR_INVALID_ARG_VALUE',
+    });
+    assert.throws(() => new Session({ clientKeys: [second, first] }), {
+      code: 'ERR_INVALID_ARG_VALUE',
+    });
+    await new Session({
+      name: 'underneath-node-twice',
+      persist: false,
+      clientKeys: [first, first],
+    }).close();
     const session = new TestSession();
     assert.throws(
       () => {

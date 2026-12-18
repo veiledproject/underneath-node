@@ -1349,6 +1349,10 @@ function checkOptions(options: unknown): asserts options is SessionOptions {
     if (!Array.isArray(clientKeys)) {
       throw invalidArgType('options.clientKeys', 'an instance of Array', clientKeys);
     }
+    // One key a service: with two, the session would end with the last,
+    // while another `Session` of the name that gave them in the other order
+    // would count as naming the same ones.
+    const services = new Map<string, string>();
     clientKeys.forEach((key: unknown, index) => {
       if (!(key instanceof ClientKey)) {
         throw invalidArgType(
@@ -1357,6 +1361,16 @@ function checkOptions(options: unknown): asserts options is SessionOptions {
           key,
         );
       }
+      const publicKey = key.publicKey.toString();
+      const given = services.get(key.address);
+      if (given !== undefined && given !== publicKey) {
+        throw invalidArgValue(
+          `options.clientKeys[${String(index)}]`,
+          key,
+          'is a second key for an onion service: give one for each',
+        );
+      }
+      services.set(key.address, publicKey);
     });
   }
   for (const [field, folder] of [
