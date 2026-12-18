@@ -385,11 +385,14 @@ jobs:
   # live as soon as the site's deployment ends.
   site:
     name: Rebuild the site
-    needs: github-release
+    # The page reads the latest version from npm as it builds, so it waits
+    # until npm serves the release to every platform, as the installs show:
+    # built at once, it read the version before.
+    needs: [github-release, installed]
     # Not in a rehearsal.
     if: >-
       ${{ github.event_name == 'push' && !cancelled()
-      && needs.github-release.result == 'success' }}
+      && needs.github-release.result == 'success' && needs.installed.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # Only release tags may use the environment. It holds the private key
