@@ -16,7 +16,7 @@ import {
   usingDefaults,
   watch,
 } from './defaults.ts';
-import { Dispatcher, fetch } from './fetch.ts';
+import { BodyReadable, DispatchController, Dispatcher, fetch } from './fetch.ts';
 import * as onionKeys from './onion-namespace.ts';
 import { defaultSession, purge, Session } from './session.ts';
 
@@ -34,8 +34,35 @@ export type {
 } from './session.ts';
 export type { UnderneathError } from './errors.ts';
 export * as onion from './onion-namespace.ts';
-export { Dispatcher, fetch } from './fetch.ts';
-export type { DispatcherOptions, FetchInit, TlsConnectOptions } from './fetch.ts';
+export { BodyReadable, DispatchController, Dispatcher, fetch } from './fetch.ts';
+export type {
+  AbortSignalLike,
+  DispatchBody,
+  DispatchConnectData,
+  DispatchConnectOptions,
+  DispatcherLike,
+  DispatcherOptions,
+  DispatchError,
+  DispatchFunction,
+  DispatchHandler,
+  DispatchHeaders,
+  DispatchInterceptor,
+  DispatchOptions,
+  DispatchPipelineHandlerData,
+  DispatchPipelineOptions,
+  DispatchRequestOptions,
+  DispatchResponseData,
+  DispatchStreamData,
+  DispatchStreamFactoryData,
+  DispatchUpgradeData,
+  DispatchUpgradeOptions,
+  FetchInit,
+  H2Options,
+  HeaderRecord,
+  LegacyDispatchHandler,
+  OriginStats,
+  TlsConnectOptions,
+} from './fetch.ts';
 export {
   isNetworkLocked,
   restoreDefaults,
@@ -90,6 +117,10 @@ export interface UnderneathModule {
   fetch: typeof fetch;
   /** The same as {@link Dispatcher}. */
   Dispatcher: typeof Dispatcher;
+  /** The same as {@link DispatchController}. */
+  DispatchController: typeof DispatchController;
+  /** The same as {@link BodyReadable}. */
+  BodyReadable: typeof BodyReadable;
   /** The same as {@link useForDefaults}. */
   useForDefaults: typeof useForDefaults;
   /** The same as {@link restoreDefaults}. */
@@ -114,6 +145,8 @@ const underneath: UnderneathModule = {
   onion: onionKeys,
   fetch,
   Dispatcher,
+  DispatchController,
+  BodyReadable,
   useForDefaults,
   restoreDefaults,
   usingDefaults,

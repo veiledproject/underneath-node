@@ -66,7 +66,7 @@ try {
 
 A connection that takes longer than the dispatcher's `connectTimeout`,
 10 seconds by default, fails `fetch` with a `cause` whose code is
-undici's `UND_ERR_CONNECT_TIMEOUT`. The time counts once the session has
+`UND_ERR_CONNECT_TIMEOUT`, the code undici gives. The time counts once the session has
 started, so joining the Tor network does not use it up; give a
 [`Dispatcher`](modules.md) a longer `connectTimeout`
 for slow destinations.

@@ -814,9 +814,9 @@ export function withoutTorsUserLookup(recorded: readonly Call[]): Call[] {
  * The files Node.js's own resolver, c-ares, reads when `node:dns` is loaded,
  * in the order it reads them. Loading the module sets up its default
  * resolver, which reads its configuration and asks nothing: the `idle`
- * scenario, which connects nowhere, shows it. undici, the package's one
- * dependency, loads `node:dns` as it is imported, so every program that
- * imports the package reads them once.
+ * scenario, which connects nowhere, shows it. A program that imports the
+ * package may load `node:dns` through Node's own modules, and then reads
+ * them once.
  */
 const NODES_RESOLVER_SETUP = ['/etc/resolv.conf', '/etc/nsswitch.conf'];
 

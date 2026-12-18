@@ -1,118 +1,257 @@
 /**
- * `fetch` through a session, and the undici dispatcher under it.
+ * `fetch` through a session, and the dispatcher under it.
  *
  * @packageDocumentation
  */
 
-import type { Socket as NodeSocket } from 'node:net';
-import { type ConnectionOptions, createSecureContext, type TLSSocket } from 'node:tls';
+import { EventEmitter } from 'node:events';
+import type { Duplex, Readable, Writable } from 'node:stream';
+import { type ConnectionOptions, createSecureContext } from 'node:tls';
 
-import type {
-  Agent as UndiciAgent,
-  buildConnector as BuildConnector,
-  Dispatcher as UndiciDispatcher,
-} from 'undici';
-
+import {
+  BodyReadable,
+  connect as connectCall,
+  type DispatchConnectData,
+  type DispatchConnectOptions,
+  type DispatchPipelineHandlerData,
+  type DispatchPipelineOptions,
+  type DispatchRequestOptions,
+  type DispatchResponseData,
+  type DispatchStreamData,
+  type DispatchStreamFactoryData,
+  type DispatchUpgradeData,
+  type DispatchUpgradeOptions,
+  pipeline as pipelineCall,
+  request as requestCall,
+  stream as streamCall,
+  upgrade as upgradeCall,
+} from './dispatch-api.ts';
+import {
+  adapt,
+  DispatchController,
+  dispatchError,
+  type DispatchHandler,
+  type LegacyDispatchHandler,
+} from './dispatch-handler.ts';
+import { type DispatchOptions, type Prepared, prepare } from './dispatch-request.ts';
+import { Engine, type OriginStats } from './dispatch.ts';
 import { invalidArgType, invalidArgValue } from './errors.ts';
-import { connect, type Socket } from './net.ts';
-import { bridge } from './secure.ts';
 import { closeWith, defaultSession, Session } from './session.ts';
-import { Agent, buildConnector, Dispatcher1Wrapper, errors } from './undici.ts';
 
-/** Options of the dispatcher's TLS connections: those of `tls.connect`, and undici's own. */
+export { BodyReadable, DispatchController };
+export type {
+  DispatchConnectData,
+  DispatchConnectOptions,
+  DispatchHandler,
+  DispatchOptions,
+  DispatchPipelineHandlerData,
+  DispatchPipelineOptions,
+  DispatchRequestOptions,
+  DispatchResponseData,
+  DispatchStreamData,
+  DispatchStreamFactoryData,
+  DispatchUpgradeData,
+  DispatchUpgradeOptions,
+  LegacyDispatchHandler,
+  OriginStats,
+};
+export type { DispatchBody, DispatchHeaders } from './dispatch-request.ts';
+export type { DispatchError, HeaderRecord } from './dispatch-handler.ts';
+export type { AbortSignalLike } from './dispatch-api.ts';
+
+/** Options of the dispatcher's TLS connections: those of `tls.connect`, and three of its own. */
 export interface TlsConnectOptions extends Omit<
   ConnectionOptions,
-  'socket' | 'host' | 'port' | 'servername' | 'ALPNProtocols' | 'timeout'
+  'socket' | 'host' | 'port' | 'servername' | 'ALPNProtocols' | 'timeout' | 'session'
 > {
   /** Offers HTTP/2 before HTTP/1.1 in ALPN. Default: `false`. */
   preferH2?: boolean;
-  /** How many TLS sessions to keep for resumption. Default: undici's, 100. */
+  /** How many TLS sessions to keep for resumption. Default: 100. */
   maxCachedSessions?: number | null;
-  /** How long the TLS handshake may take, in milliseconds. Default: undici's, 10 s. */
+  /**
+   * How long the connection and its TLS handshake may take, in
+   * milliseconds; `connectTimeout` wins. Default: 10 s.
+   */
   timeout?: number | null;
 }
 
-/** Options of `Dispatcher`: those of undici's `Agent`, and the session to connect through. */
-export interface DispatcherOptions extends Omit<UndiciAgent.Options, 'connect' | 'factory'> {
-  /** The session the dispatcher connects through. Default: `defaultSession`. */
-  session?: Session;
-  /**
-   * Options of the TLS connections, such as `ca` or `rejectUnauthorized`,
-   * as undici's `connect` option takes them. The connections themselves
-   * are always the session's.
-   */
-  connect?: TlsConnectOptions;
-}
-
-// One wait for each session that has not joined the Tor network yet, which
-// every connection of its dispatchers shares, rather than a listener each.
-const joining = new WeakMap<Session, Promise<void>>();
-
-/** Resolves once `session` has joined the Tor network. */
-function joined(session: Session): Promise<void> {
-  let waiting = joining.get(session);
-  if (waiting === undefined) {
-    waiting = new Promise<void>((resolve) => {
-      session.once('ready', () => {
-        joining.delete(session);
-        resolve();
-      });
-    });
-    joining.set(session, waiting);
-  }
-  return waiting;
-}
-
-/** The connection undici asks a connector for. */
-interface Target {
-  hostname: string;
-  protocol: string;
-  port: string;
-  servername?: string;
-  allowH2?: boolean;
-  socketPath?: string;
+/** Options of HTTP/2 that `Dispatcher` takes apart from the others. */
+export interface H2Options {
+  /** Speaks HTTP/2 in the clear to `http:` origins, with prior knowledge. Default: `false`. */
+  useH2c?: boolean;
+  /** How many streams one HTTP/2 connection carries at most. Default: `maxConcurrentStreams`. */
+  maxConcurrentStreams?: number;
+  /** How often an HTTP/2 connection is pinged, in milliseconds; `0` never. Default: `pingInterval`. */
+  pingInterval?: number;
+  /** The initial window of each stream, in bytes. */
+  initialWindowSize?: number;
+  /** The window of each connection, in bytes. */
+  connectionWindowSize?: number;
 }
 
 /**
- * An undici `Agent` whose connections go through a session, with TLS run by
- * Node.js over each and HTTP/2 offered by ALPN. Pass it as the `dispatcher`
- * of undici's `request` and `fetch`, of any code that takes one, or of
- * Node's own `fetch`, whose undici may be an earlier release. The
- * declarations of Node's `fetch`, from `@types/node`, may name an older
- * undici than this package's, and then need the dispatcher cast; it works
- * at run time either way.
+ * Options of `Dispatcher`: the session to connect through, and the options
+ * of undici's `Agent`, under the same names and with the same defaults.
+ */
+export interface DispatcherOptions {
+  /** The session the dispatcher connects through. Default: `defaultSession`. */
+  session?: Session;
+  /**
+   * Options of the TLS connections, such as `ca` or `rejectUnauthorized`.
+   * The connections themselves are always the session's.
+   */
+  connect?: TlsConnectOptions;
+  /** Speaks HTTP/2 where the server's TLS chooses it by ALPN. Default: `true`. */
+  allowH2?: boolean;
+  /** How many streams one HTTP/2 connection carries at most. Default: 100. */
+  maxConcurrentStreams?: number;
+  /** The initial window of each HTTP/2 stream, in bytes. Default: Node's. */
+  initialWindowSize?: number;
+  /** The window of each HTTP/2 connection, in bytes. Default: Node's. */
+  connectionWindowSize?: number;
+  /** How often an HTTP/2 connection is pinged, in milliseconds; `0` never. Default: 60 s. */
+  pingInterval?: number;
+  /** Further options of HTTP/2. */
+  h2Options?: H2Options;
+  /** How long to wait for a response's headers, in milliseconds; `0` forever. Default: 300 s. */
+  headersTimeout?: number;
+  /** How long to wait between chunks of a body, in milliseconds; `0` forever. Default: 300 s. */
+  bodyTimeout?: number;
+  /**
+   * How long a connection, through the session and TLS together, may take,
+   * in milliseconds, counted once the session has joined the Tor network.
+   * Default: 10 s.
+   */
+  connectTimeout?: number;
+  /** How long an idle connection is kept, in milliseconds. Default: 4 s. */
+  keepAliveTimeout?: number;
+  /** Taken for compatibility; the server's own hint is honoured as Node's agents honour it. */
+  keepAliveMaxTimeout?: number;
+  /** Taken for compatibility. */
+  keepAliveTimeoutThreshold?: number;
+  /** The largest response head, in bytes. Default: Node's, 16 KiB. */
+  maxHeaderSize?: number;
+  /** The largest response body, in bytes; `-1` for no limit. Default: `-1`. */
+  maxResponseSize?: number;
+  /** How many requests one connection carries before it closes. Default: no limit. */
+  maxRequestsPerClient?: number;
+  /** How many TLS sessions to keep for resumption; `connect.maxCachedSessions` wins. Default: 100. */
+  maxCachedSessions?: number;
+  /**
+   * `0` closes each connection after its request. Any other value keeps
+   * connections for further requests, one request at a time on each.
+   * Default: 1.
+   */
+  pipelining?: number;
+  /** How many connections each origin may have at once; `null` for no limit. Default: `null`. */
+  connections?: number | null;
+  /** Connects every request to this Unix socket or named pipe, through the session's gate. */
+  socketPath?: string;
+  /** How many origins the dispatcher may serve. Default: no limit. */
+  maxOrigins?: number;
+  /** Taken for compatibility; Node's HTTP client checks a request body's length itself. */
+  strictContentLength?: boolean;
+  /** Taken for compatibility and not used: every connection is the session's. */
+  localAddress?: string;
+  /** Taken for compatibility and not used: the session connects. */
+  autoSelectFamily?: boolean;
+  /** Taken for compatibility and not used: the session connects. */
+  autoSelectFamilyAttemptTimeout?: number;
+  /** Taken for compatibility. */
+  clientTtl?: number | null;
+  /** Taken for compatibility: options of undici's own WebSocket client, which reads them from its dispatcher. */
+  webSocket?: {
+    /** The largest message undici's WebSocket client takes, in bytes. */
+    maxPayloadSize?: number;
+  };
+  /** Taken for compatibility: options of undici's own EventSource client. */
+  eventSource?: object;
+  /** Taken for compatibility: undici's choice of HTTP parser. Node's own parses here. */
+  useMilo?: boolean;
+}
+
+/** A dispatch function, as `compose()`'s interceptors take and return it. */
+export type DispatchFunction = (
+  options: DispatchOptions,
+  handler: DispatchHandler | LegacyDispatchHandler,
+) => boolean;
+
+/** An interceptor for `compose()`: takes a dispatch function and returns one. */
+export type DispatchInterceptor = (dispatch: DispatchFunction) => DispatchFunction;
+
+function invalid(message: string): Error {
+  return dispatchError('InvalidArgumentError', 'UND_ERR_INVALID_ARG', message);
+}
+
+/** A number option, checked to be a number not below `min`. */
+function numberOption(
+  options: Record<string, unknown>,
+  name: string,
+  fallback: number,
+  min = 0,
+): number {
+  const value = options[name];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value !== 'number' || Number.isNaN(value) || value < min) {
+    throw invalid(`invalid ${name}`);
+  }
+  return value;
+}
+
+/**
+ * A dispatcher whose connections go through a session, for Node's own
+ * `fetch`, for undici's `request` and `fetch`, and for any code that takes
+ * a dispatcher. It speaks HTTP/1.1 and HTTP/2, as the server's TLS chooses
+ * by ALPN, with Node's own HTTP clients over connections through the
+ * session. It takes the options and offers the calls of undici's `Agent`,
+ * and takes the handlers of the `fetch` of every supported release of
+ * Node.js.
  *
  * `connectTimeout` bounds each connection, through the session and TLS
  * together, from the moment the session has joined the Tor network: the
  * first connection of a session waits for it to join, however long that
  * takes, and only then starts its deadline; an `AbortSignal` of the
- * request still ends the wait. `socketPath` connects to a Unix socket or named pipe, through
- * the session's gate. undici's `factory` is not taken: the pools it would
- * make would not connect through the session.
+ * request still ends the wait. `socketPath` connects to a Unix socket or
+ * named pipe, through the session's gate. undici's `factory` is not taken:
+ * the pools it would make would not connect through the session.
  *
  * @example
  * ```ts
- * import { request } from 'undici';
  * import { Dispatcher } from 'underneath';
  *
  * const dispatcher = new Dispatcher();
- * const { statusCode, body } = await request('https://example.com/', { dispatcher });
+ * const { statusCode, body } = await dispatcher.request({
+ *   origin: 'https://example.com',
+ *   path: '/',
+ *   method: 'GET',
+ * });
  * console.log(statusCode, await body.text());
  * ```
  */
-export class Dispatcher extends Agent {
+export class Dispatcher extends EventEmitter {
   /** The session the dispatcher connects through. */
   readonly session: Session;
+  readonly #engine: Engine;
 
   /**
    * Creates a dispatcher that connects through `options.session`.
    *
-   * @throws `ERR_INVALID_ARG_VALUE` for `factory`, and Node's TLS errors for
-   *   `connect` options it cannot use, such as ciphers it does not know.
+   * @throws `ERR_INVALID_ARG_VALUE` for `factory`, `ERR_INVALID_ARG_TYPE`
+   *   for a session that is not one, an error with the code
+   *   `UND_ERR_INVALID_ARG` for an option out of range, and Node's TLS
+   *   errors for `connect` options it cannot use, such as ciphers it does
+   *   not know.
    */
   constructor(options: DispatcherOptions = {}) {
-    const { session, connect: tls, ...rest } = options;
-    const factory = (rest as { factory?: unknown }).factory;
+    super();
+    const raw: unknown = options;
+    if (raw === null || typeof raw !== 'object') {
+      throw invalid('options must be an object');
+    }
+    const given = options as Record<string, unknown>;
+    const factory = given['factory'];
     if (factory !== undefined) {
       throw invalidArgValue(
         'options.factory',
@@ -120,138 +259,282 @@ export class Dispatcher extends Agent {
         "is not supported: the dispatcher's pools connect through its session",
       );
     }
+    const { session } = options;
     if (session !== undefined && !(session instanceof Session)) {
       throw invalidArgType('options.session', 'an instance of Session', session);
     }
     const chosen = session ?? defaultSession;
-    const allowH2 = (rest as UndiciAgent.Options).allowH2 ?? true;
+    const {
+      preferH2,
+      maxCachedSessions: tlsCache,
+      timeout: tlsTimeout,
+      ...connectOptions
+    } = options.connect ?? {};
+    // A TLS session to resume is the TLS layer's, kept by the dispatcher
+    // itself; under `session` it would stand in the agents' options where
+    // this package's session goes.
+    const { session: _tlsSession, ...tls } = connectOptions as typeof connectOptions & {
+      session?: unknown;
+    };
     // Node's TLS checks these options as each connection starts; checked
     // here, a mistake throws before any connection is made.
-    if (tls?.secureContext === undefined) {
+    if (tls.secureContext === undefined) {
       createSecureContext(tls);
     }
-    // undici takes `maxCachedSessions` at the top as well as in `connect`,
-    // where it wins; with a connector of the package's own, undici passes
-    // the top one on to none, so it is passed here.
-    const { maxCachedSessions } = rest as UndiciAgent.Options;
-    const cache = maxCachedSessions === undefined ? {} : { maxCachedSessions };
-    const overTls = buildConnector({ ...cache, ...tls, allowH2 } as BuildConnector.BuildOptions);
-    const overTlsH1 = buildConnector({
-      ...cache,
-      ...tls,
-      allowH2: false,
-    } as BuildConnector.BuildOptions);
-    const deadline = (rest as UndiciAgent.Options).connectTimeout ?? 10_000;
-    const useH2c = (rest as UndiciAgent.Options).h2Options?.useH2c ?? false;
-    super({
-      ...rest,
-      allowH2,
-      connect: (given, callback) => {
-        const target = given as unknown as Target;
-        let timer: NodeJS.Timeout | undefined;
-        let called = false;
-        const done: BuildConnector.Callback = (...result: BuildConnector.CallbackArgs) => {
-          clearTimeout(timer);
-          if (!called) {
-            called = true;
-            callback(...result);
-          } else {
-            // A connection that comes after the deadline is not wanted.
-            result[1]?.destroy();
-          }
-        };
-        const secure = target.protocol === 'https:';
-        const port = target.port === '' ? (secure ? 443 : 80) : Number(target.port);
-        const socket: Socket =
-          target.socketPath === undefined
-            ? connect({ host: target.hostname.replace(/^\[(.*)\]$/, '$1'), port, session: chosen })
-            : connect({ path: target.socketPath, session: chosen });
-        const startDeadline = (): void => {
-          if (called || timer !== undefined) {
-            return;
-          }
-          timer = setTimeout(() => {
-            const error = new errors.ConnectTimeoutError(
-              `Connect Timeout Error (attempted address: ${target.hostname}:${String(port)}, timeout: ${String(deadline)}ms)`,
-            );
-            socket.destroy(error);
-            done(error, null);
-          }, deadline);
-          timer.unref();
-        };
-        if (deadline > 0) {
-          // One deadline for the whole connection, through the session and
-          // TLS, as undici's `connectTimeout` is for a connection of its own.
-          // It starts once the session has joined the Tor network, which
-          // may take far longer the first time; a connection that needs no
-          // Tor starts it once it is open, for its TLS.
-          if (chosen.started) {
-            startDeadline();
-          } else {
-            void joined(chosen).then(startDeadline);
-          }
-        }
-        socket.once('error', (error) => {
-          done(error, null);
-        });
-        socket.once('connect', () => {
-          if (deadline > 0) {
-            startDeadline();
-          }
-          // undici's own connector runs TLS over the socket it is handed,
-          // with the server name, ALPN and its session cache, as it would
-          // over a socket of its own.
-          const node = socket as unknown as NodeSocket;
-          if (secure) {
-            const over = target.allowH2 === false ? overTlsH1 : overTls;
-            over({ ...given, httpSocket: node }, (...result: BuildConnector.CallbackArgs) => {
-              // undici's connector calls back with the error alone.
-              const made = result[1] as TLSSocket | null | undefined;
-              if (made !== null && made !== undefined) {
-                bridge(made, socket);
-              }
-              done(...result);
-            });
-            // undici's connector has made its TLS socket over `socket`; only
-            // TLS ends `socket` from here on, as `bridge` sets out.
-            socket.allowHalfOpen = true;
-          } else {
-            if (useH2c && target.allowH2 !== false) {
-              (node as { alpnProtocol?: string }).alpnProtocol = 'h2';
-            }
-            done(null, node);
-          }
-        });
-        // undici cancels a connection it no longer needs through the stream
-        // returned here.
-        return socket as unknown as NodeSocket;
+    const h2 = options.h2Options ?? {};
+    const pipelining = numberOption(given, 'pipelining', 1);
+    const connections =
+      given['connections'] === null ? null : numberOption(given, 'connections', 0);
+    const maxRequests = given['maxRequestsPerClient'];
+    const cache = tlsCache ?? options.maxCachedSessions;
+    const { socketPath } = options;
+    if (socketPath !== undefined && typeof socketPath !== 'string') {
+      throw invalid('invalid socketPath');
+    }
+    const maxHeaderSize =
+      given['maxHeaderSize'] === undefined ? undefined : numberOption(given, 'maxHeaderSize', 0, 1);
+    this.session = chosen;
+    this.#engine = new Engine({
+      session: chosen,
+      tls,
+      maxCachedSessions: cache ?? undefined,
+      connectTimeout: numberOption(given, 'connectTimeout', tlsTimeout ?? 10_000),
+      headersTimeout: numberOption(given, 'headersTimeout', 300_000),
+      bodyTimeout: numberOption(given, 'bodyTimeout', 300_000),
+      keepAliveTimeout: numberOption(given, 'keepAliveTimeout', 4_000, 1),
+      connections: connections === 0 ? null : connections,
+      keepAlive: pipelining !== 0,
+      maxHeaderSize,
+      maxResponseSize: numberOption(given, 'maxResponseSize', -1, -1),
+      maxRequestsPerClient:
+        maxRequests === undefined || maxRequests === null
+          ? undefined
+          : numberOption(given, 'maxRequestsPerClient', 0),
+      socketPath,
+      allowH2: options.allowH2 ?? true,
+      preferH2: preferH2 === true,
+      useH2c: h2.useH2c === true,
+      maxConcurrentStreams:
+        h2.maxConcurrentStreams ?? numberOption(given, 'maxConcurrentStreams', 100, 1),
+      initialWindowSize: h2.initialWindowSize ?? options.initialWindowSize,
+      connectionWindowSize: h2.connectionWindowSize ?? options.connectionWindowSize,
+      pingInterval: h2.pingInterval ?? numberOption(given, 'pingInterval', 60_000),
+      maxOrigins: numberOption(given, 'maxOrigins', Infinity, 1),
+      emit: (event, origin, _targets, ...rest) => {
+        this.emit(event, origin, [this], ...rest);
       },
     });
-    this.session = chosen;
-    // Its pools carry no request once the session is closed.
+    // Its connections carry no request once the session is closed.
     closeWith(chosen, this);
   }
 
+  /** Whether the dispatcher takes no more requests: `close()` or `destroy()` was called. */
+  get closed(): boolean {
+    return this.#engine.closed;
+  }
+
+  /** Whether `destroy()` was called. */
+  get destroyed(): boolean {
+    return this.#engine.destroyed;
+  }
+
+  /** What the dispatcher reports of each origin it has served. */
+  get stats(): Record<string, OriginStats> {
+    return this.#engine.stats;
+  }
+
   /**
-   * Dispatches a request, as undici's `Agent` does. A handler of an
-   * earlier release of undici, such as the one inside Node's own `fetch`
-   * on Node.js 22 and 24, is adapted, and its requests use HTTP/1.1, which
-   * such a handler expects.
+   * Sends a request and drives `handler`, of the form of undici 8 or the
+   * earlier one, with its response. Returns `false` if the request was
+   * refused, after failing the handler; otherwise `true`.
+   *
+   * @throws An error with the code `UND_ERR_INVALID_ARG` for a handler that
+   *   is not an object.
    */
-  override dispatch(
-    options: UndiciDispatcher.DispatchOptions,
-    handler: UndiciDispatcher.DispatchHandler,
-  ): boolean {
-    if (typeof (handler as { onRequestStart?: unknown } | null)?.onRequestStart === 'function') {
-      return super.dispatch(options, handler);
+  dispatch(options: DispatchOptions, handler: DispatchHandler | LegacyDispatchHandler): boolean {
+    const given: unknown = handler;
+    if (given === null || typeof given !== 'object') {
+      throw invalid('handler must be an object');
     }
-    const wrapper = Dispatcher1Wrapper as unknown as {
-      wrapHandler: (given: unknown) => UndiciDispatcher.DispatchHandler;
-    };
-    return super.dispatch(
-      { ...options, allowH2: false } as UndiciDispatcher.DispatchOptions,
-      wrapper.wrapHandler(handler),
-    );
+    let prepared: Prepared;
+    try {
+      prepared = prepare(options);
+    } catch (failure) {
+      adapt(handler, new DispatchController()).error(
+        failure instanceof Error ? failure : new Error(String(failure)),
+      );
+      return false;
+    }
+    const refused = this.#engine.closed;
+    this.#engine.run(prepared, handler);
+    return !refused;
+  }
+
+  /**
+   * Sends a request and resolves with its response, whose body is a
+   * `BodyReadable`, as undici's `request` does.
+   */
+  request<TOpaque = null>(
+    options: DispatchRequestOptions<TOpaque>,
+  ): Promise<DispatchResponseData<TOpaque>>;
+  /** Sends a request and calls `callback` with its response. */
+  request<TOpaque = null>(
+    options: DispatchRequestOptions<TOpaque>,
+    callback: (error: Error | null, data?: DispatchResponseData<TOpaque>) => void,
+  ): void;
+  request<TOpaque = null>(
+    options: DispatchRequestOptions<TOpaque>,
+    callback?: (error: Error | null, data?: DispatchResponseData<TOpaque>) => void,
+  ): Promise<DispatchResponseData<TOpaque>> | undefined {
+    return requestCall(this, options, callback);
+  }
+
+  /** Sends a request and writes its response's body into the writable `factory` returns. */
+  stream<TOpaque = null>(
+    options: DispatchRequestOptions<TOpaque>,
+    factory: (data: DispatchStreamFactoryData<TOpaque>) => Writable,
+  ): Promise<DispatchStreamData<TOpaque>>;
+  /** Sends a request, writes its body into `factory`'s writable, and calls `callback`. */
+  stream<TOpaque = null>(
+    options: DispatchRequestOptions<TOpaque>,
+    factory: (data: DispatchStreamFactoryData<TOpaque>) => Writable,
+    callback: (error: Error | null, data?: DispatchStreamData<TOpaque>) => void,
+  ): void;
+  stream<TOpaque = null>(
+    options: DispatchRequestOptions<TOpaque>,
+    factory: (data: DispatchStreamFactoryData<TOpaque>) => Writable,
+    callback?: (error: Error | null, data?: DispatchStreamData<TOpaque>) => void,
+  ): Promise<DispatchStreamData<TOpaque>> | undefined {
+    return streamCall(this, options, factory, callback);
+  }
+
+  /**
+   * Returns a duplex whose writes are the request's body and whose reads
+   * are what `handler` makes of the response.
+   */
+  pipeline<TOpaque = null>(
+    options: DispatchPipelineOptions<TOpaque>,
+    handler: (data: DispatchPipelineHandlerData<TOpaque>) => Readable,
+  ): Duplex {
+    return pipelineCall(this, options, handler);
+  }
+
+  /** Asks the server to upgrade the connection, and resolves with it once it has. */
+  upgrade(options: DispatchUpgradeOptions): Promise<DispatchUpgradeData>;
+  /** Asks the server to upgrade the connection, and calls `callback` with it. */
+  upgrade(
+    options: DispatchUpgradeOptions,
+    callback: (error: Error | null, data?: DispatchUpgradeData) => void,
+  ): void;
+  upgrade(
+    options: DispatchUpgradeOptions,
+    callback?: (error: Error | null, data?: DispatchUpgradeData) => void,
+  ): Promise<DispatchUpgradeData> | undefined {
+    return upgradeCall(this, options, callback);
+  }
+
+  /** Sends a `CONNECT` request, and resolves with the tunnel once it is open. */
+  connect<TOpaque = null>(
+    options: DispatchConnectOptions<TOpaque>,
+  ): Promise<DispatchConnectData<TOpaque>>;
+  /** Sends a `CONNECT` request, and calls `callback` with the tunnel. */
+  connect<TOpaque = null>(
+    options: DispatchConnectOptions<TOpaque>,
+    callback: (error: Error | null, data?: DispatchConnectData<TOpaque>) => void,
+  ): void;
+  connect<TOpaque = null>(
+    options: DispatchConnectOptions<TOpaque>,
+    callback?: (error: Error | null, data?: DispatchConnectData<TOpaque>) => void,
+  ): Promise<DispatchConnectData<TOpaque>> | undefined {
+    return connectCall(this, options, callback);
+  }
+
+  /**
+   * Returns this dispatcher with `interceptors` around its `dispatch()`,
+   * each wrapping the ones before it, as undici's `compose` does. Its other
+   * members are this dispatcher's, and its calls go through the
+   * interceptors.
+   *
+   * @throws `TypeError` for an interceptor that is not a function or does
+   *   not return a dispatch function.
+   */
+  compose(
+    ...interceptors: (DispatchInterceptor | DispatchInterceptor[] | null | undefined)[]
+  ): this {
+    let dispatch: DispatchFunction = this.dispatch.bind(this);
+    for (const interceptor of interceptors.flat()) {
+      if (interceptor === null || interceptor === undefined) {
+        continue;
+      }
+      if (typeof interceptor !== 'function') {
+        throw new TypeError(
+          `invalid interceptor, expected function received ${typeof interceptor}`,
+        );
+      }
+      dispatch = interceptor(dispatch);
+      if (typeof dispatch !== 'function' || dispatch.length !== 2) {
+        throw new TypeError('invalid interceptor');
+      }
+    }
+    const calls = new Set<string | symbol>([
+      'request',
+      'stream',
+      'pipeline',
+      'upgrade',
+      'connect',
+      'compose',
+    ]);
+    return new Proxy(this, {
+      get(target, key, receiver) {
+        if (key === 'dispatch') {
+          return dispatch;
+        }
+        const value: unknown = Reflect.get(target, key, target);
+        if (typeof value !== 'function') {
+          return value;
+        }
+        // The calls run with the proxy as `this`, so through the
+        // interceptors; everything else is the dispatcher's own.
+        const method = value as (...args: unknown[]) => unknown;
+        return method.bind(calls.has(key) ? receiver : target);
+      },
+    });
+  }
+
+  /**
+   * Takes no more requests, waits for those on their way, and closes every
+   * connection.
+   */
+  close(): Promise<void>;
+  /** Closes the dispatcher as `close()` does, and calls `callback` once it is closed. */
+  close(callback: () => void): void;
+  close(callback?: () => void): Promise<void> | undefined {
+    if (callback !== undefined && typeof callback !== 'function') {
+      throw invalid('invalid callback');
+    }
+    const closing = this.#engine.close();
+    if (callback === undefined) {
+      return closing;
+    }
+    void closing.then(callback);
+    return undefined;
+  }
+
+  /** Aborts every request on its way, with `error` if given, and closes every connection at once. */
+  destroy(error?: Error | null): Promise<void>;
+  /** Destroys the dispatcher as `destroy()` does, and calls `callback` once it is done. */
+  destroy(callback: () => void): void;
+  /** Destroys the dispatcher with `error`, and calls `callback` once it is done. */
+  destroy(error: Error | null, callback: () => void): void;
+  destroy(first?: Error | null | (() => void), second?: () => void): Promise<void> | undefined {
+    const callback = typeof first === 'function' ? first : second;
+    const error = typeof first === 'function' ? null : (first ?? null);
+    const destroying = this.#engine.destroy(error);
+    if (callback === undefined) {
+      return destroying;
+    }
+    void destroying.then(callback);
+    return undefined;
   }
 }
 
@@ -267,16 +550,25 @@ export function dispatcherFor(session: Session): Dispatcher {
   return dispatcher;
 }
 
+/**
+ * Any dispatcher: an object with undici's `dispatch` method, such as this
+ * package's `Dispatcher`, undici's own `Agent` or its `MockAgent`.
+ */
+export interface DispatcherLike {
+  /** Sends a request and drives its handler. */
+  dispatch(options: never, handler: never): boolean;
+}
+
 /** Options of `fetch`: the standard `RequestInit`, and the session to fetch through. */
 export interface FetchInit extends Omit<RequestInit, 'dispatcher'> {
   /** The session to fetch through, when no `dispatcher` is given. Default: `defaultSession`. */
   session?: Session;
   /**
-   * The dispatcher to use, any of undici's, such as its `MockAgent` in a
-   * test, or of the undici inside Node.js, which the standard
-   * `RequestInit` names. Default: the session's.
+   * The dispatcher to use: this package's, or any other, such as undici's
+   * `MockAgent` in a test, which the standard `RequestInit` names.
+   * Default: the session's.
    */
-  dispatcher?: UndiciDispatcher | NonNullable<RequestInit['dispatcher']>;
+  dispatcher?: Dispatcher | DispatcherLike | NonNullable<RequestInit['dispatcher']>;
 }
 
 // Node's own fetch as it was when the package loaded. Code that replaces
@@ -308,8 +600,7 @@ export async function fetch(
     throw invalidArgType('init.session', 'an instance of Session', session);
   }
   const chosen = session ?? defaultSession;
-  // The dispatcher is undici's, a release newer than the one inside Node.js
-  // whose types `RequestInit` names; Node's `fetch` takes any dispatcher.
+  // Node's `fetch` takes any dispatcher; its types name the undici inside it.
   const options: Record<string, unknown> = {
     ...rest,
     dispatcher: dispatcher ?? dispatcherFor(chosen),

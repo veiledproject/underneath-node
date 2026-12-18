@@ -101,9 +101,6 @@
       "aarch64-pc-windows-msvc"
     ]
   },
-  "dependencies": {
-    "undici": "^8.14.1"
-  },
   "scripts": {
     "build:native": "napi build --manifest-path native/Cargo.toml --platform --release --output-dir dist/native --no-js --dts ../../native/target/napi.d.ts",
     "build:native:debug": "napi build --manifest-path native/Cargo.toml --platform --output-dir dist/native --no-js --dts ../../native/target/napi.d.ts",
@@ -156,6 +153,7 @@
     "typescript": "6.0",
     "typescript-eslint": "^8.76.0",
     "typescript7": "npm:typescript@7.0",
+    "undici": "^8.14.1",
     "ws": "^8.23.3"
   },
   "overrides": {

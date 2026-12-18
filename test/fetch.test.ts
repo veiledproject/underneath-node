@@ -88,8 +88,10 @@ describe('fetch', () => {
       dispatcher,
     } as unknown as RequestInit);
     assert.deepEqual(await viaNode.json(), { method: 'GET', url: '/node' });
+    // undici's declarations name its own class; the dispatcher is any object
+    // that dispatches, so it is cast, as with Node's own `fetch`.
     const viaUndici = await undiciFetch(`http://127.0.0.1:${String(plainPort)}/undici`, {
-      dispatcher,
+      dispatcher: dispatcher as never,
     });
     assert.deepEqual(await viaUndici.json(), { method: 'GET', url: '/undici' });
     assert.equal(dispatcher.session, session);
@@ -154,7 +156,7 @@ describe('fetch', () => {
             resolve(code);
           },
           onError: reject,
-        } as never,
+        },
       );
     });
     assert.equal(status, 200);

@@ -16,7 +16,6 @@ import { dispatcherFor } from './fetch.ts';
 import { agentFor as httpAgentFor } from './http.ts';
 import { agentFor as httpsAgentFor } from './https.ts';
 import { defaultSession, Session } from './session.ts';
-import { CURRENT, Dispatcher1Wrapper, LEGACY } from './undici.ts';
 
 export { isNetworkLocked } from './lock.ts';
 
@@ -30,13 +29,18 @@ export interface DefaultsOptions {
 interface Defaults {
   http: nodeHttp.Agent;
   https: nodeHttps.Agent;
-  /** The global dispatcher of undici 8 and Node's own fetch. */
+  /** The global dispatcher of Node's own fetch on Node.js 26, and of undici 8. */
   current: unknown;
-  /** The global dispatcher of earlier releases of undici, Node's own fetch among them. */
+  /** The global dispatcher of Node's own fetch on Node.js 22 and 24. */
   legacy: unknown;
 }
 
 const global = globalThis as unknown as Record<symbol, unknown>;
+
+/** The global key of the dispatcher that the `fetch` of Node.js 26 reads, and undici 8's. */
+const CURRENT = Symbol.for('undici.globalDispatcher.2');
+/** The global key of the dispatcher that the `fetch` of Node.js 22 and 24 reads. */
+const LEGACY = Symbol.for('undici.globalDispatcher.1');
 
 let saved: Defaults | undefined;
 let set: Defaults | undefined;
@@ -44,7 +48,7 @@ let set: Defaults | undefined;
 function install(defaults: Defaults): void {
   nodeHttp.globalAgent = defaults.http;
   nodeHttps.globalAgent = defaults.https;
-  // undici defines both keys writable; each is written as it was read, so
+  // Node.js defines both keys writable; each is written as it was read, so
   // that one an application set apart from the other is kept.
   global[CURRENT] = defaults.current;
   global[LEGACY] = defaults.legacy;
@@ -57,8 +61,7 @@ function install(defaults: Defaults): void {
  * Code that uses the defaults then goes through Tor: plain `fetch()`, and
  * `http.get` and `https.get` with no agent of their own. Code that passes
  * an agent or dispatcher of its own keeps it, and Node's `net`, `tls` and
- * `dns` are not touched. These are settings Node.js and undici provide, not
- * patches. Calling it again moves the defaults to another session;
+ * `dns` are not touched. These are settings Node.js provides, not patches. Calling it again moves the defaults to another session;
  * `restoreDefaults()` undoes it.
  *
  * @example
@@ -82,8 +85,10 @@ export function useForDefaults(options: DefaultsOptions = {}): void {
   const next: Defaults = {
     http: httpAgentFor(session),
     https: httpsAgentFor(session),
+    // The dispatcher takes the handlers of both forms, so it is the same
+    // under both keys.
     current: dispatcher,
-    legacy: new Dispatcher1Wrapper(dispatcher),
+    legacy: dispatcher,
   };
   saved ??= {
     http: nodeHttp.globalAgent,

@@ -289,33 +289,51 @@ const response = await fetch('https://example.com/', {
 console.log(response.status, await response.text());
 ```
 
-`Dispatcher` is an undici `Agent` whose connections go through a session,
-with TLS run by Node.js over each and HTTP/2 offered by ALPN. It serves
-code that takes a dispatcher: undici's `request`, `stream` and `fetch`,
-and Node's own `fetch`.
+`Dispatcher` is the dispatcher under `fetch`, of the package's own. Its
+connections go through a session, and it speaks HTTP/1.1 and HTTP/2, as
+the server's TLS chooses by ALPN, with Node's own HTTP clients over each
+connection. It serves any code that takes a dispatcher: Node's own
+`fetch` and `WebSocket`, and undici's `request`, `stream` and `fetch`. It
+also offers the calls of undici's `Agent` itself, so code written for one
+keeps working:
 
 ```ts
-import { request } from 'undici';
 import { Dispatcher } from 'underneath';
 
 const dispatcher = new Dispatcher({ connections: 8 });
-const { statusCode, body } = await request('https://example.com/', { dispatcher });
-console.log(statusCode, await body.text());
+const { statusCode, headers, body } = await dispatcher.request({
+  origin: 'https://example.com',
+  path: '/',
+  method: 'GET',
+});
+console.log(statusCode, headers['content-type'], await body.text());
+await dispatcher.close();
 ```
 
-Its options are those of undici's `Agent`, with `session`, and `connect`
-for the TLS options, such as `ca` or `rejectUnauthorized`. The connections
-themselves are always the session's: `connectTimeout`, 10 seconds by
-default, bounds each one through Tor and TLS together, counted once the
-session has started, so a first request does not time out while the
-client joins the Tor network. `socketPath` reaches a Unix socket
-or named pipe through the session's gate, and undici's `factory`, whose
-pools would connect around the session, is refused.
+Beside `request`, it has `stream`, `pipeline`, `upgrade`, `connect`,
+`compose` for interceptors, `close`, `destroy`, the events `connect`,
+`disconnect` and `connectionError`, and `stats`. A request's body may be
+a string, bytes, a stream, an iterable, a `FormData` or a `Blob`. Errors
+carry the codes undici gives, such as `UND_ERR_HEADERS_TIMEOUT`, so code
+that checks them keeps working.
 
-The declarations of Node's global `fetch`, from `@types/node`, may name
-an older undici than the package's, so TypeScript can refuse a
-`Dispatcher` there; it works at run time. The package's own `fetch` takes
-it as it is.
+Its options are those of undici's `Agent`, under the same names and with
+the same defaults, with `session`, and `connect` for the TLS options, such
+as `ca` or `rejectUnauthorized`. `allowH2`, on by default, lets the
+server's TLS choose HTTP/2, and `h2Options: { useH2c: true }` speaks HTTP/2
+in the clear to `http:` origins. The connections themselves are always the
+session's: `connectTimeout`, 10 seconds by default, bounds each one
+through Tor and TLS together, counted once the session has started, so a
+first request does not time out while the client joins the Tor network.
+`socketPath` reaches a Unix socket or named pipe through the session's
+gate. undici's `factory`, whose pools would connect around the session,
+is refused, and `localAddress` and `autoSelectFamily`, which concern
+connections the session makes, are taken and not used.
+
+The declarations of Node's global `fetch` and of undici, from
+`@types/node` and the undici package, name undici's own class, so
+TypeScript can refuse a `Dispatcher` there; cast it, and it works at run
+time. The package's own `fetch` takes it as it is.
 
 ## `underneath/dns` and `underneath/dns/promises`
 

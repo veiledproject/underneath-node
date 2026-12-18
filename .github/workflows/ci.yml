@@ -129,8 +129,8 @@ jobs:
       - run: npm run link:native
       - run: npm test
       - run: npm run build
-      # Installs the package as a user would, so it resolves undici from the
-      # package's own range rather than from a lockfile.
+      # Installs the package as a user would, from its tarball and with no
+      # lockfile, on the oldest Node.js it supports.
       - name: The package installs with engines enforced
         shell: bash
         run: | # zizmor: ignore[adhoc-packages]
