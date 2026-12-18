@@ -31,7 +31,11 @@ export type DispatchBody =
 
 /** What a request given to `dispatch()` says. */
 export interface DispatchOptions {
-  /** Where the request goes, such as `https://example.com`. */
+  /**
+   * Where the request goes, such as `https://example.com`. Optional in the
+   * type, as in undici's, for interceptors that set it; a request that
+   * reaches the dispatcher without one fails with `UND_ERR_INVALID_ARG`.
+   */
   origin?: string | URL;
   /** The path and query, such as `/index.html?x=1`. */
   path: string;
@@ -58,11 +62,15 @@ export interface DispatchOptions {
   headersTimeout?: number | null | undefined;
   /** How long to wait between chunks of the body, in milliseconds; `0` waits forever. */
   bodyTimeout?: number | null | undefined;
-  /** Closes the connection after this request rather than keeping it. */
+  /** Closes the connection after this request rather than keeping it; over HTTP/2, once its streams have ended. */
   reset?: boolean | undefined;
   /** Sends `Expect: 100-continue` and waits for the server before the body. */
   expectContinue?: boolean | undefined;
-  /** The name TLS sends and checks the certificate against. Default: the origin's host. */
+  /**
+   * The name TLS sends and checks the certificate against. Default: the
+   * name of the `host` header without its port, if the request gives one,
+   * else the origin's host. TLS sends no name for an IP address.
+   */
   servername?: string | undefined;
 }
 
@@ -161,7 +169,9 @@ function rawHeaders(headers: DispatchHeaders | undefined): string[] {
   if (headers === undefined || headers === null) {
     return raw;
   }
-  if (Array.isArray(headers)) {
+  // A list whose first item is itself a list is one of pairs, `[[name,
+  // value], …]`: a flat list starts with a name.
+  if (Array.isArray(headers) && !Array.isArray(headers[0])) {
     if (headers.length % 2 !== 0) {
       throw invalid('headers array must be even');
     }
@@ -225,8 +235,38 @@ function isIterable(value: object): boolean {
 }
 
 /**
- * Checks a request given to `dispatch()` and returns it in one form, with
- * `origin` taken from the dispatcher where the request names none.
+ * Returns a form of another implementation, such as undici's, as Node's
+ * own `FormData`, with its fields and files in order; anything else as it
+ * is.
+ */
+function nativeForm(body: unknown): unknown {
+  if (
+    typeof FormData === 'undefined' ||
+    body === null ||
+    typeof body !== 'object' ||
+    body instanceof FormData ||
+    (body as { [Symbol.toStringTag]?: unknown })[Symbol.toStringTag] !== 'FormData' ||
+    typeof (body as { entries?: unknown }).entries !== 'function'
+  ) {
+    return body;
+  }
+  const form = new FormData();
+  for (const [name, value] of (body as { entries(): Iterable<[string, unknown]> }).entries()) {
+    if (typeof value === 'string') {
+      form.append(name, value);
+    } else if (value instanceof Blob) {
+      const file = value as Blob & { name?: unknown };
+      form.append(name, value, typeof file.name === 'string' ? file.name : 'blob');
+    } else {
+      throw invalid('a form holds only strings and files');
+    }
+  }
+  return form;
+}
+
+/**
+ * Checks a request given to `dispatch()` and returns it in one form. The
+ * request must name its origin: the dispatcher serves every origin.
  *
  * @throws An error with an `UND_ERR_*` code for a request undici's
  *   dispatchers refuse.
@@ -278,7 +318,7 @@ export function prepare(options: DispatchOptions): Prepared {
     throw invalid('Invalid URL protocol: the URL must start with `http:` or `https:`.');
   }
   const headers = rawHeaders(options.headers);
-  let body = (options.body ?? null) as DispatchBody;
+  let body = nativeForm(options.body ?? null) as DispatchBody;
   // A form or a blob is serialised as a `Response` would send it, with its
   // content type where the request gives none.
   if (typeof FormData !== 'undefined' && body instanceof FormData) {
@@ -370,13 +410,45 @@ function drained(out: Writable): Promise<void> {
   });
 }
 
+/** The error of a body whose length differs from the `content-length` it was sent with. @internal */
+export function lengthMismatch(): DispatchError {
+  return dispatchError(
+    'RequestContentLengthMismatchError',
+    'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH',
+    'Request body length does not match content-length header',
+  );
+}
+
+/** Reads a web stream through `reader`, chunk by chunk. */
+async function* chunksOf(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): AsyncGenerator<Uint8Array> {
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return;
+    }
+    yield value;
+  }
+}
+
 /**
  * Writes `body` to `out` and ends it, waiting for `out` to drain as it
- * asks. A body that fails destroys `out` with its error.
+ * asks. A body that fails destroys `out` with its error. When `expected`
+ * is given, the body must be that many bytes long: one that is longer or
+ * shorter destroys `out` with `UND_ERR_REQ_CONTENT_LENGTH_MISMATCH`.
+ *
+ * A stream given as the body is the request's: if `out` closes before the
+ * body has been written, a `Readable` is destroyed and a web stream
+ * cancelled, so that a source waiting for more is not left open.
  *
  * @internal
  */
-export async function writeBody(out: Writable, body: DispatchBody): Promise<void> {
+export async function writeBody(
+  out: Writable,
+  body: DispatchBody,
+  expected?: number,
+): Promise<void> {
   if (body === null) {
     out.end();
     return;
@@ -385,23 +457,59 @@ export async function writeBody(out: Writable, body: DispatchBody): Promise<void
     out.end(body);
     return;
   }
-  const source = body instanceof Readable ? body : (body as AsyncIterable<Uint8Array | string>);
+  let source: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>;
+  let cancel: () => void;
+  if (body instanceof Readable) {
+    source = body;
+    cancel = () => {
+      if (!body.destroyed) {
+        body.destroy();
+      }
+    };
+  } else if (typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) {
+    const reader = body.getReader();
+    source = chunksOf(reader);
+    cancel = () => {
+      reader.cancel().catch(() => undefined);
+    };
+  } else {
+    // An iterable of the caller's own is the caller's to stop.
+    source = body as AsyncIterable<Uint8Array | string>;
+    cancel = () => undefined;
+  }
+  let finished = false;
+  const closed = (): void => {
+    if (!finished) {
+      cancel();
+    }
+  };
+  out.once('close', closed);
+  let written = 0;
   try {
     for await (const chunk of source) {
       if (out.destroyed) {
         break;
+      }
+      written += typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength;
+      if (expected !== undefined && written > expected) {
+        throw lengthMismatch();
       }
       if (!out.write(chunk)) {
         await drained(out);
       }
     }
     if (!out.destroyed) {
+      if (expected !== undefined && written !== expected) {
+        throw lengthMismatch();
+      }
+      finished = true;
       out.end();
     }
   } catch (failure) {
     out.destroy(failure instanceof Error ? failure : new Error(String(failure)));
   }
-  if (body instanceof Readable && !body.destroyed && out.destroyed) {
-    body.destroy();
+  out.off('close', closed);
+  if (out.destroyed && !finished) {
+    cancel();
   }
 }
