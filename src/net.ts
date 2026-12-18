@@ -1396,7 +1396,12 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
     return this;
   }
 
-  /** Lets the process exit while the server listens. */
+  /**
+   * Lets the process exit while the server listens. Until `'listening'`,
+   * binding keeps the event loop alive until it settles, and so, on an onion
+   * address, does the wait for the address to be published, which goes on
+   * while publishing fails.
+   */
   unref(): this {
     this.#referenced = false;
     this.#native?.unref();
