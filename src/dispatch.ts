@@ -87,6 +87,8 @@ interface H2Entry {
 interface Spare {
   socket: TLSSocket;
   timer: NodeJS.Timeout;
+  /** Closes the spare connection on an error, while nothing else listens. */
+  failed: (error: Error) => void;
 }
 
 /** The headers HTTP/2 does not carry, since they concern one connection. */
@@ -331,7 +333,15 @@ class SecureAgent extends HttpsAgent {
       socket.destroy();
     }, this.#idle);
     timer.unref();
-    list.push({ socket, timer });
+    // While it waits, no request listens to it: an error, such as the
+    // server resetting the connection, closes it, and the request it was
+    // opened for opens another.
+    const failed = (): void => {
+      this.#drop(key, socket);
+      socket.destroy();
+    };
+    socket.on('error', failed);
+    list.push({ socket, timer, failed });
     this.#spares.set(key, list);
     socket.once('close', () => {
       this.#drop(key, socket);
@@ -344,8 +354,10 @@ class SecureAgent extends HttpsAgent {
       return;
     }
     const at = list.findIndex((spare) => spare.socket === socket);
-    if (at >= 0) {
-      clearTimeout(list[at]?.timer);
+    const spare = list[at];
+    if (spare !== undefined) {
+      clearTimeout(spare.timer);
+      spare.socket.off('error', spare.failed);
       list.splice(at, 1);
     }
     if (list.length === 0) {

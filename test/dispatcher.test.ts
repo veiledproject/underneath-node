@@ -114,6 +114,8 @@ async function listening(server: {
   return (server.address() as AddressInfo).port;
 }
 
+// Each test has a timeout of its own, so that one which hangs fails under
+// its name rather than the whole file under the file's.
 describe('Dispatcher', () => {
   const credentials = selfSigned();
   let session: Session;
@@ -225,51 +227,63 @@ describe('Dispatcher', () => {
   }
 
   describe('the protocol', () => {
-    it('speaks HTTP/2 where the server’s TLS chooses it, many requests over one connection', async () => {
-      const dispatcher = make();
-      const before = h2Sessions;
-      const answers = await Promise.all(
-        Array.from({ length: 5 }, async () => echo(dispatcher, h2())),
-      );
-      assert.deepEqual(
-        answers.map((answer) => answer.httpVersion),
-        ['2.0', '2.0', '2.0', '2.0', '2.0'],
-      );
-      assert.equal(h2Sessions - before, 1);
-      await dispatcher.close();
-    });
+    it(
+      'speaks HTTP/2 where the server’s TLS chooses it, many requests over one connection',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const before = h2Sessions;
+        const answers = await Promise.all(
+          Array.from({ length: 5 }, async () => echo(dispatcher, h2())),
+        );
+        assert.deepEqual(
+          answers.map((answer) => answer.httpVersion),
+          ['2.0', '2.0', '2.0', '2.0', '2.0'],
+        );
+        assert.equal(h2Sessions - before, 1);
+        await dispatcher.close();
+      },
+    );
 
-    it('speaks HTTP/1.1 where the server’s TLS chooses it, and keeps the connection', async () => {
-      const dispatcher = make();
-      const before = tlsConnections;
-      assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
-      assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
-      assert.equal(tlsConnections - before, 1);
-      await dispatcher.close();
-    });
+    it(
+      'speaks HTTP/1.1 where the server’s TLS chooses it, and keeps the connection',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const before = tlsConnections;
+        assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
+        assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
+        assert.equal(tlsConnections - before, 1);
+        await dispatcher.close();
+      },
+    );
 
-    it('speaks HTTP/1.1 alone with allowH2 false', async () => {
+    it('speaks HTTP/1.1 alone with allowH2 false', { timeout: 20_000 }, async () => {
       const dispatcher = make({ allowH2: false });
       assert.equal((await echo(dispatcher, h2())).httpVersion, '1.1');
       await dispatcher.close();
     });
 
-    it('speaks HTTP/2 in the clear with useH2c', async () => {
+    it('speaks HTTP/2 in the clear with useH2c', { timeout: 20_000 }, async () => {
       const dispatcher = make({ h2Options: { useH2c: true } });
       assert.equal((await echo(dispatcher, h2c())).httpVersion, '2.0');
       await dispatcher.close();
     });
 
-    it('gives Node’s own fetch HTTP/2, with whatever handler its release gives', async () => {
-      const dispatcher = make();
-      const response = await fetch(`${h2()}/echo`, { dispatcher });
-      assert.equal(((await response.json()) as Echo).httpVersion, '2.0');
-      assert.equal(response.headers.get('x-repeated'), 'one, two');
-      assert.equal(response.headers.get('content-type'), 'application/json');
-      await dispatcher.close();
-    });
+    it(
+      'gives Node’s own fetch HTTP/2, with whatever handler its release gives',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const response = await fetch(`${h2()}/echo`, { dispatcher });
+        assert.equal(((await response.json()) as Echo).httpVersion, '2.0');
+        assert.equal(response.headers.get('x-repeated'), 'one, two');
+        assert.equal(response.headers.get('content-type'), 'application/json');
+        await dispatcher.close();
+      },
+    );
 
-    it('drives a handler of the earlier form over HTTP/2', async () => {
+    it('drives a handler of the earlier form over HTTP/2', { timeout: 20_000 }, async () => {
       const dispatcher = make();
       const chunks: Buffer[] = [];
       let headers: string[] = [];
@@ -299,7 +313,7 @@ describe('Dispatcher', () => {
       await dispatcher.close();
     });
 
-    it('drives a handler of the later form, with its controller', async () => {
+    it('drives a handler of the later form, with its controller', { timeout: 20_000 }, async () => {
       const dispatcher = make();
       const events: string[] = [];
       await new Promise<void>((resolve, reject) => {
@@ -357,7 +371,7 @@ describe('Dispatcher', () => {
       ['HTTP/1.1', plain, {}],
       ['HTTP/2', h2, {}],
     ] as const) {
-      it(`sends every form of body over ${protocol}`, async () => {
+      it(`sends every form of body over ${protocol}`, { timeout: 20_000 }, async () => {
         const dispatcher = make(options);
         for (const [name, body, expected] of bodies()) {
           const { body: response } = await dispatcher.request({
@@ -379,35 +393,39 @@ describe('Dispatcher', () => {
       });
     }
 
-    it('takes headers as an object, a flat list, a Map and Headers, as undici does', async () => {
-      const dispatcher = make();
-      for (const headers of [
-        { 'x-one': '1', 'x-many': ['a', 'b'] },
-        ['x-one', '1', 'x-many', 'a', 'x-many', 'b'],
-        new Map<string, string | string[]>([
-          ['x-one', '1'],
-          ['x-many', ['a', 'b']],
-        ]),
-        new Headers([
-          ['x-one', '1'],
-          ['x-many', 'a'],
-          ['x-many', 'b'],
-        ]),
-      ]) {
-        const { body } = await dispatcher.request({
-          origin: plain(),
-          path: '/echo',
-          method: 'GET',
-          headers: headers as never,
-        });
-        const echoed = (await body.json()) as Echo;
-        assert.equal(echoed.headers['x-one'], '1');
-        assert.equal(echoed.headers['x-many'], 'a, b');
-      }
-      await dispatcher.close();
-    });
+    it(
+      'takes headers as an object, a flat list, a Map and Headers, as undici does',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        for (const headers of [
+          { 'x-one': '1', 'x-many': ['a', 'b'] },
+          ['x-one', '1', 'x-many', 'a', 'x-many', 'b'],
+          new Map<string, string | string[]>([
+            ['x-one', '1'],
+            ['x-many', ['a', 'b']],
+          ]),
+          new Headers([
+            ['x-one', '1'],
+            ['x-many', 'a'],
+            ['x-many', 'b'],
+          ]),
+        ]) {
+          const { body } = await dispatcher.request({
+            origin: plain(),
+            path: '/echo',
+            method: 'GET',
+            headers: headers as never,
+          });
+          const echoed = (await body.json()) as Echo;
+          assert.equal(echoed.headers['x-one'], '1');
+          assert.equal(echoed.headers['x-many'], 'a, b');
+        }
+        await dispatcher.close();
+      },
+    );
 
-    it('refuses what undici refuses, before anything is sent', async () => {
+    it('refuses what undici refuses, before anything is sent', { timeout: 20_000 }, async () => {
       const dispatcher = make();
       for (const [options, code] of [
         [{ origin: plain(), path: 'no-slash', method: 'GET' }, 'UND_ERR_INVALID_ARG'],
@@ -428,7 +446,7 @@ describe('Dispatcher', () => {
       await dispatcher.close();
     });
 
-    it('adds query parameters to the path', async () => {
+    it('adds query parameters to the path', { timeout: 20_000 }, async () => {
       const dispatcher = make();
       const { body } = await dispatcher.request({
         origin: plain(),
@@ -442,52 +460,56 @@ describe('Dispatcher', () => {
   });
 
   describe('request()', () => {
-    it('reads the body every way, with the headers, raw headers and the opaque value', async () => {
-      const dispatcher = make();
-      const read = async (
-        how: 'text' | 'json' | 'bytes' | 'arrayBuffer' | 'blob',
-      ): Promise<unknown> => {
-        const { body } = await dispatcher.request({
+    it(
+      'reads the body every way, with the headers, raw headers and the opaque value',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const read = async (
+          how: 'text' | 'json' | 'bytes' | 'arrayBuffer' | 'blob',
+        ): Promise<unknown> => {
+          const { body } = await dispatcher.request({
+            origin: plain(),
+            path: '/echo',
+            method: 'GET',
+          });
+          return body[how]();
+        };
+        assert.match((await read('text')) as string, /"method":"GET"/);
+        assert.equal(((await read('json')) as Echo).method, 'GET');
+        assert.ok((await read('bytes')) instanceof Uint8Array);
+        assert.ok((await read('arrayBuffer')) instanceof ArrayBuffer);
+        assert.equal(((await read('blob')) as Blob).type, 'application/json');
+        const data = await dispatcher.request({
           origin: plain(),
           path: '/echo',
           method: 'GET',
+          opaque: { mine: true },
         });
-        return body[how]();
-      };
-      assert.match((await read('text')) as string, /"method":"GET"/);
-      assert.equal(((await read('json')) as Echo).method, 'GET');
-      assert.ok((await read('bytes')) instanceof Uint8Array);
-      assert.ok((await read('arrayBuffer')) instanceof ArrayBuffer);
-      assert.equal(((await read('blob')) as Blob).type, 'application/json');
-      const data = await dispatcher.request({
-        origin: plain(),
-        path: '/echo',
-        method: 'GET',
-        opaque: { mine: true },
-      });
-      assert.equal(data.statusCode, 200);
-      assert.equal(data.statusText, 'OK');
-      assert.deepEqual(data.headers['x-repeated'], ['one', 'two']);
-      assert.deepEqual(data.opaque, { mine: true });
-      await assert.rejects(data.body.formData(), { code: 'UND_ERR_NOT_SUPPORTED' });
-      await data.body.text();
-      await assert.rejects(data.body.text(), TypeError);
-      const raw = await dispatcher.request({
-        origin: plain(),
-        path: '/echo',
-        method: 'GET',
-        responseHeaders: 'raw',
-      });
-      assert.ok(Array.isArray(raw.headers));
-      await raw.body.dump();
-      await dispatcher.close();
-    });
+        assert.equal(data.statusCode, 200);
+        assert.equal(data.statusText, 'OK');
+        assert.deepEqual(data.headers['x-repeated'], ['one', 'two']);
+        assert.deepEqual(data.opaque, { mine: true });
+        await assert.rejects(data.body.formData(), { code: 'UND_ERR_NOT_SUPPORTED' });
+        await data.body.text();
+        await assert.rejects(data.body.text(), TypeError);
+        const raw = await dispatcher.request({
+          origin: plain(),
+          path: '/echo',
+          method: 'GET',
+          responseHeaders: 'raw',
+        });
+        assert.ok(Array.isArray(raw.headers));
+        await raw.body.dump();
+        await dispatcher.close();
+      },
+    );
 
     for (const [protocol, origin] of [
       ['HTTP/1.1', plain],
       ['HTTP/2', h2],
     ] as const) {
-      it(`gives the trailers over ${protocol}`, async () => {
+      it(`gives the trailers over ${protocol}`, { timeout: 20_000 }, async () => {
         const dispatcher = make();
         const { body, trailers } = await dispatcher.request({
           origin: origin(),
@@ -500,32 +522,36 @@ describe('Dispatcher', () => {
       });
     }
 
-    it('gives informational responses to onInfo, and waits for 100 Continue', async () => {
-      const dispatcher = make();
-      const infos: number[] = [];
-      const { body } = await dispatcher.request({
-        origin: plain(),
-        path: '/early',
-        method: 'GET',
-        onInfo: ({ statusCode }) => infos.push(statusCode),
-      });
-      assert.equal(await body.text(), 'after hints');
-      assert.deepEqual(infos, [103]);
-      const continued = await dispatcher.request({
-        origin: plain(),
-        path: '/echo',
-        method: 'POST',
-        body: 'after continue',
-        expectContinue: true,
-        onInfo: ({ statusCode }) => infos.push(statusCode),
-      });
-      const echoed = (await continued.body.json()) as Echo;
-      assert.equal(echoed.body, 'after continue');
-      assert.equal(echoed.headers['expect'], '100-continue');
-      await dispatcher.close();
-    });
+    it(
+      'gives informational responses to onInfo, and waits for 100 Continue',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const infos: number[] = [];
+        const { body } = await dispatcher.request({
+          origin: plain(),
+          path: '/early',
+          method: 'GET',
+          onInfo: ({ statusCode }) => infos.push(statusCode),
+        });
+        assert.equal(await body.text(), 'after hints');
+        assert.deepEqual(infos, [103]);
+        const continued = await dispatcher.request({
+          origin: plain(),
+          path: '/echo',
+          method: 'POST',
+          body: 'after continue',
+          expectContinue: true,
+          onInfo: ({ statusCode }) => infos.push(statusCode),
+        });
+        const echoed = (await continued.body.json()) as Echo;
+        assert.equal(echoed.body, 'after continue');
+        assert.equal(echoed.headers['expect'], '100-continue');
+        await dispatcher.close();
+      },
+    );
 
-    it('aborts with its signal, with the signal’s reason', async () => {
+    it('aborts with its signal, with the signal’s reason', { timeout: 20_000 }, async () => {
       const dispatcher = make();
       const controller = new AbortController();
       const pending = dispatcher.request({
@@ -541,60 +567,68 @@ describe('Dispatcher', () => {
       await dispatcher.destroy();
     });
 
-    it('fails with undici’s codes for timeouts and a response too large', async () => {
-      // The headers of /slow-headers come after 400 ms, past a timeout of
-      // 50 ms however fast the machine.
-      const impatient = make({ headersTimeout: 50 });
-      await assert.rejects(
-        impatient.request({ origin: plain(), path: '/slow-headers', method: 'GET' }),
-        { code: 'UND_ERR_HEADERS_TIMEOUT' },
-      );
-      await impatient.destroy();
-      // The body of /stall stops after its first chunk. The headers may take
-      // a while on a slow machine, so only the body is timed tightly.
-      const waiting = make({ bodyTimeout: 200 });
-      const stalled = await waiting.request({ origin: plain(), path: '/stall', method: 'GET' });
-      await assert.rejects(stalled.body.text(), { code: 'UND_ERR_BODY_TIMEOUT' });
-      await waiting.destroy();
-      const limited = make({ maxResponseSize: 1024 });
-      await assert.rejects(limited.request({ origin: plain(), path: '/big', method: 'GET' }), {
-        code: 'UND_ERR_RES_EXCEEDED_MAX_SIZE',
-      });
-      const chunked = await limited.request({
-        origin: plain(),
-        path: '/chunked-big',
-        method: 'GET',
-      });
-      await assert.rejects(chunked.body.text(), { code: 'UND_ERR_RES_EXCEEDED_MAX_SIZE' });
-      await limited.destroy();
-    });
+    it(
+      'fails with undici’s codes for timeouts and a response too large',
+      { timeout: 20_000 },
+      async () => {
+        // The headers of /slow-headers come after 400 ms, past a timeout of
+        // 50 ms however fast the machine.
+        const impatient = make({ headersTimeout: 50 });
+        await assert.rejects(
+          impatient.request({ origin: plain(), path: '/slow-headers', method: 'GET' }),
+          { code: 'UND_ERR_HEADERS_TIMEOUT' },
+        );
+        await impatient.destroy();
+        // The body of /stall stops after its first chunk. The headers may take
+        // a while on a slow machine, so only the body is timed tightly.
+        const waiting = make({ bodyTimeout: 200 });
+        const stalled = await waiting.request({ origin: plain(), path: '/stall', method: 'GET' });
+        await assert.rejects(stalled.body.text(), { code: 'UND_ERR_BODY_TIMEOUT' });
+        await waiting.destroy();
+        const limited = make({ maxResponseSize: 1024 });
+        await assert.rejects(limited.request({ origin: plain(), path: '/big', method: 'GET' }), {
+          code: 'UND_ERR_RES_EXCEEDED_MAX_SIZE',
+        });
+        const chunked = await limited.request({
+          origin: plain(),
+          path: '/chunked-big',
+          method: 'GET',
+        });
+        await assert.rejects(chunked.body.text(), { code: 'UND_ERR_RES_EXCEEDED_MAX_SIZE' });
+        await limited.destroy();
+      },
+    );
 
-    it('works with undici’s own request() and stream() functions', async () => {
-      const dispatcher = make();
-      const { statusCode, body } = await undiciRequest(`${plain()}/echo`, {
-        dispatcher: dispatcher as never,
-      });
-      assert.equal(statusCode, 200);
-      assert.equal(((await body.json()) as Echo).url, '/echo');
-      const chunks: Buffer[] = [];
-      await undiciStream(
-        `${h2()}/echo`,
-        { dispatcher: dispatcher as never, method: 'GET', opaque: null },
-        () =>
-          new Writable({
-            write(chunk: Buffer, _encoding, done) {
-              chunks.push(chunk);
-              done();
-            },
-          }),
-      );
-      assert.equal((JSON.parse(Buffer.concat(chunks).toString()) as Echo).httpVersion, '2.0');
-      await dispatcher.close();
-    });
+    it(
+      'works with undici’s own request() and stream() functions',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const { statusCode, body } = await undiciRequest(`${plain()}/echo`, {
+          dispatcher: dispatcher as never,
+        });
+        assert.equal(statusCode, 200);
+        assert.equal(((await body.json()) as Echo).url, '/echo');
+        const chunks: Buffer[] = [];
+        await undiciStream(
+          `${h2()}/echo`,
+          { dispatcher: dispatcher as never, method: 'GET', opaque: null },
+          () =>
+            new Writable({
+              write(chunk: Buffer, _encoding, done) {
+                chunks.push(chunk);
+                done();
+              },
+            }),
+        );
+        assert.equal((JSON.parse(Buffer.concat(chunks).toString()) as Echo).httpVersion, '2.0');
+        await dispatcher.close();
+      },
+    );
   });
 
   describe('the other calls', () => {
-    it('stream() writes the body into the factory’s writable', async () => {
+    it('stream() writes the body into the factory’s writable', { timeout: 20_000 }, async () => {
       const dispatcher = make();
       const chunks: Buffer[] = [];
       const { opaque, trailers } = await dispatcher.stream(
@@ -615,28 +649,32 @@ describe('Dispatcher', () => {
       await dispatcher.close();
     });
 
-    it('pipeline() sends what is written and reads what the handler makes', async () => {
-      const dispatcher = make();
-      const duplex = dispatcher.pipeline(
-        { origin: plain(), path: '/echo', method: 'POST' },
-        ({ body }) =>
-          body.pipe(
-            new Transform({
-              transform(chunk: Buffer, _encoding, done) {
-                done(null, chunk.toString().toUpperCase());
-              },
-            }),
-          ),
-      );
-      const chunks: Buffer[] = [];
-      duplex.on('data', (chunk: Buffer) => chunks.push(chunk));
-      duplex.end('piped');
-      await once(duplex, 'end');
-      assert.match(Buffer.concat(chunks).toString(), /"BODY":"PIPED"/);
-      await dispatcher.close();
-    });
+    it(
+      'pipeline() sends what is written and reads what the handler makes',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const duplex = dispatcher.pipeline(
+          { origin: plain(), path: '/echo', method: 'POST' },
+          ({ body }) =>
+            body.pipe(
+              new Transform({
+                transform(chunk: Buffer, _encoding, done) {
+                  done(null, chunk.toString().toUpperCase());
+                },
+              }),
+            ),
+        );
+        const chunks: Buffer[] = [];
+        duplex.on('data', (chunk: Buffer) => chunks.push(chunk));
+        duplex.end('piped');
+        await once(duplex, 'end');
+        assert.match(Buffer.concat(chunks).toString(), /"BODY":"PIPED"/);
+        await dispatcher.close();
+      },
+    );
 
-    it('upgrade() hands over the connection', async () => {
+    it('upgrade() hands over the connection', { timeout: 20_000 }, async () => {
       const dispatcher = make();
       const { socket, headers } = await dispatcher.upgrade({
         origin: plain(),
@@ -651,43 +689,51 @@ describe('Dispatcher', () => {
       await dispatcher.close();
     });
 
-    it('connect() opens a tunnel, and fails one the server refuses', async () => {
-      const dispatcher = make();
-      const { socket, statusCode } = await dispatcher.connect({
-        origin: plain(),
-        path: 'example.com:443',
-      });
-      assert.equal(statusCode, 200);
-      socket.write('through the tunnel');
-      const [chunk] = (await once(socket, 'data')) as [Buffer];
-      assert.equal(chunk.toString(), 'through the tunnel');
-      socket.destroy();
-      await assert.rejects(dispatcher.connect({ origin: plain(), path: 'refused.example:443' }), {
-        code: 'UND_ERR_SOCKET',
-      });
-      await dispatcher.close();
-    });
+    it(
+      'connect() opens a tunnel, and fails one the server refuses',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const { socket, statusCode } = await dispatcher.connect({
+          origin: plain(),
+          path: 'example.com:443',
+        });
+        assert.equal(statusCode, 200);
+        socket.write('through the tunnel');
+        const [chunk] = (await once(socket, 'data')) as [Buffer];
+        assert.equal(chunk.toString(), 'through the tunnel');
+        socket.destroy();
+        await assert.rejects(dispatcher.connect({ origin: plain(), path: 'refused.example:443' }), {
+          code: 'UND_ERR_SOCKET',
+        });
+        await dispatcher.close();
+      },
+    );
 
-    it('compose() runs requests through interceptors, and rejects what is not one', async () => {
-      const dispatcher = make();
-      const composed = dispatcher.compose(
-        (dispatch) => (options, handler) =>
-          dispatch(
-            { ...options, headers: { ...(options.headers as object), 'x-intercepted': 'yes' } },
-            handler,
-          ),
-      );
-      const { body } = await composed.request({ origin: plain(), path: '/echo', method: 'GET' });
-      assert.equal(((await body.json()) as Echo).headers['x-intercepted'], 'yes');
-      assert.equal(composed.session, session);
-      assert.throws(() => dispatcher.compose('no' as never), TypeError);
-      await composed.close();
-      assert.equal(dispatcher.closed, true);
-    });
+    it(
+      'compose() runs requests through interceptors, and rejects what is not one',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const composed = dispatcher.compose(
+          (dispatch) => (options, handler) =>
+            dispatch(
+              { ...options, headers: { ...(options.headers as object), 'x-intercepted': 'yes' } },
+              handler,
+            ),
+        );
+        const { body } = await composed.request({ origin: plain(), path: '/echo', method: 'GET' });
+        assert.equal(((await body.json()) as Echo).headers['x-intercepted'], 'yes');
+        assert.equal(composed.session, session);
+        assert.throws(() => dispatcher.compose('no' as never), TypeError);
+        await composed.close();
+        assert.equal(dispatcher.closed, true);
+      },
+    );
 
     it(
       'carries a WebSocket of Node’s own',
-      { skip: typeof WebSocket === 'undefined' },
+      { timeout: 20_000, skip: typeof WebSocket === 'undefined' },
       async () => {
         const dispatcher = make();
         const socket = new WebSocket(`ws://127.0.0.1:${String(plainPort)}/ws`, {
@@ -704,7 +750,7 @@ describe('Dispatcher', () => {
     );
     it(
       'carries Node’s own WebSocket with no dispatcher, once useForDefaults routes it',
-      { skip: typeof WebSocket === 'undefined' },
+      { timeout: 20_000, skip: typeof WebSocket === 'undefined' },
       async () => {
         const refusing = testSession({ refuse: ['loopback'] });
         useForDefaults({ session: refusing });
@@ -738,26 +784,34 @@ describe('Dispatcher', () => {
   });
 
   describe('its connections', () => {
-    it('closes each connection after its request with pipelining 0', async () => {
-      const dispatcher = make({ pipelining: 0 });
-      const before = plainConnections;
-      await echo(dispatcher, plain());
-      await echo(dispatcher, plain());
-      assert.equal(plainConnections - before, 2);
-      await dispatcher.close();
-    });
-
-    it('opens a new connection after maxRequestsPerClient requests', async () => {
-      const dispatcher = make({ maxRequestsPerClient: 2 });
-      const before = plainConnections;
-      for (let i = 0; i < 3; i += 1) {
+    it(
+      'closes each connection after its request with pipelining 0',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make({ pipelining: 0 });
+        const before = plainConnections;
         await echo(dispatcher, plain());
-      }
-      assert.equal(plainConnections - before, 2);
-      await dispatcher.close();
-    });
+        await echo(dispatcher, plain());
+        assert.equal(plainConnections - before, 2);
+        await dispatcher.close();
+      },
+    );
 
-    it('reports its connections as events and stats', async () => {
+    it(
+      'opens a new connection after maxRequestsPerClient requests',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make({ maxRequestsPerClient: 2 });
+        const before = plainConnections;
+        for (let i = 0; i < 3; i += 1) {
+          await echo(dispatcher, plain());
+        }
+        assert.equal(plainConnections - before, 2);
+        await dispatcher.close();
+      },
+    );
+
+    it('reports its connections as events and stats', { timeout: 20_000 }, async () => {
       const dispatcher = make();
       const connected: string[] = [];
       dispatcher.on('connect', (origin: URL, targets: unknown[]) => {
@@ -771,19 +825,30 @@ describe('Dispatcher', () => {
       await dispatcher.close();
     });
 
-    it('close() waits for requests on their way, then refuses new ones', async () => {
-      const dispatcher = make();
-      const pending = dispatcher.request({ origin: plain(), path: '/slow-headers', method: 'GET' });
-      const closing = dispatcher.close();
-      assert.equal(dispatcher.closed, true);
-      await assert.rejects(dispatcher.request({ origin: plain(), path: '/echo', method: 'GET' }), {
-        code: 'UND_ERR_CLOSED',
-      });
-      assert.equal(await (await pending).body.text(), 'late');
-      await closing;
-    });
+    it(
+      'close() waits for requests on their way, then refuses new ones',
+      { timeout: 20_000 },
+      async () => {
+        const dispatcher = make();
+        const pending = dispatcher.request({
+          origin: plain(),
+          path: '/slow-headers',
+          method: 'GET',
+        });
+        const closing = dispatcher.close();
+        assert.equal(dispatcher.closed, true);
+        await assert.rejects(
+          dispatcher.request({ origin: plain(), path: '/echo', method: 'GET' }),
+          {
+            code: 'UND_ERR_CLOSED',
+          },
+        );
+        assert.equal(await (await pending).body.text(), 'late');
+        await closing;
+      },
+    );
 
-    it('destroy() aborts every request on its way', async () => {
+    it('destroy() aborts every request on its way', { timeout: 20_000 }, async () => {
       const dispatcher = make();
       const pending = dispatcher.request({ origin: plain(), path: '/slow-headers', method: 'GET' });
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -799,7 +864,7 @@ describe('Dispatcher', () => {
 
     it(
       'sends every request to socketPath, HTTP/2 over TLS included',
-      { skip: process.platform === 'win32' },
+      { timeout: 20_000, skip: process.platform === 'win32' },
       async () => {
         const path = join(tmpdir(), `underneath-node-test-dispatcher-${String(process.pid)}.sock`);
         const local = http2.createSecureServer(
@@ -821,96 +886,111 @@ describe('Dispatcher', () => {
   });
 
   describe('anonymity', () => {
-    it('opens every connection through its session, for every protocol and call', async () => {
-      const refusing = testSession({ refuse: ['loopback', 'localNetwork'] });
-      const dispatcher = new Dispatcher({
-        session: refusing,
-        connect: { ca: credentials.cert },
-        h2Options: { useH2c: true },
-      });
-      const plainOnly = new Dispatcher({ session: refusing });
-      const refused = { code: 'ERR_UNDERNEATH_REFUSED' };
-      await assert.rejects(dispatcher.request({ origin: h2(), path: '/', method: 'GET' }), refused);
-      await assert.rejects(
-        dispatcher.request({ origin: tls(), path: '/', method: 'GET' }),
-        refused,
-      );
-      await assert.rejects(
-        dispatcher.request({ origin: h2c(), path: '/', method: 'GET' }),
-        refused,
-      );
-      await assert.rejects(
-        plainOnly.request({ origin: plain(), path: '/', method: 'GET' }),
-        refused,
-      );
-      await assert.rejects(plainOnly.upgrade({ origin: plain(), path: '/' }), refused);
-      await assert.rejects(
-        plainOnly.connect({ origin: plain(), path: 'example.com:443' }),
-        refused,
-      );
-      await assert.rejects(fetch(`${h2()}/`, { dispatcher }), (error: Error) => {
-        assert.equal((error.cause as { code?: string } | undefined)?.code, refused.code);
-        return true;
-      });
-      await dispatcher.destroy();
-      await plainOnly.destroy();
-      await refusing.close();
-    });
-
-    it('keeps its session when its TLS options carry a TLS session to resume', async () => {
-      const refusing = testSession({ refuse: ['loopback'] });
-      const dispatcher = new Dispatcher({
-        session: refusing,
-        connect: { ca: credentials.cert, session: Buffer.alloc(16) } as never,
-      });
-      // Through the default session, the request would fail otherwise: in
-      // the tests, the default session refuses to open at all.
-      await assert.rejects(dispatcher.request({ origin: tls(), path: '/', method: 'GET' }), {
-        code: 'ERR_UNDERNEATH_REFUSED',
-      });
-      await dispatcher.destroy();
-      await refusing.close();
-    });
-
-    it('lets Node.js open no connection of its own, over any protocol', async () => {
-      const warnings: string[] = [];
-      const onWarning = (warning: Error & { code?: string }): void => {
-        if (warning.code === 'UNDERNEATH_DIRECT_CONNECTION') {
-          warnings.push(warning.message);
-        }
-      };
-      process.on('warning', onWarning);
-      const stop = watch();
-      try {
-        const dispatcher = make();
-        // HTTP/2 in the clear goes to every `http:` origin of a dispatcher
-        // that asks for it, so it has a dispatcher of its own.
-        const clear = make({ h2Options: { useH2c: true } });
-        await echo(dispatcher, plain());
-        await echo(dispatcher, tls());
-        await echo(dispatcher, h2());
-        await echo(clear, h2c());
-        await clear.close();
-        const { socket } = await dispatcher.upgrade({
-          origin: plain(),
-          path: '/',
-          protocol: 'echo',
+    it(
+      'opens every connection through its session, for every protocol and call',
+      { timeout: 20_000 },
+      async () => {
+        const refusing = testSession({ refuse: ['loopback', 'localNetwork'] });
+        const dispatcher = new Dispatcher({
+          session: refusing,
+          connect: { ca: credentials.cert },
+          h2Options: { useH2c: true },
         });
-        socket.destroy();
-        const response = await fetch(`${h2()}/echo`, { dispatcher });
-        await response.text();
-        await dispatcher.close();
-        await new Promise((resolve) => setImmediate(resolve));
-      } finally {
-        stop();
-        process.off('warning', onWarning);
-      }
-      assert.deepEqual(warnings, []);
-    });
+        const plainOnly = new Dispatcher({ session: refusing });
+        const refused = { code: 'ERR_UNDERNEATH_REFUSED' };
+        await assert.rejects(
+          dispatcher.request({ origin: h2(), path: '/', method: 'GET' }),
+          refused,
+        );
+        await assert.rejects(
+          dispatcher.request({ origin: tls(), path: '/', method: 'GET' }),
+          refused,
+        );
+        await assert.rejects(
+          dispatcher.request({ origin: h2c(), path: '/', method: 'GET' }),
+          refused,
+        );
+        await assert.rejects(
+          plainOnly.request({ origin: plain(), path: '/', method: 'GET' }),
+          refused,
+        );
+        await assert.rejects(plainOnly.upgrade({ origin: plain(), path: '/' }), refused);
+        await assert.rejects(
+          plainOnly.connect({ origin: plain(), path: 'example.com:443' }),
+          refused,
+        );
+        await assert.rejects(fetch(`${h2()}/`, { dispatcher }), (error: Error) => {
+          assert.equal((error.cause as { code?: string } | undefined)?.code, refused.code);
+          return true;
+        });
+        await dispatcher.destroy();
+        await plainOnly.destroy();
+        await refusing.close();
+      },
+    );
+
+    it(
+      'keeps its session when its TLS options carry a TLS session to resume',
+      { timeout: 20_000 },
+      async () => {
+        const refusing = testSession({ refuse: ['loopback'] });
+        const dispatcher = new Dispatcher({
+          session: refusing,
+          connect: { ca: credentials.cert, session: Buffer.alloc(16) } as never,
+        });
+        // Through the default session, the request would fail otherwise: in
+        // the tests, the default session refuses to open at all.
+        await assert.rejects(dispatcher.request({ origin: tls(), path: '/', method: 'GET' }), {
+          code: 'ERR_UNDERNEATH_REFUSED',
+        });
+        await dispatcher.destroy();
+        await refusing.close();
+      },
+    );
+
+    it(
+      'lets Node.js open no connection of its own, over any protocol',
+      { timeout: 20_000 },
+      async () => {
+        const warnings: string[] = [];
+        const onWarning = (warning: Error & { code?: string }): void => {
+          if (warning.code === 'UNDERNEATH_DIRECT_CONNECTION') {
+            warnings.push(warning.message);
+          }
+        };
+        process.on('warning', onWarning);
+        const stop = watch();
+        try {
+          const dispatcher = make();
+          // HTTP/2 in the clear goes to every `http:` origin of a dispatcher
+          // that asks for it, so it has a dispatcher of its own.
+          const clear = make({ h2Options: { useH2c: true } });
+          await echo(dispatcher, plain());
+          await echo(dispatcher, tls());
+          await echo(dispatcher, h2());
+          await echo(clear, h2c());
+          await clear.close();
+          const { socket } = await dispatcher.upgrade({
+            origin: plain(),
+            path: '/',
+            protocol: 'echo',
+          });
+          socket.destroy();
+          const response = await fetch(`${h2()}/echo`, { dispatcher });
+          await response.text();
+          await dispatcher.close();
+          await new Promise((resolve) => setImmediate(resolve));
+        } finally {
+          stop();
+          process.off('warning', onWarning);
+        }
+        assert.deepEqual(warnings, []);
+      },
+    );
   });
 });
 
-it('takes a PassThrough as a body, as a stream of the caller', async () => {
+it('takes a PassThrough as a body, as a stream of the caller', { timeout: 20_000 }, async () => {
   const session = testSession();
   const server = createHttpServer({ session }, answer);
   const port = await listening(server);
