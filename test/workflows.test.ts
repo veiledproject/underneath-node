@@ -62,10 +62,10 @@ describe('the workflows', () => {
   });
 
   it('would fail on a reference GitHub cannot resolve', () => {
-    assert.equal(problems('x.yml', '    uses: ./.github/workflows/ci.yml\n').length, 1);
+    assert.equal(problems('x.yml', '    uses: ./.github/workflows/pipeline.yml\n').length, 1);
     assert.equal(problems('x.yml', '    uses: $/.github/workflows/none.yml\n').length, 1);
     assert.equal(problems('x.yml', '      - uses: actions/checkout@v7\n').length, 1);
-    assert.deepEqual(problems('x.yml', '    uses: $/.github/workflows/ci.yml\n'), []);
+    assert.deepEqual(problems('x.yml', '    uses: $/.github/workflows/pipeline.yml\n'), []);
     assert.ok(!callable('on:\n  push:\n\njobs:\n  workflow_call:\n'));
   });
 });

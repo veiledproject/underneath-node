@@ -1,16 +1,26 @@
-# Runs every check of the package, and its tests on every platform it ships
-# for: natively on each system and architecture GitHub runs, with musl in
-# Alpine, and on armv7, ppc64le and s390x under QEMU. Nothing here reaches
-# the Tor network; the tests cover the package's own surface.
+# Builds the addon for every platform the package ships for, once each, as
+# the release builds it, and runs every check and the tests of those very
+# builds (see pipeline.yml): natively on each system and architecture
+# GitHub runs, with musl in Alpine, and on armv7, ppc64le and s390x under
+# QEMU. Nothing here reaches the Tor network. A release publishes the packs
+# that this workflow's run on main built and tested for the tagged commit.
 name: ci
 
 on:
   push:
     branches: ['**']
   pull_request:
+  # Every week, so that a change of a runner, a toolchain or an image shows
+  # without a commit.
+  schedule:
+    - cron: '23 3 * * 1'
   workflow_dispatch:
-  # The release runs it on the tagged commit.
-  workflow_call:
+    inputs:
+      kind:
+        description: commit runs everything; build builds and packs alone
+        type: choice
+        options: [commit, build]
+        default: commit
 
 permissions:
   contents: read # to check out the repository
@@ -25,155 +35,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Every check, on the newest Node.js: format, lint, both typechecks, the
-  # build, the tests, the reference, the package as npm receives it, and
-  # the addon's own Rust checks.
-  check:
-    name: check
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
-        with:
-          tool: cargo-deny
-      - run: npm ci
-      - run: npm run build:native
-      - run: npm run link:native
-      - run: npm run check
-      - run: npm run test:locked
-      # The tests again where the machine has loopback alone, so one that
-      # would start the Tor client or reach any other host fails.
-      - name: The tests with no network
-        run: ci/offline.sh npm test
-      - name: The addon's Rust checks
-        working-directory: native
-        run: |
-          cargo fmt --check
-          cargo clippy --release --locked -- --deny warnings
-          cargo deny check
-          cargo test --locked
-      # Every Rust file written for the addon, its build script included;
-      # the word in a comment is not code. What napi-rs's macros generate is
-      # not in these files.
-      - name: No unsafe code of our own in the addon
-        shell: bash
-        run: |
-          if grep -rnE --include='*.rs' '^[^/]*\bunsafe\b' native/src native/build.rs; then
-            echo "the addon holds unsafe code of its own" >&2
-            exit 1
-          fi
-      # The type tests against the declarations of Node.js 24 and 26 as
-      # well, which users may have installed. Last, since npm install
-      # removes the addon that link:native put in place. The lockfile holds
-      # the types of Node.js 22 alone, so these two come from outside it.
-      - name: The type tests with the types of Node.js 24 and 26
-        run: | # zizmor: ignore[adhoc-packages]
-          npm install --no-save @types/node@24
-          npm run typecheck:types
-          npm install --no-save @types/node@26
-          npm run typecheck:types
-
-  # The addon built and the tests run on each system and architecture, on
-  # every supported line of Node.js. The lock needs Node.js 25 or later.
-  native:
-    name: native (${{ matrix.runner }}, Node.js ${{ matrix.node }})
-    strategy:
-      fail-fast: false
-      matrix:
-        runner:
-          - ubuntu-26.04
-          - ubuntu-26.04-arm
-          - macos-26
-          - macos-26-intel
-          - windows-2025
-          - windows-11-arm
-        node: [22, 24, 26]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ matrix.node }}
-      - run: npm ci
-      - run: npm run build:native
-      - run: npm run link:native
-      - run: npm test
-      - if: matrix.node >= 25
-        run: npm run test:locked
-
-  # The oldest Node.js the package supports, exactly: the tests run on it,
-  # and the package as npm packs it installs there with every engine range
-  # enforced, so a dependency that needs a later Node.js fails here.
-  floor:
-    name: floor (Node.js 22.19.0)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22.19.0
-      - run: npm ci
-      - run: npm run build:native
-      - run: npm run link:native
-      - run: npm test
-      - run: npm run build
-      # Installs the package as a user would, from its tarball and with no
-      # lockfile, on the oldest Node.js it supports.
-      - name: The package installs with engines enforced
-        shell: bash
-        run: | # zizmor: ignore[adhoc-packages]
-          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
-          mkdir "$RUNNER_TEMP/consumer"
-          cd "$RUNNER_TEMP/consumer"
-          npm init --yes > /dev/null
-          npm install --engine-strict --omit=optional --ignore-scripts "$RUNNER_TEMP"/underneath-*.tgz
-
-  # The addon and the tests on Linux with musl, in Alpine.
-  musl:
-    name: musl (${{ matrix.runner }})
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-26.04, ubuntu-26.04-arm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: docker build --tag underneath-node-musl ci/musl
-      - run: docker run --rm --volume "$PWD:/src:ro" underneath-node-musl /src/ci/musl/run.sh
-
-  # The addon cross-built for armv7, ppc64le and s390x, and the tests run on
-  # each one's Node.js under QEMU.
-  emulated:
-    name: emulated (${{ matrix.target }})
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - armv7-unknown-linux-gnueabihf
-          - powerpc64le-unknown-linux-gnu
-          - s390x-unknown-linux-gnu
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: docker build --tag underneath-node-emulated ci/emulated
-      - run: docker run --rm --volume "$PWD:/src:ro" underneath-node-emulated /src/ci/emulated/run.sh "$TARGET"
-        env:
-          TARGET: ${{ matrix.target }}
+  pipeline:
+    name: Build and test
+    permissions:
+      contents: read # to check out the repository
+    uses: $/.github/workflows/pipeline.yml
+    with:
+      kind: ${{ inputs.kind || 'commit' }}

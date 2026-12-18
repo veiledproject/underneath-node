@@ -1,9 +1,11 @@
 # Releases Underneath for Node.js when a version tag such as v0.1.0 is
-# pushed: checks the tag, runs every check and the traced proof on the
-# tagged commit, builds the addon for every platform, packs and checks every
-# package, publishes each platform package and then `underneath` to npm,
-# makes a GitHub release with the API reference, starts the rebuild of the
-# site, underneath.dev, and checks that npm serves what it published.
+# pushed: checks the tag, takes the packs that main's run of the tagged
+# commit built and tested (or, when those have expired, builds and tests
+# them once with `pipeline.yml`), checks them against the tag, runs the
+# traced proof on them, publishes each platform package and then
+# `underneath` to npm, makes a GitHub release with the API reference,
+# starts the rebuild of the site, underneath.dev, and checks that npm
+# serves what it published. Nothing is built twice.
 #
 # Publishing runs in the `release` environment, which only `v*` tags may
 # deploy to and the owner approves. It holds no token: npm trusts this
@@ -48,30 +50,120 @@ jobs:
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - run: node scripts/release-check.ts "$GITHUB_REF_NAME"
 
-  ci:
-    name: CI
+  # The packs to publish are those main's run of this commit built and
+  # tested: a release builds nothing again. When that run's artifacts have
+  # expired, or there is none, `pipeline` builds and tests them once here.
+  find:
+    name: Find main's tested packs
     needs: gate
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read # to find main's run of this commit and its artifacts
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success&per_page=10" \
+            --jq '.workflow_runs[0].id // empty')
+          if [ -n "$run" ]; then
+            kept=$(gh api "repos/$REPO/actions/runs/$run/artifacts?name=packs" \
+              --jq '[.artifacts[] | select(.expired == false)] | length')
+            if [ "$kept" = 0 ]; then
+              echo "main's run $run of this commit has no packs left"
+              run=
+            fi
+          fi
+          if [ -n "$run" ]; then
+            echo "promoting the packs of main's run $run"
+          else
+            echo "no tested packs of this commit: building them in this run"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  pipeline:
+    name: Build and test
+    needs: find
+    if: needs.find.outputs.run == ''
     permissions:
       contents: read # to check out the repository
-    uses: $/.github/workflows/ci.yml
+    uses: $/.github/workflows/pipeline.yml
+    with:
+      kind: release
 
-  # Programs that use the package as npm installs it reach nothing outside
-  # Tor, traced on the live network.
+  # The packs, from main's run or this one, checked against the tag, with
+  # the notes and the title of the release, as one artifact of this run:
+  # the files `publish` publishes.
+  promote:
+    name: Promote the packs
+    needs: [gate, find, pipeline]
+    if: ${{ !cancelled() && needs.find.result == 'success' && (needs.pipeline.result == 'success' || needs.pipeline.result == 'skipped') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # to check out the tagged commit
+      actions: read # to download the packs of main's run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # No cache in a release: one poisoned by a branch would reach npm.
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.find.outputs.run != ''
+        with:
+          name: packs
+          path: packs
+          run-id: ${{ needs.find.outputs.run }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.find.outputs.run == ''
+        with:
+          name: packs
+          path: packs
+      # Every pack is of this version, the root package names every platform
+      # package at exactly this version, and each of them is here.
+      - name: The packs are this release's
+        run: node scripts/release-check.ts --packs "$GITHUB_REF_NAME" packs
+      - name: The release's notes and title
+        env:
+          BUILT_IN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.find.outputs.run != '' && needs.find.outputs.run || github.run_id }}
+        run: |
+          node scripts/release-notes.ts "$GITHUB_REF_NAME" > notes.md
+          # The release's title names the core it ships, as the changelog does.
+          node scripts/release-notes.ts --title "$GITHUB_REF_NAME" > title.txt
+          {
+            echo
+            echo "The packages were built and tested in $BUILT_IN."
+          } >> notes.md
+          (cd packs && sha256sum ./*.tgz)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-packs
+          path: |
+            packs/*.tgz
+            notes.md
+            title.txt
+          if-no-files-found: error
+
+  # Programs that use the package, as npm installs these very packs, reach
+  # nothing outside Tor, traced on the live network.
   proof:
     name: Proof
-    needs: gate
+    needs: promote
     permissions:
       contents: read # to check out the repository
     uses: $/.github/workflows/proof.yml
-
-  # The addon for every platform, built as `build.yml` builds it on main
-  # and every week, so that a release builds what has already been built.
-  build:
-    name: Build
-    needs: gate
-    permissions:
-      contents: read # to check out the repository
-    uses: $/.github/workflows/build.yml
+    with:
+      packs: release-packs
 
   # The API reference of this version, as the site will serve it at
   # /node/api/<version>/, attached to the GitHub release.
@@ -100,77 +192,10 @@ jobs:
           path: underneath-node-api-docs-*.tar.gz
           if-no-files-found: error
 
-  # Every package as npm will receive it, packed and checked before anything
-  # is published, with no power to publish: the build and the tools run
-  # here, and the job that publishes runs none of them.
-  pack:
-    name: Pack
-    needs: [gate, build]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    permissions:
-      contents: read # to check out the tagged commit
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          # No cache in a release: one poisoned by a branch would reach npm.
-          package-manager-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: addon-*
-          path: artifacts
-          merge-multiple: true
-      - run: npm ci
-      # Every addon names only libraries that every machine of its
-      # platform has, none that only the runner that built it had.
-      - name: Every addon needs only the system's libraries
-        run: node scripts/linked.ts artifacts/*.node
-      # Each addon into its platform's folder, with the licence and the
-      # licences of every crate the addon is built from.
-      - name: Put each addon in its package
-        shell: bash
-        run: |
-          for folder in npm/*/; do
-            file=$(node -p "require('./${folder}package.json').main")
-            cp "artifacts/$file" "$folder" || { echo "no $file was built" >&2; exit 1; }
-            cp LICENSE "$folder"
-            node scripts/licences.ts "$(basename "$folder")" "${folder}THIRD-PARTY-LICENCES.md"
-          done
-      - run: npm run build
-      # The platform packages, published first, as the root's optional
-      # dependencies at exactly this version; then the manifest that is
-      # published is checked again.
-      - run: npm run add-platforms
-      - run: node scripts/release-check.ts --final "$GITHUB_REF_NAME"
-      - name: Pack every package
-        shell: bash
-        run: |
-          mkdir packs
-          for folder in npm/*/; do
-            (cd "$folder" && npm pack --ignore-scripts --pack-destination ../../packs)
-          done
-          npm pack --ignore-scripts --pack-destination packs
-          ls -l packs
-      - run: node scripts/release-notes.ts "$GITHUB_REF_NAME" > notes.md
-      # The release's title names the core it ships, as the changelog does.
-      - run: node scripts/release-notes.ts --title "$GITHUB_REF_NAME" > title.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: packs
-          path: |
-            packs/*.tgz
-            notes.md
-            title.txt
-          if-no-files-found: error
-
-  # Publishes what `pack` made, and runs nothing of the repository's.
+  # Publishes what `promote` handed on, and runs nothing of the repository's.
   publish:
     name: Publish to npm
-    needs: [gate, ci, proof, pack, reference]
+    needs: [gate, promote, proof, reference]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: release
@@ -184,7 +209,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: packs
+          name: release-packs
       # The platform packages first, so the root's optional dependencies
       # resolve the moment it is published. A package already on npm at
       # this version, from a run that failed part way, is skipped if it is
@@ -229,7 +254,7 @@ jobs:
           name: reference
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: packs
+          name: release-packs
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

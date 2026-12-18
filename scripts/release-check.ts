@@ -7,14 +7,16 @@
 //
 //     node scripts/release-check.ts vX.Y.Z
 //     node scripts/release-check.ts --final vX.Y.Z   # the manifest as published
+//     node scripts/release-check.ts --packs vX.Y.Z <folder>   # the packs a release publishes
 
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { packageFor } from '../src/binding.ts';
 
-interface Manifest {
+export interface Manifest {
   name: string;
   version: string;
   main?: string;
@@ -195,6 +197,64 @@ export function changelogProblems(changelog: string, version: string, core: stri
   return problems;
 }
 
+/**
+ * Returns what keeps the packs in `folder` from being released as `tag`:
+ * each is of the tag's version; one is the root package, which names
+ * platform packages as its optional dependencies at exactly that
+ * version; and the others are those platform packages, each once, and
+ * nothing else.
+ */
+export function packsProblems(
+  tag: string,
+  folder: string,
+  manifestOf: (pack: string) => Manifest = packedManifest,
+): string[] {
+  const version = tag.replace(/^v/, '');
+  const problems: string[] = [];
+  const packs = readdirSync(folder).filter((name) => name.endsWith('.tgz'));
+  const manifests = packs.map((name) => ({ name, manifest: manifestOf(join(folder, name)) }));
+  for (const { name, manifest } of manifests) {
+    if (manifest.version !== version) {
+      problems.push(`${name} is version ${manifest.version}, not ${version}`);
+    }
+  }
+  const roots = manifests.filter(({ manifest }) => manifest.name === 'underneath');
+  if (roots.length !== 1) {
+    problems.push(`${String(roots.length)} packs of underneath, where one is needed`);
+    return problems;
+  }
+  const optional = roots[0]?.manifest.optionalDependencies ?? {};
+  const platforms = manifests.filter(({ manifest }) => manifest.name !== 'underneath');
+  const packed = new Set(platforms.map(({ manifest }) => manifest.name));
+  for (const [name, wanted] of Object.entries(optional)) {
+    if (wanted !== version) {
+      problems.push(`underneath requires ${name}@${wanted}, not ${version}`);
+    }
+    if (!packed.has(name)) {
+      problems.push(`no pack of ${name}`);
+    }
+  }
+  if (Object.keys(optional).length === 0) {
+    problems.push('underneath names no platform package');
+  }
+  for (const { name, manifest } of platforms) {
+    if (!(manifest.name in optional)) {
+      problems.push(`${name} is no platform package underneath names`);
+    }
+  }
+  if (packed.size !== platforms.length) {
+    problems.push('a platform package is packed twice');
+  }
+  return problems;
+}
+
+/** The manifest inside a pack. */
+function packedManifest(pack: string): Manifest {
+  return JSON.parse(
+    execFileSync('tar', ['-xOzf', pack, 'package/package.json'], { encoding: 'utf8' }),
+  ) as Manifest;
+}
+
 /** Whether a year, month and day name a day of the calendar. */
 function realDate(year: number, month: number, day: number): boolean {
   const date = new Date(Date.UTC(year, month - 1, day));
@@ -205,9 +265,13 @@ function realDate(year: number, month: number, day: number): boolean {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = join(import.meta.dirname, '..');
-  const final = process.argv[2] === '--final';
-  const tag = process.argv[final ? 3 : 2] ?? '';
-  const problems = [...tagProblems(root, tag), ...manifestProblems(root, final)];
+  const mode = process.argv[2];
+  const final = mode === '--final';
+  const packs = mode === '--packs';
+  const tag = process.argv[final || packs ? 3 : 2] ?? '';
+  const problems = packs
+    ? [...tagProblems(root, tag), ...packsProblems(tag, process.argv[4] ?? '')]
+    : [...tagProblems(root, tag), ...manifestProblems(root, final)];
   if (problems.length > 0) {
     console.error(`The tag cannot be released:\n  ${problems.join('\n  ')}`);
     process.exitCode = 1;

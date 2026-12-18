@@ -10,8 +10,13 @@ on:
   schedule:
     - cron: '41 3 * * *'
   workflow_dispatch:
-  # The release runs it on the tagged commit.
+  # The release runs it on the tagged commit, with the packs it publishes.
   workflow_call:
+    inputs:
+      packs:
+        description: the name of an artifact of this run holding the packs to install, rather than build
+        type: string
+        default: ''
 
 permissions:
   contents: read # to check out the repository
@@ -39,4 +44,12 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
+      # A release's packs, installed as they are published.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.packs != ''
+        with:
+          name: ${{ inputs.packs }}
+          path: ${{ runner.temp }}/packs
       - run: npm run proof
+        env:
+          UNDERNEATH_PROOF_PACKS: ${{ inputs.packs != '' && format('{0}/packs', runner.temp) || '' }}

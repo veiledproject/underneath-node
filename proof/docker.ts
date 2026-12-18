@@ -25,6 +25,9 @@ function docker(args: string[]): boolean {
 }
 
 const only = process.argv[2];
+// An empty value, as the workflow passes when it has no packs, is none.
+const given = process.env['UNDERNEATH_PROOF_PACKS'];
+const packs = given === undefined || given === '' ? undefined : given;
 // A name that matches no scenario fails before anything starts.
 chosen(only);
 const proved =
@@ -45,6 +48,8 @@ const proved =
     'underneath-node-proof-npm:/root/.npm',
     '--env',
     'CARGO_TARGET_DIR=/target',
+    // The packs of a release, installed as published rather than built.
+    ...(packs === undefined ? [] : ['--volume', `${packs}:/packs:ro`]),
     IMAGE,
     '/src/proof/container.sh',
     ...(only === undefined ? [] : [only]),

@@ -116,6 +116,7 @@
     "package:check": "publint --strict && attw --pack . --profile esm-only",
     "unused": "knip",
     "check": "npm run format:check && npm run build && npm run lint && npm run typecheck && npm run typecheck:next && npm run typecheck:types && npm run api:check && npm run coverage && npm test && npm run doctest && npm run docs && npm run package:check && npm run unused",
+    "check:static": "npm run format:check && npm run build && npm run lint && npm run typecheck && npm run typecheck:next && npm run typecheck:types && npm run api:check && npm run coverage && npm run doctest && npm run docs && npm run package:check && npm run unused",
     "docs": "node scripts/reference.ts front && typedoc && node scripts/reference.ts check",
     "doctest": "node scripts/doctest.ts",
     "api": "node scripts/api-report.ts",

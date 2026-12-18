@@ -1,6 +1,9 @@
 #!/bin/sh
 # Builds the addon for one emulated target and runs the package's tests on
-# that target's Node.js under QEMU. The test runner runs in one process,
+# that target's Node.js under QEMU. With PACK, the path of a platform
+# package's tarball, and PLATFORM, its platform, the tests are of that
+# pack instead, and nothing is
+# built. The test runner runs in one process,
 # since a child process it started would not run under QEMU.
 set -eu
 target=$1
@@ -15,11 +18,18 @@ mkdir -p /work
 tar -C /src --exclude=./node_modules --exclude=./dist --exclude=./native/target -cf - . | tar -C /work -xf -
 cd /work
 npm ci --ignore-scripts
-npx napi build --manifest-path native/Cargo.toml --platform --release --target "$target" \
-  --output-dir dist/native --no-js --dts ../../native/target/napi.d.ts
 run() { "$qemu" -L "$root" "$node" "$@"; }
 run --version
-run scripts/link-native.ts
+if [ -n "${PACK:-}" ]; then
+  # The platform package as built and packed, installed where npm
+  # installs it: the tests are of that pack.
+  mkdir -p "node_modules/@veiledproject/underneath-$PLATFORM"
+  tar -xzf "$PACK" -C "node_modules/@veiledproject/underneath-$PLATFORM" --strip-components 1
+else
+  npx napi build --manifest-path native/Cargo.toml --platform --release --target "$target" \
+    --output-dir dist/native --no-js --dts ../../native/target/napi.d.ts
+  run scripts/link-native.ts
+fi
 # Node.js 22 names the flag experimental; later lines do not.
 case "$(run --version)" in
   v22.*) isolation=--experimental-test-isolation=none ;;
