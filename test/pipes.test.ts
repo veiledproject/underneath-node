@@ -77,6 +77,29 @@ describe('a named pipe that admits named accounts', () => {
   });
 
   it(
+    'takes clients that connect at once, each waiting while the pipe is busy',
+    { skip: !windows, timeout: 60_000 },
+    async () => {
+      const session = testSession();
+      try {
+        const path = `\\\\.\\pipe\\underneath-busy-${String(process.pid)}`;
+        const server = await serve(session, { path });
+        // More clients than the server has instances waiting: some find
+        // every instance busy, and must wait for the next.
+        const answers = await Promise.all(
+          Array.from({ length: 32 }, async () => ask(path, session)),
+        );
+        for (const answer of answers) {
+          assert.match(answer, /^account S-1-\d+(-\d+)+$/);
+        }
+        server.close();
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
+  it(
     'admits its owner, and gives each client’s account',
     { skip: !windows, timeout: 30_000 },
     async () => {

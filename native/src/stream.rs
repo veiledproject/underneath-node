@@ -251,9 +251,23 @@ impl NativeStream {
 
     #[cfg(windows)]
     pub async fn connect_path(net: &Net, path: &str) -> napi::Result<Self> {
-        let pipe = underneath::net::windows::named_pipe::ClientOptions::new()
-            .open(net, path)
-            .map_err(|e| failure(&e))?;
+        // Every instance of a pipe is busy while its server makes the next
+        // one, so a client that comes then waits and tries again, as
+        // libuv's do for `node:net`, for as long as libuv waits.
+        const ERROR_PIPE_BUSY: i32 = 231;
+        let options = underneath::net::windows::named_pipe::ClientOptions::new();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let pipe = loop {
+            match options.open(net, path) {
+                Err(error)
+                    if error.raw_os_error() == Some(ERROR_PIPE_BUSY)
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                opened => break opened.map_err(|e| failure(&e))?,
+            }
+        };
         Ok(Self::new(Box::new(pipe), None, None))
     }
 }
