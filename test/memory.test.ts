@@ -358,17 +358,19 @@ describe('the test session’s handle', () => {
     assert.throws(() => pathExposure('\\\\server\\pipe\\a', 'win32'), /UNSUPPORTED/);
   });
 
-  it('takes a relative path as a route, matched as the file it names', async () => {
-    if (process.platform === 'win32') {
-      return;
-    }
-    await using session = new TestSession({
-      routes: { './echo.sock': (socket) => socket.resume().end('echo') },
-    });
-    const socket = connect({ path: 'echo.sock', session });
-    await once(socket, 'connect');
-    socket.destroy();
-  });
+  // On Windows a path is a named pipe's, which is never relative.
+  it(
+    'takes a relative path as a route, matched as the file it names',
+    { skip: process.platform === 'win32' },
+    async () => {
+      await using session = new TestSession({
+        routes: { './echo.sock': (socket) => socket.resume().end('echo') },
+      });
+      const socket = connect({ path: 'echo.sock', session });
+      await once(socket, 'connect');
+      socket.destroy();
+    },
+  );
 
   it('takes only a whole number of bytes before a reset', () => {
     const session = new TestSession();
