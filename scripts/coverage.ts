@@ -8,6 +8,8 @@
 // person reviewed. The check fails on:
 //
 // - an interface format it does not know;
+// - an item of the interface in a group it does not declare, or a path it
+//   gives twice;
 // - a group with no entry, or an entry for a group the core no longer has;
 // - an item of an offered or planned group with no entry: the core added it;
 // - an entry for an item the core no longer has: the core removed it;
@@ -102,6 +104,14 @@ function decisionProblem(entry: GroupEntry | ItemEntry, group: boolean): string 
   return ok ? undefined : 'says nothing';
 }
 
+/**
+ * Returns the value of `record`'s own property `key`, or `undefined`: a
+ * path such as `constructor` must not find what every object inherits.
+ */
+function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  return record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 /** Returns the ids of the core's groups that are not Rust's own. */
 function bindingGroups(published: Interface): Set<string> {
   return new Set(published.groups.filter((group) => !group.rust_only).map((group) => group.id));
@@ -109,7 +119,7 @@ function bindingGroups(published: Interface): Set<string> {
 
 /** Whether an item of `group` needs an entry: its group is offered or planned. */
 function needsEntry(coverage: Coverage, groups: Set<string>, group: string): boolean {
-  const entry = coverage.groups[group];
+  const entry = own(coverage.groups, group);
   return groups.has(group) && entry !== undefined && entry.omitted === undefined;
 }
 
@@ -119,6 +129,19 @@ export function coverageProblems(published: Interface, coverage: Coverage): stri
     return [`the interface has format ${String(published.format)}, which this check does not know`];
   }
   const problems: string[] = [];
+  const declared = new Set(published.groups.map((group) => group.id));
+  const seen = new Set<string>();
+  for (const item of published.items) {
+    if (!declared.has(item.group)) {
+      problems.push(
+        `the interface puts ${item.path} in ${item.group}, a group it does not declare`,
+      );
+    }
+    if (seen.has(item.path)) {
+      problems.push(`the interface gives the item ${item.path} more than once`);
+    }
+    seen.add(item.path);
+  }
   if (coverage.format !== 1) {
     problems.push(
       `api/coverage.json has format ${String(coverage.format)}, which this check does not know`,
@@ -126,7 +149,7 @@ export function coverageProblems(published: Interface, coverage: Coverage): stri
   }
   const groups = bindingGroups(published);
   for (const id of groups) {
-    const entry = coverage.groups[id];
+    const entry = own(coverage.groups, id);
     if (entry === undefined) {
       problems.push(`the core's group ${id} has no entry in api/coverage.json`);
       continue;
@@ -147,7 +170,7 @@ export function coverageProblems(published: Interface, coverage: Coverage): stri
   const entries = coverage.items ?? {};
   const items = new Map(published.items.map((item) => [item.path, item]));
   for (const item of published.items) {
-    if (needsEntry(coverage, groups, item.group) && entries[item.path] === undefined) {
+    if (needsEntry(coverage, groups, item.group) && own(entries, item.path) === undefined) {
       problems.push(
         `the core added ${item.path}, in ${item.group}: it has no entry in api/coverage.json`,
       );
@@ -159,7 +182,7 @@ export function coverageProblems(published: Interface, coverage: Coverage): stri
       problems.push(`the core removed ${path}: api/coverage.json still has an entry for it`);
       continue;
     }
-    if (groups.has(item.group) && coverage.groups[item.group] === undefined) {
+    if (groups.has(item.group) && own(coverage.groups, item.group) === undefined) {
       // The group's own entry is missing, which is reported above.
       continue;
     }
@@ -226,7 +249,7 @@ export function accept(published: Interface, coverage: Coverage, paths: string[]
   const refused: string[] = [];
   for (const path of paths) {
     const item = items.get(path);
-    const entry = entries[path];
+    const entry = own(entries, path);
     if (item === undefined) {
       refused.push(`the core has no item ${path}`);
     } else if (!needsEntry(coverage, groups, item.group)) {

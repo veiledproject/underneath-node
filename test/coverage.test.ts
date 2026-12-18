@@ -123,6 +123,31 @@ describe('the coverage check', () => {
     assert.match(only(coverageProblems(published(), listed)), /needs no entry/);
   });
 
+  it('finds no entry for an item named as a member every object inherits', () => {
+    for (const path of ['constructor', 'toString', '__proto__']) {
+      const added = published();
+      added.items.push({ path, group: 'session', digest: '0000000000000008' });
+      assert.match(
+        only(coverageProblems(added, coverage())),
+        new RegExp(`core added ${path}`),
+        path,
+      );
+      assert.throws(() => accept(added, coverage(), [path]), /has no entry/, path);
+    }
+    const group = published();
+    group.groups.push({ id: 'constructor', rust_only: false });
+    assert.match(only(coverageProblems(group, coverage())), /group constructor has no entry/);
+  });
+
+  it('fails on an item in a group the interface does not declare, or given twice', () => {
+    const undeclared = published();
+    undeclared.items.push({ path: 'Quic', group: 'quic', digest: '0000000000000008' });
+    assert.match(only(coverageProblems(undeclared, coverage())), /Quic in quic, a group it does/);
+    const twice = published();
+    twice.items.push({ path: 'Session::close', group: 'session', digest: '0000000000000002' });
+    assert.match(only(coverageProblems(twice, coverage())), /Session::close more than once/);
+  });
+
   it('fails on an entry for an item the core removes', () => {
     const removed = published();
     removed.items = removed.items.filter((item) => item.path !== 'Session::stop');
