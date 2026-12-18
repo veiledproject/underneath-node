@@ -107,8 +107,14 @@ async function runChild(args: string[]): Promise<ChildRun> {
         encoding: 'utf8',
         timeout: 15_000,
       });
-      const graph = sample.stdout.indexOf('Call graph:');
-      sampled = `\n${(graph < 0 ? sample.stdout + sample.stderr : sample.stdout.slice(graph)).split('\n').slice(0, 120).join('\n')}`;
+      // The functions most often at the top of the stack say where the
+      // time goes; the call graph's first lines say how it got there.
+      const text = sample.stdout + sample.stderr;
+      const graph = text.indexOf('Call graph:');
+      const top = text.indexOf('Sort by top of stack');
+      sampled =
+        `\n${text.slice(Math.max(graph, 0)).split('\n').slice(0, 30).join('\n')}` +
+        `\n${top < 0 ? '' : text.slice(top).split('\n').slice(0, 40).join('\n')}`;
     }
     child.kill('SIGKILL');
   }, 10_000);
@@ -826,10 +832,13 @@ describe('underneath/dgram', () => {
           // it came. The package is imported after the first stage.
           const script = `
           import { writeSync } from 'node:fs';
-          const stage = (name) => writeSync(2, name + ' ');
+          const began = performance.now();
+          const stage = (name) => writeSync(2, name + '@' + Math.round(performance.now() - began) + ' ');
           stage('started');
           const { createSocket } = await import(${JSON.stringify(dgramPath)});
+          stage('dgram');
           const { Session } = await import(${JSON.stringify(indexPath)});
+          stage('index');
           const { TestSession } = await import(${JSON.stringify(testingPath)});
           stage('imported');
           const session = ${
