@@ -1896,8 +1896,8 @@
       "digest": "83b642ae9d9b24c6"
     },
     "net::windows::named_pipe::ServerOptions::admit": {
-      "offered": "listen({ path, admit })",
-      "digest": "8b3896a1a1af11c5"
+      "offered": "listen({ path, admit }), whose documentation gives the trust rule: an admitted account can make instances of the pipe",
+      "digest": "8b3bfca1a1b1f4ee"
     },
     "net::windows::named_pipe::ServerOptions::create": {
       "offered": "server.listen(path) with a pipe's name",

@@ -848,8 +848,10 @@ export interface ListenOptions {
    * named, only they, the pipe's owner (the account the process runs as)
    * and the system may open it, and no one logged on over the network; a
    * client of another account that connects is disconnected before
-   * `'connection'`. An admitted account may read and write, but cannot
-   * make instances of the pipe, so it cannot take the pipe's name.
+   * `'connection'`. An admitted account may read and write, and so, since
+   * Windows grants both with one right, it may also make instances of the
+   * pipe: a client may then connect to its instance in place of the
+   * server's. Admit only accounts trusted as the server is.
    * Accounts are named by SID alone, never by name: finding a domain
    * account by its name can ask a domain controller over the network,
    * outside Tor. `whoami /user` prints a user's SID. Default: the

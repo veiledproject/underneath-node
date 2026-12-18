@@ -122,8 +122,11 @@ process runs as) and the system may then open the pipe, and no one
 logged on over the network; a client of another account is disconnected
 before `'connection'`, and the server goes on accepting. Any other failure
 to accept a client comes as the server's `'error'`, and the server goes
-on accepting too. An admitted account cannot make instances of the
-pipe, so it cannot take the pipe's name. Accounts are named by SID
+on accepting too. An admitted account may read and write, and Windows
+grants writing to a pipe with the right to make instances of it: an
+admitted account can make an instance of the pipe, and a client may
+connect to it in place of the server. Admit only accounts trusted as the
+server is. Accounts are named by SID
 alone, never by name: finding a domain account by its name can ask a
 domain controller over the network, outside Tor. A socket the server
 accepts on a pipe gives its client's SID as `socket.clientAccount`, or

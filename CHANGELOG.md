@@ -9,10 +9,10 @@ with the version of Underneath the release is built on.
 
 ## [0.2.0] - Unreleased
 
-Built on Underneath 0.2.0.
+Built on Underneath 0.2.1.
 
 The package has no dependencies of its own: `Dispatcher` and `fetch` no
-longer use undici. It takes what Underneath 0.2.0 adds.
+longer use undici. It takes what Underneath 0.2.0 and 0.2.1 add.
 
 ### Added
 
@@ -30,7 +30,9 @@ longer use undici. It takes what Underneath 0.2.0 adds.
   of 16.
 - On Windows, `listen({ path, admit })`: a named pipe that only the
   accounts named by their SIDs, its owner and the system may open, and
-  `socket.clientAccount`, the SID of a pipe's client.
+  `socket.clientAccount`, the SID of a pipe's client. An admitted account
+  can also make instances of the pipe, as Windows grants it with writing:
+  admit only accounts trusted as the server is.
 - The types of the dispatcher's calls and handlers, `BodyReadable`,
   `DispatchController` and `DispatcherLike`, from the package's root.
 - `fetch` takes any dispatcher, undici's `MockAgent` among them, in its
