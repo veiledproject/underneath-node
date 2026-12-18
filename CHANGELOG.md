@@ -25,8 +25,9 @@ longer use undici. It takes what Underneath 0.2.0 adds.
 - `net.connect({ host, port, beside })`: a connection on the circuit of
   another connection through Tor, which leaves through the same exit
   relay, for protocols such as FTP's passive mode.
-- `listen({ onion: { clientPadding } })`: the least number of clients
-  an address's descriptor lists.
+- `listen({ onion: { clientPadding } })`: the number of entries an
+  address's descriptor lists at least, in place of the rounding to a
+  multiple of 16.
 - On Windows, `listen({ path, admit })`: a named pipe that only the
   accounts named by their SIDs, its owner and the system may open, and
   `socket.clientAccount`, the SID of a pipe's client.
@@ -44,12 +45,14 @@ longer use undici. It takes what Underneath 0.2.0 adds.
 - The session's `'ready'` event gives `{ fromKeptState, took }`: whether
   the session started from what it kept from its last run, and how long
   the start took, in milliseconds. A listener that takes no arguments is
-  unaffected.
+  unaffected. `TestSession.trigger('ready')` takes the event too:
+  `trigger('ready', { fromKeptState: false, took: 0 })`.
 - An onion address that admits named clients pads the entries of its
-  descriptor to the next multiple of 16, so the descriptor does not show
-  how many clients it admits.
-- A connection by name through a scope of `family` goes to an exit relay
-  that reaches that family, and asks it for that family alone.
+  descriptor to the next multiple of 16, so the descriptor shows only
+  roughly how many clients it admits.
+- A connection through a scope of `family`, by a name that the exit relay
+  looks up, goes to an exit relay that reaches that family, and asks it
+  for that family alone.
 - The session holds at most 64 addresses a name and 4096 names, 1024
   client keys and 1024 onion keys; more fail with
   `ERR_UNDERNEATH_INVALID_CONFIG`. A scope's `exit.ports` takes at most
@@ -70,8 +73,9 @@ longer use undici. It takes what Underneath 0.2.0 adds.
 - The addons for macOS, for x64 Linux with glibc, and for Windows loaded
   only where the machine had a library that the machine that built them
   had: Homebrew's liblzma on macOS, liblzma 5.4 or later on Linux, and
-  the Visual C++ runtime on Windows. Each addon now carries liblzma and
-  the C runtime itself, and needs only the system's own libraries.
+  the Visual C++ runtime on Windows. Each addon now carries liblzma
+  itself, the Windows addons link Microsoft's C runtime statically, and
+  each needs only the system's own libraries.
 - A request over a kept HTTP/1.1 connection, through `underneath/http`,
   `underneath/https` or `fetch`, could wait forever for its response.
   The socket completed the empty write with which Node's HTTP client ends

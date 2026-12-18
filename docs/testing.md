@@ -195,8 +195,10 @@ take that many milliseconds before `'ready'`, and `{ fails: true }` makes
 
 A test session emits `'starting'` and `'ready'` when something first
 needs Tor, as a real one does, and so does the scope whose call started
-it. `trigger(event, ...args)` makes it emit
-any other event of a session, on a later turn of the event loop:
+it. `trigger(event, ...args)` makes it emit any event of a session, with
+the arguments a session gives it, such as
+`trigger('ready', { fromKeptState: false, took: 0 })`, on a later turn of
+the event loop:
 
 ```ts
 import assert from 'node:assert/strict';
