@@ -7,6 +7,43 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.0] - Unreleased
+
+Built on Underneath 0.1.2.
+
+The package has no dependencies of its own: `Dispatcher` and `fetch` no
+longer use undici.
+
+### Changed
+
+- `Dispatcher` is a dispatcher of the package's own, no longer an
+  instance of undici's `Agent`, nor declared as one. It takes the same
+  options under the same names and defaults, offers the same calls
+  (`dispatch`, `request`, `stream`, `pipeline`, `upgrade`, `connect`,
+  `compose`, `close`, `destroy`), the same events and `stats`, and fails
+  with the same error codes. Code that checks `instanceof Agent` against
+  undici, or types the dispatcher as undici's `Agent`, needs a change.
+- Node's own `fetch` on Node.js 22 and 24 gets HTTP/2 through the
+  dispatcher, where the server's TLS chooses it, as on Node.js 26.
+
+### Added
+
+- The types of the dispatcher's calls and handlers, `BodyReadable`,
+  `DispatchController` and `DispatcherLike`, from the package's root.
+- `fetch` takes any dispatcher, undici's `MockAgent` among them, in its
+  types as at run time.
+- The guide's page on hardening an application, and
+  `examples/hardened.ts`.
+
+### Fixed
+
+- A TLS connection could lose the end of what it was sending when the
+  other end had already ended its side: a server's last answer, or a
+  client's, arrived empty. The connection under TLS now waits for TLS to
+  end it.
+- A server's TLS connection whose handshake failed kept the connection
+  under it open.
+
 ## [0.1.0] - 2026-12-17
 
 Built on Underneath 0.1.2.
@@ -76,4 +113,5 @@ The first release.
   included, with nothing to compile.
 - Node.js 22.19 or later on the 22 line, or 24 or later; the lock needs Node.js 25 or later.
 
+[0.2.0]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.0
 [0.1.0]: https://github.com/veiledproject/underneath-node/releases/tag/v0.1.0
