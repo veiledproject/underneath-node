@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { describe, it } from 'node:test';
 
 import { onion, type Session } from '../src/index.ts';
-import { connect, createServer, type Socket } from '../src/net.ts';
+import { connect, createServer, Socket } from '../src/net.ts';
 import { TestSession } from '../src/testing.ts';
 import { echoServer, readAll, testSession } from './support.ts';
 
@@ -134,6 +134,56 @@ describe('a connection beside another', () => {
     control.destroy();
   });
 
+  it('opens no session beside a socket accepted or never connected', async () => {
+    // The tests' default session throws as it opens.
+    await using session = new TestSession();
+    const server = createServer({ session });
+    const accepted = once(server, 'connection') as Promise<[Socket]>;
+    server.listen({ port: 0, host: '127.0.0.1' });
+    await once(server, 'listening');
+    const { port } = server.address() as { port: number };
+    const client = connect({ host: '127.0.0.1', port, session });
+    const [far] = await accepted;
+    assert.equal(
+      await codeOf(connect({ host: '198.51.100.7', port: 80, beside: far })),
+      'ERR_UNDERNEATH_UNSUPPORTED',
+    );
+    assert.equal(
+      await codeOf(connect({ host: '198.51.100.7', port: 80, beside: new Socket() })),
+      'ENOTCONN',
+    );
+    client.destroy();
+    far.destroy();
+    server.close();
+  });
+
+  it('leaves nothing on a socket whose call throws', async () => {
+    await using session = new TestSession({
+      routes: { 'example.com:80': (socket: Socket) => socket.resume().end('again') },
+    });
+    const first = connect({ host: 'example.com', port: 80, session });
+    await once(first, 'connect');
+    const socket = new Socket();
+    const aborting = new AbortController();
+    let called = false;
+    assert.throws(
+      () =>
+        socket.connect(
+          { host: 'example.com', port: 80, beside: first, signal: aborting.signal },
+          () => {
+            called = true;
+          },
+        ),
+      { code: 'ERR_INVALID_ARG_VALUE' },
+    );
+    assert.equal(socket.listenerCount('connect'), 0);
+    socket.connect({ host: 'example.com', port: 80, session });
+    aborting.abort();
+    assert.equal(await readAll(socket), 'again');
+    assert.equal(called, false);
+    first.destroy();
+  });
+
   it('takes an IP address and a socket', async () => {
     await using session = new TestSession();
     const first = connect({ host: 'example.com', port: 80, session });
@@ -143,6 +193,10 @@ describe('a connection beside another', () => {
     });
     assert.throws(() => connect({ host: '198.51.100.7', port: 80, beside: {} as never }), {
       code: 'ERR_INVALID_ARG_TYPE',
+    });
+    // An address with a zone, which the addon does not read as one.
+    assert.throws(() => connect({ host: 'fe80::1%en0', port: 80, beside: first }), {
+      code: 'ERR_INVALID_ARG_VALUE',
     });
     first.destroy();
   });

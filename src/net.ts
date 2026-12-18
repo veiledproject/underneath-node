@@ -261,22 +261,9 @@ export class Socket extends Duplex {
     if (this.destroyed) {
       throw codedError('ERR_SOCKET_CLOSED', 'Socket is closed');
     }
-    if (listener !== undefined) {
-      this.once('connect', listener);
-    }
-    if (options.session !== undefined) {
-      this.#session = options.session;
-    }
-    if (options.timeout !== undefined) {
-      this.setTimeout(options.timeout);
-    }
-    if (options.signal !== undefined) {
-      if (options.signal.aborted) {
-        this.#watch(options.signal);
-        return this;
-      }
-      this.#watch(options.signal);
-    }
+    // Everything that can throw is checked before the socket takes the
+    // call's listener, signal, timeout or session, so a call that throws
+    // leaves nothing behind on a socket that connects again.
     // A port that is not one throws at once, as it does in `node:net`.
     const port = 'path' in options ? undefined : portOf(options.port, 'options.port');
     const host: unknown = 'path' in options ? undefined : options.host;
@@ -291,18 +278,36 @@ export class Socket extends Duplex {
       if (!(beside instanceof Socket)) {
         throw invalidArgType('options.beside', 'an instance of Socket', beside);
       }
-      if (typeof host !== 'string' || isIP(host) === 0) {
+      // An address as the addon reads one: with no zone, which a
+      // connection through Tor cannot have.
+      if (typeof host !== 'string' || isIP(host) === 0 || host.includes('%')) {
         throw invalidArgValue('options.host', host, 'must be an IP address with options.beside');
       }
-      this.#session = beside.#session ?? defaultSession;
+    }
+    if (options.timeout !== undefined) {
+      this.setTimeout(options.timeout);
+    }
+    if (listener !== undefined) {
+      this.once('connect', listener);
+    }
+    // A connection beside another socket is made on that socket's circuit,
+    // so of its session, whatever the options name.
+    const session = beside instanceof Socket ? beside.#session : options.session;
+    if (session !== undefined) {
+      this.#session = session;
+    }
+    if (options.signal !== undefined) {
+      this.#watch(options.signal);
+      if (options.signal.aborted) {
+        return this;
+      }
     }
     this.connecting = true;
-    const session = this.#session ?? defaultSession;
     let context: ErrorContext;
     let connecting: Promise<NativeStream>;
     try {
-      const native = nativeSession(session);
       if ('path' in options) {
+        const native = nativeSession(this.#session ?? defaultSession);
         this.#path = options.path;
         context = { syscall: 'connect', path: options.path };
         connecting = native.connectPath(options.path);
@@ -313,13 +318,19 @@ export class Socket extends Duplex {
         this.#port = to;
         context = { syscall: 'connect', address: host, port: to };
         if (beside instanceof Socket) {
+          // The other socket's stream makes the connection, so no session
+          // is opened for it: one it was accepted from has none.
           const first = beside.#native;
           if (first === undefined) {
             throw codedError('ENOTCONN', 'the socket beside which to connect is not connected');
           }
+          if (beside.#session !== undefined) {
+            // Fails for a session that has closed.
+            nativeSession(beside.#session);
+          }
           connecting = first.connectBeside(host, to);
         } else {
-          connecting = native.connect(host, to);
+          connecting = nativeSession(this.#session ?? defaultSession).connect(host, to);
         }
       }
     } catch (failure) {
