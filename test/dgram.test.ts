@@ -768,7 +768,7 @@ describe('underneath/dgram', () => {
     'keeps the process running while bound, unless unreferenced',
     {
       skip: locked || (process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1' && 'no child processes'),
-      timeout: 300_000,
+      timeout: 55_000,
     },
     () => {
       const dgramPath = new URL('../src/dgram.ts', import.meta.url).href;
@@ -785,13 +785,19 @@ describe('underneath/dgram', () => {
               ? 'new TestSession()'
               : `new Session({ name: 'underneath-node-test-ref-' + process.pid, persist: false, hostsFile: ${JSON.stringify(hostsFile)} })`
           };
+          // Each stage is written to stderr, so a child that does not end
+          // says how far it came.
+          const stage = (name) => process.stderr.write(name + ' ');
+          process.on('exit', () => stage('exit'));
           const socket = createSocket({ type: 'udp4', session });
+          stage('created');
           socket.bind(0, '127.0.0.1', () => {
+            stage('bound');
             ${referenced ? '' : 'socket.unref();'}
             setTimeout(() => {
               console.log('alive');
-              socket.close();
-              void session.close();
+              socket.close(() => stage('socket-closed'));
+              void session.close().then(() => stage('session-closed'));
             }, 300).unref();
           });
         `;
@@ -803,9 +809,9 @@ describe('underneath/dgram', () => {
               '-e',
               script,
             ],
-            // Generous: the runner runs every test file at once, and a slow
-            // machine starts a child slowly under that load.
-            { encoding: 'utf8', timeout: 60_000 },
+            // Generous, but four of them must fit in the time a test file
+            // has, so that a child that does not end is reported.
+            { encoding: 'utf8', timeout: 12_000 },
           );
           assert.equal(
             child.status,
