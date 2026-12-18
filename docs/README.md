@@ -16,7 +16,10 @@ children:
 # Underneath for Node.js: the guide
 
 This guide covers using the npm package `underneath`, in which every
-connection is anonymous by default. The API reference, generated from the
+connection is anonymous by default: the servers a program reaches don't
+learn where it runs, and no single point along the way sees both ends.
+It is built on [Underneath](https://github.com/veiledproject/underneath),
+the networking library for Rust. The API reference, generated from the
 package's declarations, is at
 [underneath.dev/node/api](https://underneath.dev/node/api/).
 
@@ -26,9 +29,9 @@ package's declarations, is at
    default, the defaults switch, and the lock of Node's permission model,
    with exactly what each covers; and `watch()`.
 3. [Hardening an application](hardening.md), step by step: watching and
-   closing the gate, scopes, keeping nothing on disk, routing Node's own
-   `fetch` and HTTP with `useForDefaults()`, `watch()`, and the lock, with
-   one entry point that takes every step.
+   closing the gate, scopes, keeping nothing between runs, routing Node's
+   own `fetch` and HTTP with `useForDefaults()`, `watch()`, and the lock,
+   with one entry point that takes the steps of the whole process.
 4. [Sessions](sessions.md): options, events, the gate, one session per
    name, closing and exit, state between runs, and serverless hosts.
 5. [Onion services](onion-services.md): keys, listening, clients'

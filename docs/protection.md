@@ -8,7 +8,7 @@ them step by step, with the session's gate, in one entry point.
 
 | Level        | What goes through Tor                                           | How           |
 | ------------ | --------------------------------------------------------------- | ------------- |
-| The library  | what uses the package's modules                                 | imports       |
+| The library  | what uses the package's modules, but what the gate lets out     | imports       |
 | The defaults | also plain `fetch()`, `WebSocket`, and `http.get` with no agent | one call      |
 | The lock     | the package's traffic; Node's own networking is refused         | a launch flag |
 
@@ -18,8 +18,8 @@ Traffic goes through Tor where code uses the package: `underneath/net`,
 `tls`, `http`, `https`, `http2`, `dns`, and the package's `fetch`.
 `underneath/dgram` reaches this machine and its network alone, through
 the gate, since Tor carries no datagrams. Node's
-own modules are untouched, and a connection made with them goes directly,
-as it always has. Moving code over is mostly a change of import:
+own modules are untouched, and a connection made with them goes
+directly. Moving code over is mostly a change of import:
 
 ```diff
 - import net from 'node:net';
@@ -29,10 +29,13 @@ as it always has. Moving code over is mostly a change of import:
 The package itself opens no socket and looks up no name. It never uses
 `node:net`, `node:dns` or `node:dgram` to reach anything.
 
-A connection to a public name or address goes through Tor. A connection
-the application makes on purpose to this machine or its network, such as
-to `127.0.0.1`, `localhost`, a private address, a Unix socket or a named
-pipe, goes directly, through the session's gate: the gate reports it with
+A connection to a public address, or to a name that the exit relay looks
+up, goes through Tor. A connection the application makes on purpose to
+this machine or its network, such as to `127.0.0.1`, `localhost`, a
+private address, a name that the session's `hosts` or the hosts file
+gives a private address, a Unix socket or a named pipe, goes directly,
+through the session's gate, and so do the datagrams of
+`underneath/dgram`: the gate reports it with
 an `'exposure'` event, or refuses it if the session says so.
 [Sessions](sessions.md#the-gate) covers the gate and how each name is
 reached.
