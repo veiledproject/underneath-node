@@ -375,7 +375,20 @@ export class Socket extends Duplex {
           return;
         }
         this.connecting = false;
-        this.destroy(fromNative(failure, context));
+        const error = fromNative(failure, context);
+        const host = this.#host;
+        // A name that could not be looked up fails as `node:net` fails it,
+        // from the lookup: `getaddrinfo ENOTFOUND example.com`, with
+        // `hostname`, whether this machine or the exit relay looked it up.
+        if (
+          (error.code === 'ENOTFOUND' || error.code === 'EAI_AGAIN') &&
+          host !== undefined &&
+          isIP(host) === 0
+        ) {
+          this.destroy(fromNative(failure, { syscall: 'getaddrinfo', hostname: host }));
+          return;
+        }
+        this.destroy(error);
       },
     );
     return this;

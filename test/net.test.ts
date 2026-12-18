@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test';
 
 import type { ExposureEvent, Session } from '../src/index.ts';
 import net, { connect, createConnection, createServer, Server, Socket } from '../src/net.ts';
+import { TestSession } from '../src/testing.ts';
 import { echoServer, readAll, resetsAllowed, testSession, until } from './support.ts';
 
 describe('underneath/net', () => {
@@ -195,6 +196,21 @@ describe('underneath/net', () => {
     assert.equal(error.port, address.port);
     assert.equal(error.message, `connect ECONNREFUSED 127.0.0.1:${String(address.port)}`);
     assert.equal(socket.destroyed, true);
+  });
+
+  it('fails a name that cannot be looked up as node:net does, from getaddrinfo', async () => {
+    await using memory = new TestSession();
+    memory.failNext({ kind: 'notFound' });
+    const socket = connect({ host: 'missing.example.com', port: 80, session: memory });
+    const [error] = (await once(socket, 'error')) as [
+      NodeJS.ErrnoException & { hostname?: string; address?: string; port?: number },
+    ];
+    assert.equal(error.code, 'ENOTFOUND');
+    assert.equal(error.syscall, 'getaddrinfo');
+    assert.equal(error.hostname, 'missing.example.com');
+    assert.equal(error.message, 'getaddrinfo ENOTFOUND missing.example.com');
+    assert.equal(error.address, undefined);
+    assert.equal(error.port, undefined);
   });
 
   it('fails with ERR_UNDERNEATH_REFUSED, naming the exposure, where the session refuses it', async () => {
