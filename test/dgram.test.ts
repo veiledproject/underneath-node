@@ -762,6 +762,7 @@ describe('underneath/dgram', () => {
     'keeps the process running while bound, unless unreferenced',
     {
       skip: locked || (process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1' && 'no child processes'),
+      timeout: 300_000,
     },
     () => {
       const dgramPath = new URL('../src/dgram.ts', import.meta.url).href;
@@ -796,9 +797,17 @@ describe('underneath/dgram', () => {
               '-e',
               script,
             ],
-            { encoding: 'utf8', timeout: 20_000 },
+            // Generous: the runner runs every test file at once, and a slow
+            // machine starts a child slowly under that load.
+            { encoding: 'utf8', timeout: 60_000 },
           );
-          assert.equal(child.status, 0, child.stderr);
+          assert.equal(
+            child.status,
+            0,
+            `${kind}, referenced: ${String(referenced)}: status ${String(child.status)}, ` +
+              `signal ${String(child.signal)}, stdout ${JSON.stringify(child.stdout)}, ` +
+              `stderr ${JSON.stringify(child.stderr)}`,
+          );
           assert.equal(
             child.stdout.trim(),
             referenced ? 'alive' : '',
