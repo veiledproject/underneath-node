@@ -125,6 +125,10 @@ jobs:
           path: artifacts
           merge-multiple: true
       - run: npm ci
+      # Every addon names only libraries that every machine of its
+      # platform has, none that only the runner that built it had.
+      - name: Every addon needs only the system's libraries
+        run: node scripts/linked.ts artifacts/*.node
       # Each addon into its platform's folder, with the licence and the
       # licences of every crate the addon is built from.
       - name: Put each addon in its package

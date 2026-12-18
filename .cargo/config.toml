@@ -1,0 +1,15 @@
+# How the addon is built, wherever Cargo runs from within the repository:
+# the release's builds, CI and a contributor's machine alike.
+
+[env]
+# liblzma, which the Tor client uses to decompress directory documents, is
+# built from source into the addon. Otherwise liblzma-sys links whatever
+# liblzma pkg-config finds on the machine that builds it, such as
+# Homebrew's on macOS or a newer one than users have on Linux, and the
+# addon then fails to load on every machine without that same library.
+LZMA_API_STATIC = "1"
+
+# Microsoft's C runtime is linked into the addon, so it loads on a Windows
+# without the Visual C++ Redistributable, as Node.js itself does.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -37,6 +37,11 @@ longer use undici.
 
 ### Fixed
 
+- The addons for macOS, for x64 Linux with glibc, and for Windows loaded
+  only where the machine had a library that the machine that built them
+  had: Homebrew's liblzma on macOS, liblzma 5.4 or later on Linux, and
+  the Visual C++ runtime on Windows. Each addon now carries liblzma and
+  the C runtime itself, and needs only the system's own libraries.
 - A TLS connection could lose the end of what it was sending when the
   other end had already ended its side: a server's last answer, or a
   client's, arrived empty. The connection under TLS now waits for TLS to
