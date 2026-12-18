@@ -4,7 +4,7 @@
 // well. Ports differ from run to run, so they are compared as `PORT`.
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import nodeDgram from 'node:dgram';
 import { getEventListeners, once } from 'node:events';
 import { describe, it } from 'node:test';
@@ -76,6 +76,45 @@ function thrown(f: () => unknown): Record<string, unknown> {
     return errorOf(error);
   }
   throw new Error('nothing was thrown');
+}
+
+/** How a child of the test ended, with what it wrote. */
+interface ChildRun {
+  status: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+  /** On macOS, the stacks of a child that did not end, from `sample`. */
+  sampled: string;
+}
+
+/**
+ * Runs Node.js with `args` for at most ten seconds, which four children
+ * must fit in with the rest of the file's time. A child that does not end
+ * is sampled on macOS before it is killed, so a failure shows where it
+ * was.
+ */
+async function runChild(args: string[]): Promise<ChildRun> {
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+  let sampled = '';
+  const timer = setTimeout(() => {
+    if (process.platform === 'darwin' && child.pid !== undefined) {
+      const sample = spawnSync('/usr/bin/sample', [String(child.pid), '1', '-mayDie'], {
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      const graph = sample.stdout.indexOf('Call graph:');
+      sampled = `\n${(graph < 0 ? sample.stdout + sample.stderr : sample.stdout.slice(graph)).split('\n').slice(0, 120).join('\n')}`;
+    }
+    child.kill('SIGKILL');
+  }, 10_000);
+  const [status, signal] = (await once(child, 'close')) as [number | null, string | null];
+  clearTimeout(timer);
+  return { status, signal, stdout, stderr, sampled };
 }
 
 /** Replaces every port number in `value` with `PORT`. */
@@ -776,24 +815,28 @@ describe('underneath/dgram', () => {
       skip: locked || (process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1' && 'no child processes'),
       timeout: 55_000,
     },
-    () => {
+    async () => {
       const dgramPath = new URL('../src/dgram.ts', import.meta.url).href;
       const indexPath = new URL('../src/index.ts', import.meta.url).href;
       const testingPath = new URL('../src/testing.ts', import.meta.url).href;
       for (const kind of ['real', 'test']) {
         for (const referenced of [true, false]) {
+          // Each stage is written to stderr at once, which survives the
+          // child being killed, so a child that does not end says how far
+          // it came. The package is imported after the first stage.
           const script = `
-          import { createSocket } from ${JSON.stringify(dgramPath)};
-          import { Session } from ${JSON.stringify(indexPath)};
-          import { TestSession } from ${JSON.stringify(testingPath)};
+          import { writeSync } from 'node:fs';
+          const stage = (name) => writeSync(2, name + ' ');
+          stage('started');
+          const { createSocket } = await import(${JSON.stringify(dgramPath)});
+          const { Session } = await import(${JSON.stringify(indexPath)});
+          const { TestSession } = await import(${JSON.stringify(testingPath)});
+          stage('imported');
           const session = ${
             kind === 'test'
               ? 'new TestSession()'
               : `new Session({ name: 'underneath-node-test-ref-' + process.pid, persist: false, hostsFile: ${JSON.stringify(hostsFile)} })`
           };
-          // Each stage is written to stderr, so a child that does not end
-          // says how far it came.
-          const stage = (name) => process.stderr.write(name + ' ');
           process.on('exit', () => stage('exit'));
           const socket = createSocket({ type: 'udp4', session });
           stage('created');
@@ -807,24 +850,18 @@ describe('underneath/dgram', () => {
             }, 300).unref();
           });
         `;
-          const child = spawnSync(
-            process.execPath,
-            [
-              ...process.execArgv.filter((flag) => !flag.startsWith('--test')),
-              '--input-type=module',
-              '-e',
-              script,
-            ],
-            // Generous, but four of them must fit in the time a test file
-            // has, so that a child that does not end is reported.
-            { encoding: 'utf8', timeout: 12_000 },
-          );
+          const child = await runChild([
+            ...process.execArgv.filter((flag) => !flag.startsWith('--test')),
+            '--input-type=module',
+            '-e',
+            script,
+          ]);
           assert.equal(
             child.status,
             0,
             `${kind}, referenced: ${String(referenced)}: status ${String(child.status)}, ` +
               `signal ${String(child.signal)}, stdout ${JSON.stringify(child.stdout)}, ` +
-              `stderr ${JSON.stringify(child.stderr)}`,
+              `stderr ${JSON.stringify(child.stderr)}${child.sampled}`,
           );
           assert.equal(
             child.stdout.trim(),
