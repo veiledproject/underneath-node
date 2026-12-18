@@ -13,6 +13,7 @@
 
 import { EventEmitter } from 'node:events';
 import { Duplex } from 'node:stream';
+import { getSystemErrorMap } from 'node:util';
 
 import { accepted, makeAcceptedWith } from './accept.ts';
 import type * as self from './net.ts';
@@ -25,6 +26,7 @@ import {
   invalidArgType,
   invalidArgValue,
   outOfRange,
+  type UnderneathError,
 } from './errors.ts';
 import { isIP, isIPv4, isIPv6 } from './ip.ts';
 import {
@@ -309,7 +311,8 @@ export class Socket extends Duplex {
       if ('path' in options) {
         const native = nativeSession(this.#session ?? defaultSession);
         this.#path = options.path;
-        context = { syscall: 'connect', path: options.path };
+        // As `node:net` names it: the path is the error's `address`.
+        context = { syscall: 'connect', address: options.path };
         connecting = native.connectPath(options.path);
       } else {
         const host = options.host ?? 'localhost';
@@ -1141,7 +1144,7 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
     try {
       const native = nativeSession(this.#session ?? defaultSession);
       if (options.path !== undefined) {
-        context = { syscall: 'listen', path: options.path };
+        context = { syscall: 'listen', address: options.path, port: -1 };
         binding =
           options.admit === undefined
             ? native.listenPath(options.path)
@@ -1184,7 +1187,7 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
       this.#native = undefined;
       this.#stopWatching?.();
       this.#stopWatching = undefined;
-      this.emit('error', fromNative(failure, context));
+      this.emit('error', listenFailure(failure, context));
     };
     this.#bound = binding;
     binding.then((native) => {
@@ -1442,6 +1445,25 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
       });
     });
   }
+}
+
+let described: Map<string, string> | undefined;
+
+/**
+ * Returns a failure to listen in Node's form, which also describes a
+ * system error: `listen EADDRINUSE: address already in use 127.0.0.1:80`,
+ * and for a path, `port` -1 and the path alone.
+ */
+function listenFailure(failure: unknown, context: ErrorContext): UnderneathError {
+  const error = fromNative(failure, context);
+  if (/^E[A-Z0-9_]+$/.test(error.code)) {
+    described ??= new Map([...getSystemErrorMap().values()]);
+    const description = described.get(error.code);
+    const target =
+      context.port === -1 ? context.address : `${String(context.address)}:${String(context.port)}`;
+    error.message = `listen ${error.code}${description === undefined ? '' : `: ${description}`} ${String(target)}`;
+  }
+  return error;
 }
 
 /** Splits `listen`'s arguments, the listener taken off, as `node:net` does. */

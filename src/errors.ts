@@ -15,11 +15,11 @@ export interface UnderneathError extends Error {
   syscall?: string;
   /** The name that was looked up. */
   hostname?: string;
-  /** The address that was connected to or listened on. */
+  /** The address that was connected to or listened on, or the path of a Unix socket or named pipe, as Node.js gives it. */
   address?: string;
   /** The port that was connected to or listened on. */
   port?: number;
-  /** The path of the Unix socket or named pipe. */
+  /** The path of a file, where one is concerned. A Unix socket's or a named pipe's path is in `address`, as Node.js gives it. */
   path?: string;
   /** For `ERR_UNDERNEATH_REFUSED`: what the gate refused, such as `loopback`. */
   exposure?: string;

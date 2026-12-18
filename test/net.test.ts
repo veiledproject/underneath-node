@@ -541,8 +541,18 @@ describe('a server of underneath/net', () => {
     const { port } = first.address() as { port: number };
     const second = createServer({ session });
     second.listen(port, '127.0.0.1');
-    const [error] = (await once(second, 'error')) as [NodeJS.ErrnoException];
+    const [error] = (await once(second, 'error')) as [
+      NodeJS.ErrnoException & { address?: string; port?: number },
+    ];
     assert.equal(error.code, 'EADDRINUSE');
+    assert.equal(error.syscall, 'listen');
+    assert.equal(error.address, '127.0.0.1');
+    assert.equal(error.port, port);
+    // In Node's words, which describe the system's error.
+    assert.equal(
+      error.message,
+      `listen EADDRINUSE: address already in use 127.0.0.1:${String(port)}`,
+    );
     await first[Symbol.asyncDispose]();
   });
 
@@ -573,6 +583,17 @@ describe('a server of underneath/net', () => {
       server.listen(path);
       await once(server, 'listening');
       assert.equal(server.address(), path);
+      // A second server on the path fails as node:net fails it, the path
+      // as its address.
+      const taken = createServer({ session });
+      taken.listen(path);
+      const [inUse] = (await once(taken, 'error')) as [
+        NodeJS.ErrnoException & { address?: string; port?: number },
+      ];
+      assert.equal(inUse.code, 'EADDRINUSE');
+      assert.equal(inUse.address, path);
+      assert.equal(inUse.port, -1);
+      assert.equal(inUse.message, `listen EADDRINUSE: address already in use ${path}`);
       const socket = connect({ path, session });
       await once(socket, 'connect');
       assert.equal(socket.path, path);
@@ -581,8 +602,13 @@ describe('a server of underneath/net', () => {
       assert.equal(await readAll(socket), 'through a unix socket');
       await server[Symbol.asyncDispose]();
       const again = connect({ path, session });
-      const [error] = (await once(again, 'error')) as [NodeJS.ErrnoException];
+      const [error] = (await once(again, 'error')) as [
+        NodeJS.ErrnoException & { address?: string },
+      ];
       assert.equal(error.code, 'ENOENT');
+      assert.equal(error.syscall, 'connect');
+      assert.equal(error.address, path);
+      assert.equal(error.message, `connect ENOENT ${path}`);
     },
   );
 });

@@ -2,7 +2,8 @@
 
 Errors are `Error`s with a `code`, as Node's own are, and code branches on
 the `code`, never on the message. Where Node.js would set them, an error
-also has `syscall`, `hostname`, `address`, `port` or `path`:
+also has `syscall`, `hostname`, `address` or `port`; the `address` of a
+Unix socket or a named pipe is its path:
 
 ```text
 Error: connect ECONNREFUSED example.com:80
