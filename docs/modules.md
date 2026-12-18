@@ -188,6 +188,12 @@ whole stream, at the exit relay, and the client sees that end too.
 Direct connections, Unix sockets and named pipes half-close as in
 Node.js.
 
+`destroy()` drops what was written and has not yet left, as Node.js
+allows: `socket.write(data)` followed at once by `socket.destroy()` may
+send nothing, where Node's own socket often gets the data out first. To
+be sure the data leaves, call `destroySoon()`, or `end()` and then
+`destroy()` on `'finish'`.
+
 For a direct connection, through the gate, to a private address, every
 other member means what it means in `node:net`.
 
