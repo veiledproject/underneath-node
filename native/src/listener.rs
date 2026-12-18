@@ -343,9 +343,10 @@ async fn accept_pipes(
             // A client the pipe does not admit, which the core has already
             // disconnected, or one that left before it was connected, ends
             // only its own connection: the next instance takes the next
-            // client. Any other failure ends accepting.
-            if !client_gone(&error) {
-                deliver(&sink, &delivering, Err(failure(&error))).await;
+            // client. Any other failure is passed on, and the next instance
+            // waits a moment, as a TCP listener does after an error.
+            let gone = client_gone(&error);
+            if !gone && !deliver(&sink, &delivering, Err(failure(&error))).await {
                 return;
             }
             match options.create(&net, &path) {
@@ -355,25 +356,35 @@ async fn accept_pipes(
                     return;
                 }
             }
+            if !gone {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
             continue;
         }
-        let next = match options.create(&net, &path) {
-            Ok(next) => next,
-            Err(error) => {
-                deliver(&sink, &delivering, Err(failure(&error))).await;
-                return;
-            }
-        };
-        let connected = std::mem::replace(&mut server, next);
         // Read now, while the client is connected; the core disconnects a
         // client whose account the pipe does not admit before this.
-        let account = connected
+        let account = server
             .client_account()
             .ok()
             .map(|account| account.sid().to_owned());
-        let stream = NativeStream::new(Box::new(connected), None, None).with_account(account);
-        if !deliver(&sink, &delivering, Ok(stream)).await {
-            return;
+        match options.create(&net, &path) {
+            Ok(next) => {
+                let connected = std::mem::replace(&mut server, next);
+                let stream =
+                    NativeStream::new(Box::new(connected), None, None).with_account(account);
+                if !deliver(&sink, &delivering, Ok(stream)).await {
+                    return;
+                }
+            }
+            Err(error) => {
+                // No instance is left to take the next client, so accepting
+                // ends; the client already connected is still handed on.
+                let stream = NativeStream::new(Box::new(server), None, None).with_account(account);
+                if deliver(&sink, &delivering, Ok(stream)).await {
+                    deliver(&sink, &delivering, Err(failure(&error))).await;
+                }
+                return;
+            }
         }
     }
 }
