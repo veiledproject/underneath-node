@@ -90,6 +90,35 @@ describe('a fresh scope', () => {
   });
 });
 
+describe('a scope of one family', () => {
+  it('reaches by name only the exit relay’s addresses of its family', async () => {
+    await using session = new TestSession({
+      lookups: {
+        'dual.example.com': ['192.0.2.1', '2001:db8::1'],
+        'four.example.com': ['192.0.2.1'],
+      },
+      routes: {
+        '192.0.2.1:80': (socket: Socket) => socket.resume().end('four'),
+        '[2001:db8::1]:80': (socket: Socket) => socket.resume().end('six'),
+      },
+    });
+    const six = session.with({ family: 6 });
+    assert.equal(
+      await readAll(connect({ host: 'dual.example.com', port: 80, session: six })),
+      'six',
+    );
+    const four = session.with({ family: 4 });
+    assert.equal(
+      await readAll(connect({ host: 'dual.example.com', port: 80, session: four })),
+      'four',
+    );
+    assert.equal(
+      await codeOf(connect({ host: 'four.example.com', port: 80, session: six })),
+      'ENOTFOUND',
+    );
+  });
+});
+
 describe('a connection beside another', () => {
   it('goes to an address through the exit relay of a connection through Tor', async () => {
     await using session = new TestSession({
@@ -116,6 +145,23 @@ describe('a connection beside another', () => {
       await codeOf(connect({ host: '198.51.100.7', port: 2121, beside: control })),
       'EPIPE',
     );
+  });
+
+  it('reports the address it was given, in its own family', async () => {
+    await using session = new TestSession({
+      routes: {
+        'ftp.example.com:21': (socket: Socket) => socket.resume(),
+        '*:2121': (socket: Socket) => socket.resume().end('data'),
+      },
+    });
+    const control = connect({ host: 'ftp.example.com', port: 21, session });
+    await once(control, 'connect');
+    const data = connect({ host: '::ffff:198.51.100.7', port: 2121, beside: control });
+    await once(data, 'connect');
+    assert.equal(data.remoteAddress, '::ffff:198.51.100.7');
+    assert.equal(data.remoteFamily, 'IPv6');
+    assert.equal(await readAll(data), 'data');
+    control.destroy();
   });
 
   it('fails beside a direct connection, which leaves through no exit relay', async () => {

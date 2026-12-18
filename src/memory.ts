@@ -346,7 +346,8 @@ export class MemoryStream implements NativeStream {
   /** Opens a connection beside this stream, as the addon's does. */
   async connectBeside(address: string, port: number): Promise<NativeStream> {
     await Promise.resolve();
-    if (isIP(address) === 0) {
+    // As the addon reads an address: a zone is no part of one.
+    if (isIP(address) === 0 || address.includes('%')) {
       throw failure('ERR_INVALID_ARG_VALUE', `${JSON.stringify(address)} is not an IP address`);
     }
     if (this.#destroyed) {
@@ -904,6 +905,15 @@ export function hostKey(host: string): string {
   return name.endsWith('.') ? name.slice(0, -1) : name;
 }
 
+/**
+ * Returns a name as the core's address book keeps and matches it: without
+ * one final dot, in lower case, and nothing else changed, brackets
+ * included.
+ */
+function bookKey(name: string): string {
+  return (name.endsWith('.') ? name.slice(0, -1) : name).toLowerCase();
+}
+
 /** Returns an IPv6 address in its shortest form, as the core writes it. */
 function canonicalV6(address: string): string {
   const at = address.indexOf('%');
@@ -914,6 +924,18 @@ function canonicalV6(address: string): string {
 /** Returns an address and port as the core writes them: `[::1]:80` for IPv6. */
 export function endpoint(host: string, port: number): string {
   return isIP(host) === 6 ? `[${host}]:${String(port)}` : `${host}:${String(port)}`;
+}
+
+/**
+ * Returns an address as the core writes it, in its own family: IPv6 in its
+ * shortest form, and one that maps IPv4 as `::ffff:a.b.c.d`.
+ */
+function ipText(address: string): string {
+  if (isIP(address) !== 6) {
+    return address;
+  }
+  const v4 = canonical(address);
+  return isIP(v4) === 4 ? `::ffff:${v4}` : canonicalV6(address);
 }
 
 /** Returns an IPv4 address that an IPv6 one maps (`::ffff:a.b.c.d`), or the address as it is. */
@@ -1452,6 +1474,15 @@ export class MemorySession implements NativeSession {
 
   /** Connects to `host` and `port`, as the addon does: through Tor, or directly through the gate. */
   async connect(host: string, port: number): Promise<NativeStream> {
+    return this.#dial(host, port, false);
+  }
+
+  /**
+   * Connects to `host` at `port`; `beside` for a connection beside another,
+   * whose peer is the address as given, in its own family, as the core
+   * records it.
+   */
+  async #dial(host: string, port: number, beside: boolean): Promise<NativeStream> {
     this.#check();
     const name = this.#hostOf(host);
     const target = endpoint(name, port);
@@ -1460,7 +1491,7 @@ export class MemorySession implements NativeSession {
       await delay(fault.ms);
       fault = undefined;
     }
-    const opened = await this.#connect(name, port, target, fault);
+    const opened = await this.#connect(name, port, target, fault, beside ? host : undefined);
     if (fault?.kind === 'reset') {
       opened.resetAfter(fault.afterBytes ?? 0);
     }
@@ -1484,7 +1515,7 @@ export class MemorySession implements NativeSession {
         'no exit relay is asked for an address of this machine or its network',
       );
     }
-    return this.connect(address, port);
+    return this.#dial(address, port, true);
   }
 
   /** Connects to the Unix socket or named pipe at `path`. */
@@ -2051,8 +2082,8 @@ export class MemorySession implements NativeSession {
   /** Gives `addresses` for `name`, as the core's address book does. */
   setHost(name: string, addresses: string[]): void {
     this.#check();
-    const key = hostKey(name);
-    if (isIP(key) !== 0 || isLocalhost(key) || isOnion(key) || !isHostName(key)) {
+    const key = bookKey(name);
+    if (isIP(name) !== 0 || isLocalhost(key) || isOnion(key) || !isHostName(key)) {
       throw failure(
         'ERR_UNDERNEATH_INVALID_CONFIG',
         `the address book cannot hold ${JSON.stringify(name)}: no connection would look it up there`,
@@ -2082,7 +2113,7 @@ export class MemorySession implements NativeSession {
   /** Forgets the addresses given for `name`, and says whether any were given; the hosts file's stay. */
   deleteHost(name: string): boolean {
     this.#check();
-    return this.#world.book.delete(hostKey(name));
+    return this.#world.book.delete(bookKey(name));
   }
 
   /** Publishes the onion address `address`, or stops publishing it. */
@@ -2402,6 +2433,7 @@ export class MemorySession implements NativeSession {
     port: number,
     target: string,
     fault: Fault | undefined,
+    given?: string,
   ): Promise<MemoryStream> {
     if (fault?.kind === 'gate' || fault?.kind === 'torUnreachable') {
       await this.#before(fault, false, target);
@@ -2455,7 +2487,10 @@ export class MemorySession implements NativeSession {
         if (fault !== undefined) {
           await this.#before(fault, true, target);
         }
-        const answered = this.#exit(name) ?? [];
+        // A scope of one family asks the exit relay for that family alone,
+        // and finds nothing where the relay has only the other.
+        const exit = this.#exit(name) ?? [];
+        const answered = this.#ofFamily(exit);
         const route =
           this.#routeFor(target) ??
           answered
@@ -2467,7 +2502,9 @@ export class MemorySession implements NativeSession {
         if (opened !== undefined) {
           return opened;
         }
-        throw this.#serves(name) || answered.length > 0 ? connectionRefused() : notFound();
+        throw answered.length > 0 || (this.#serves(name) && exit.length === 0)
+          ? connectionRefused()
+          : notFound();
       }
       addresses = known;
     } else {
@@ -2492,11 +2529,12 @@ export class MemorySession implements NativeSession {
           await this.#before(pending, true, target);
         }
         // The core records the address it sent to Tor, in one form, as the
-        // client's peer.
+        // client's peer; beside another connection, the address as given.
+        const peer = given === undefined ? canonical(address) : ipText(given);
         const opened = await this.#open(
           route === undefined
             ? undefined
-            : { to: { route, onion: false }, peer: { address: canonical(address), port } },
+            : { to: { route, onion: false }, peer: { address: peer, port } },
         );
         if (opened !== undefined) {
           return opened;

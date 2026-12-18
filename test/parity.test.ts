@@ -92,6 +92,15 @@ for (const [kind, make] of kinds) {
         await readAll(connect({ host: 'printer.lan.example.com', port, session: four })),
         'scoped',
       );
+      // The book matches a name whatever its case and one final dot, and
+      // nothing else: brackets are no part of a host name.
+      assert.equal(session.deleteHost('[printer.lan.example.com]'), false);
+      assert.throws(
+        () => {
+          session.setHost('[book.example.com]', ['127.0.0.1']);
+        },
+        { code: 'ERR_UNDERNEATH_INVALID_CONFIG' },
+      );
       assert.equal(session.deleteHost('Printer.lan.example.com.'), true);
       assert.equal(session.deleteHost('printer.lan.example.com'), false);
       assert.throws(
