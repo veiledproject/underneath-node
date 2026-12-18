@@ -319,6 +319,11 @@ test('the global fetch', async () => {
   used. A connection `beside` another through Tor goes to the route of
   its address, as every exit relay of a test session reaches every
   route, and none is refused.
+- **The machine's own addresses.** A listener or a datagram socket binds
+  any private address, as if the machine had it, where a real session
+  fails with `EADDRNOTAVAIL`, so a test can stand up a machine of the
+  local network. A direct connection to a private address where nothing
+  listens fails with `ECONNREFUSED`, whatever the network would answer.
 - **Named pipes.** `admit` is taken on Windows and admits every client,
   and `socket.clientAccount` is `undefined`.
 
