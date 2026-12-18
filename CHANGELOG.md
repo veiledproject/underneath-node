@@ -25,9 +25,9 @@ longer use undici. It takes what Underneath 0.2.0 adds.
 - `net.connect({ host, port, beside })`: a connection on the circuit of
   another connection through Tor, which leaves through the same exit
   relay, for protocols such as FTP's passive mode.
-- `listen({ onion: { clientPadding } })`: the number of entries an
-  address's descriptor lists at least, in place of the rounding to a
-  multiple of 16.
+- `listen({ onion: { clientPadding } })`: the least number of entries
+  an address's descriptor lists, in place of the rounding to a multiple
+  of 16.
 - On Windows, `listen({ path, admit })`: a named pipe that only the
   accounts named by their SIDs, its owner and the system may open, and
   `socket.clientAccount`, the SID of a pipe's client.

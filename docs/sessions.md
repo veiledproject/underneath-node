@@ -212,8 +212,8 @@ Where no two connections should share a circuit at all, such as
 connections made on behalf of different peers, `fresh: true` gives each
 connection and lookup a circuit of its own. It is slower: each waits for
 a circuit to be built for it. A connection opened with
-[`beside`](modules.md#underneathnet) is the exception it asks to be: it
-goes on the circuit of the socket it names, even one of a `fresh` scope.
+[`beside`](modules.md#underneathnet) is the one exception, by request: it
+goes on the circuit of the socket it names, even one in a `fresh` scope.
 
 ```ts
 import { Session } from 'underneath';
