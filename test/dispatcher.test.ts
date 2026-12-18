@@ -224,7 +224,12 @@ describe('Dispatcher', () => {
 
   async function echo(dispatcher: Dispatcher, origin: string): Promise<Echo> {
     const { body } = await dispatcher.request({ origin, path: '/echo', method: 'GET' });
-    return (await body.json()) as Echo;
+    const answer = (await body.json()) as Echo;
+    // Node's HTTP client hands a kept connection back in the turn after its
+    // response ended; a request sent sooner opens another. The tests that
+    // count connections let that turn pass.
+    await new Promise((resolve) => setImmediate(resolve));
+    return answer;
   }
 
   describe('the protocol', () => {
