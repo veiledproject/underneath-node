@@ -181,6 +181,10 @@ jobs:
   proof:
     name: Proof
     needs: promote
+    # The pipeline, before promote, is skipped when promote takes main's
+    # packs; a job after a skipped one runs only when its condition says
+    # so, here and in every job below.
+    if: ${{ !cancelled() && needs.promote.result == 'success' }}
     permissions:
       contents: read # to check out the repository
     uses: $/.github/workflows/proof.yml
@@ -219,7 +223,10 @@ jobs:
     name: Publish to npm
     needs: [gate, promote, proof, reference]
     # Not in a rehearsal.
-    if: github.event_name == 'push'
+    if: >-
+      ${{ github.event_name == 'push' && !cancelled() && needs.gate.result == 'success'
+      && needs.promote.result == 'success' && needs.proof.result == 'success'
+      && needs.reference.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: release
@@ -269,7 +276,9 @@ jobs:
     name: GitHub release
     needs: [publish, reference]
     # Not in a rehearsal.
-    if: github.event_name == 'push'
+    if: >-
+      ${{ github.event_name == 'push' && !cancelled() && needs.publish.result == 'success'
+      && needs.reference.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -296,7 +305,7 @@ jobs:
     name: Installs from npm (${{ matrix.runner }})
     needs: publish
     # Not in a rehearsal.
-    if: github.event_name == 'push'
+    if: ${{ github.event_name == 'push' && !cancelled() && needs.publish.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -376,7 +385,9 @@ jobs:
     name: Rebuild the site
     needs: github-release
     # Not in a rehearsal.
-    if: github.event_name == 'push'
+    if: >-
+      ${{ github.event_name == 'push' && !cancelled()
+      && needs.github-release.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # Only release tags may use the environment. It holds the private key
