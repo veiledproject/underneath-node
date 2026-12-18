@@ -212,6 +212,9 @@ export class Dispatcher extends Agent {
               }
               done(...result);
             });
+            // undici's connector has made its TLS socket over `socket`; only
+            // TLS ends `socket` from here on, as `bridge` sets out.
+            socket.allowHalfOpen = true;
           } else {
             if (useH2c && target.allowH2 !== false) {
               (node as { alpnProtocol?: string }).alpnProtocol = 'h2';

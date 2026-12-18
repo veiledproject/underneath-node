@@ -112,6 +112,30 @@ describe('underneath/tls', () => {
     assert.equal(await readAll(socket as never), 'through tls');
   });
 
+  it('answers a client that has ended its side, however late the answer', async () => {
+    // The client's end reaches the connection under the server's TLS before
+    // the server answers; the answer and TLS's closing message still go out.
+    const late = createServer({ ...credentials, session }, (socket) => {
+      setTimeout(() => socket.end('late answer'), 100);
+    });
+    late.listen(0, '127.0.0.1');
+    await once(late, 'listening');
+    const socket = connect({
+      host: 'localhost',
+      port: (late.address() as AddressInfo).port,
+      session,
+      ca: credentials.cert,
+    });
+    await once(socket, 'secureConnect');
+    socket.end('question');
+    assert.equal(await readAll(socket as never), 'late answer');
+    await new Promise<void>((resolve) =>
+      late.close(() => {
+        resolve();
+      }),
+    );
+  });
+
   it('refuses a certificate it cannot verify, as tls.connect does', async () => {
     const socket = connect({ host: '127.0.0.1', port, session });
     const [error] = (await once(socket, 'error')) as [NodeJS.ErrnoException];

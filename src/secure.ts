@@ -86,6 +86,15 @@ export function bridge(tls: nodeTls.TLSSocket, raw: Socket): void {
   // closed here; and TLS's closing message failing as a write after end,
   // written in the moment after `raw` ended its own side because the other
   // end ended. Every other error passes on.
+  //
+  // `raw` allows half-open connections from here on, whatever it was made
+  // with. Otherwise it would end its own side as soon as the other end
+  // ended, before TLS had written what it still had to send, such as the
+  // answer to the last request and its closing message, and those would be
+  // lost. Node's TLS ends `raw` itself when it is done, as it shuts down its
+  // own socket. It is set only once `tls` exists: a TLS socket takes its
+  // own `allowHalfOpen` from the stream it is made over.
+  raw.allowHalfOpen = true;
   tls.once('close', () => raw.destroy());
   const passOn = raw.listeners('error') as ((error: Error) => void)[];
   raw.removeAllListeners('error');

@@ -7,7 +7,7 @@
  */
 
 import type { Server as NodeServer } from 'node:net';
-import type { TLSSocket } from 'node:tls';
+import { Server as TlsServer, type TLSSocket } from 'node:tls';
 
 import { invalidArgValue } from './errors.ts';
 import { type ClientPublicKey } from './onion.ts';
@@ -101,6 +101,7 @@ export function serve<T extends NodeServer>(server: T, session: Session | undefi
     allowHalfOpen?: boolean;
     pauseOnConnect?: boolean;
   };
+  const secure = server instanceof TlsServer;
   const listener: Server = createServer({
     ...(session === undefined ? {} : { session }),
     ...(allowHalfOpen === undefined ? {} : { allowHalfOpen }),
@@ -108,6 +109,12 @@ export function serve<T extends NodeServer>(server: T, session: Session | undefi
   });
   listener.on('connection', (socket) => {
     server.emit('connection', socket);
+    if (secure) {
+      // Node's TLS server has made its TLS socket over `socket`, with the
+      // server's `allowHalfOpen`; from here on only TLS ends `socket`, as
+      // `bridge` sets out, before the handshake has even finished.
+      socket.allowHalfOpen = true;
+    }
   });
   listener.on('listening', () => {
     server.emit('listening');
@@ -128,6 +135,11 @@ export function serve<T extends NodeServer>(server: T, session: Session | undefi
     if (raw !== undefined) {
       bridge(tls, raw);
     }
+  });
+  // A TLS socket whose handshake failed never reaches `'secureConnection'`;
+  // Node's TLS destroys it, and the connection under it closes with it.
+  server.on('tlsClientError', (_error: Error, tls: TLSSocket) => {
+    rawOf(tls)?.destroy();
   });
   // An HTTP/2 server's sessions, which its own close() closes.
   const sessions = new Set<{
