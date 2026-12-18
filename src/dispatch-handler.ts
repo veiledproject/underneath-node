@@ -219,13 +219,27 @@ export interface LegacyDispatchHandler {
 /** Whether `handler` is of the later form. @internal */
 export function isLater(handler: object): boolean {
   const later = handler as DispatchHandler;
-  return (
+  const earlier = handler as LegacyDispatchHandler;
+  if (
     typeof later.onRequestStart === 'function' ||
     typeof later.onResponseStart === 'function' ||
     typeof later.onResponseData === 'function' ||
     typeof later.onResponseEnd === 'function' ||
-    typeof later.onResponseError === 'function' ||
-    typeof later.onRequestUpgrade === 'function'
+    typeof later.onResponseError === 'function'
+  ) {
+    return true;
+  }
+  // `onRequestUpgrade` alone marks the later form only for a handler with
+  // none of the earlier hooks: the handler of Node's own fetch on Node.js
+  // 22 and 24 has it beside the earlier ones, and is of the earlier form.
+  return (
+    typeof later.onRequestUpgrade === 'function' &&
+    typeof earlier.onConnect !== 'function' &&
+    typeof earlier.onHeaders !== 'function' &&
+    typeof earlier.onData !== 'function' &&
+    typeof earlier.onComplete !== 'function' &&
+    typeof earlier.onError !== 'function' &&
+    typeof earlier.onUpgrade !== 'function'
   );
 }
 

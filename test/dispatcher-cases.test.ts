@@ -314,6 +314,37 @@ describe('Dispatcher, edge cases', () => {
   });
 
   describe('the calls', () => {
+    it('takes a handler of the earlier form that also has onRequestUpgrade, as fetch gives on Node.js 22 and 24', async () => {
+      const dispatcher = make();
+      const chunks: Buffer[] = [];
+      const done = new Promise<number>((resolve, reject) => {
+        let status = 0;
+        dispatcher.dispatch(
+          { origin: plain(), path: '/', method: 'GET' },
+          {
+            onConnect: () => undefined,
+            onHeaders: (statusCode: number) => {
+              status = statusCode;
+              return true;
+            },
+            onData: (chunk: Buffer) => {
+              chunks.push(chunk);
+              return true;
+            },
+            onComplete: () => {
+              resolve(status);
+            },
+            onError: reject,
+            onUpgrade: () => undefined,
+            onRequestUpgrade: () => undefined,
+          },
+        );
+      });
+      assert.equal(await done, 200);
+      assert.equal(Buffer.concat(chunks).toString(), 'ok');
+      await dispatcher.close();
+    });
+
     it('request() runs through undici’s own interceptors', { timeout: 20_000 }, async () => {
       // undici's types name its own options; the interceptor takes these.
       const dispatcher = make().compose(
