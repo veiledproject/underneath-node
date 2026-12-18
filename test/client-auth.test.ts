@@ -274,6 +274,55 @@ describe('an onion address that admits named clients', () => {
     await server[Symbol.asyncDispose]();
   });
 
+  it('meets the session’s key, and another scope’s, before the service', async () => {
+    const service = onion.generateKey();
+    const first = onion.generateClientKey(service.address);
+    const second = onion.generateClientKey(service.address);
+    await using session = new TestSession();
+    // A service that admits any client: the client holds one key a service
+    // whatever the service asks.
+    const server = createServer({ session }, (socket) => {
+      socket.resume().end('reached');
+    });
+    server.listen({ port: 80, onion: { key: service } });
+    await once(server, 'listening');
+    const codeOf = async (scope: Session, host = service.address): Promise<string | undefined> => {
+      const socket = connect({ host, port: 80, session: scope });
+      const [error] = (await once(socket, 'error')) as [NodeJS.ErrnoException];
+      return error.code;
+    };
+    // Two connections being made at once with different keys.
+    const holding = readAll(
+      connect({ host: service.address, port: 80, session: session.with({ clientKey: first }) }),
+    );
+    assert.equal(
+      await codeOf(session.with({ clientKey: second })),
+      'ERR_UNDERNEATH_ONION_KEY_IN_USE',
+    );
+    assert.equal(await holding, 'reached');
+    // Once it is made, the other key can be held.
+    assert.equal(
+      await readAll(
+        connect({ host: service.address, port: 80, session: session.with({ clientKey: second }) }),
+      ),
+      'reached',
+    );
+    // The session's own key, before the service is even looked for.
+    session.addClientKey(first);
+    assert.equal(
+      await codeOf(session.with({ clientKey: second })),
+      'ERR_UNDERNEATH_ONION_KEY_IN_USE',
+    );
+    // Even for a service that does not exist.
+    const unknown = onion.generateKey().address;
+    session.addClientKey(onion.generateClientKey(unknown));
+    assert.equal(
+      await codeOf(session.with({ clientKey: onion.generateClientKey(unknown) }), unknown),
+      'ERR_UNDERNEATH_ONION_KEY_IN_USE',
+    );
+    await server[Symbol.asyncDispose]();
+  });
+
   it('is reached through a scope that holds a key only for its connections', async () => {
     const service = onion.generateKey();
     const admitted = onion.generateClientKey(service.address);
@@ -339,6 +388,63 @@ describe('an onion address that admits named clients', () => {
     await once(same, 'listening');
     await same[Symbol.asyncDispose]();
     await first[Symbol.asyncDispose]();
+  });
+
+  it('refuses another padding on a port already listened on, before the port', async () => {
+    const service = onion.generateKey();
+    const admitted = onion.generateClientKey(service.address);
+    await using session = new TestSession();
+    const first = createServer({ session });
+    first.listen({ port: 80, onion: { key: service, clientAuth: [admitted.publicKey] } });
+    await once(first, 'listening');
+    const listenError = async (options: ListenOptions): Promise<string | undefined> => {
+      const server = createServer({ session });
+      server.listen(options);
+      const [error] = (await once(server, 'error')) as [NodeJS.ErrnoException];
+      return error.code;
+    };
+    assert.equal(
+      await listenError({
+        port: 80,
+        onion: { key: service, clientAuth: [admitted.publicKey], clientPadding: 16 },
+      }),
+      'ERR_INVALID_ARG_VALUE',
+    );
+    assert.equal(
+      await listenError({ port: 80, onion: { key: service, clientAuth: [admitted.publicKey] } }),
+      'EADDRINUSE',
+    );
+    await first[Symbol.asyncDispose]();
+  });
+
+  it('holds at most 1024 addresses at once, and ports of one share a key', async () => {
+    await using session = new TestSession();
+    const listen = async (options: ListenOptions): Promise<ReturnType<typeof createServer>> => {
+      const server = createServer({ session });
+      server.listen(options);
+      await once(server, 'listening');
+      return server;
+    };
+    const keys = Array.from({ length: 1024 }, () => onion.generateKey());
+    const servers = [];
+    for (const key of keys) {
+      servers.push(await listen({ port: 80, onion: { key, publish: false } }));
+    }
+    const last = onion.generateKey();
+    const refused = createServer({ session });
+    refused.listen({ port: 80, onion: { key: last, publish: false } });
+    const [error] = (await once(refused, 'error')) as [NodeJS.ErrnoException];
+    assert.equal(error.code, 'ERR_UNDERNEATH_INVALID_CONFIG');
+    // Another port of an address held takes no more room, and a closed
+    // address makes room.
+    const [held] = keys;
+    assert.ok(held !== undefined);
+    servers.push(await listen({ port: 81, onion: { key: held, publish: false } }));
+    await servers[1]?.[Symbol.asyncDispose]();
+    servers.push(await listen({ port: 80, onion: { key: last, publish: false } }));
+    for (const server of servers) {
+      await server[Symbol.asyncDispose]();
+    }
   });
 
   it('refuses options that cannot be used', async () => {

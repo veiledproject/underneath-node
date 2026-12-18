@@ -136,6 +136,9 @@ function defencesOf(options: NativeOnionOptions): string {
   ]);
 }
 
+/** The most onion addresses a session holds a key for at once, as in the core. */
+const MOST_ONION_KEYS = 1024;
+
 /** The most addresses the core's address book holds for one name. */
 const MOST_ADDRESSES = 64;
 
@@ -186,6 +189,13 @@ function notFound(): Error {
 /** Returns the core's error for what Tor cannot do, naming it. */
 function unsupported(what: string): Error {
   return failure('ERR_UNDERNEATH_UNSUPPORTED', `${what} cannot be done through Tor`);
+}
+
+function keyInUse(): Error {
+  return failure(
+    'ERR_UNDERNEATH_ONION_KEY_IN_USE',
+    'another client key for the onion service is in use',
+  );
 }
 
 function connectionRefused(): Error {
@@ -1233,6 +1243,9 @@ class World {
   announced = new Set<string>();
   // The client keys the session holds, by onion address, as hex public keys.
   clientKeys = new Map<string, string>();
+  // The client keys handles hold for connections being made, by onion
+  // address: the key's public key in hex, and how many connections hold it.
+  leases = new Map<string, { key: string; count: number }>();
   // How many circuits of their own connections of `fresh` handles took.
   fresh = 0;
   name = 'test';
@@ -1576,9 +1589,6 @@ export class MemorySession implements NativeSession {
     await this.#tor();
     const address = key.address;
     const at = endpoint(address, port);
-    if (this.#world.listeners.has(at)) {
-      throw failure('EADDRINUSE', 'address in use');
-    }
     const listened = (): boolean => this.#listened(address);
     // As in the addon, given clients replace those the key came with, such
     // as the clients of the service folder it was read from.
@@ -1602,6 +1612,13 @@ export class MemorySession implements NativeSession {
         );
       }
     } else {
+      // As in the core, a new address needs room among the session's keys.
+      if (!this.#world.onions.has(address) && this.#world.onions.size >= MOST_ONION_KEYS) {
+        throw failure(
+          'ERR_UNDERNEATH_INVALID_CONFIG',
+          `the session holds ${String(MOST_ONION_KEYS)} onion keys, the most it holds`,
+        );
+      }
       if (wanted.size === 0) {
         this.#world.admits.delete(address);
       } else {
@@ -1614,6 +1631,11 @@ export class MemorySession implements NativeSession {
       }
       this.#world.defences.set(address, defences);
       this.#world.announced.delete(address);
+    }
+    // As in the addon, the settings of a running address are compared
+    // before the port is bound.
+    if (this.#world.listeners.has(at)) {
+      throw failure('EADDRINUSE', 'address in use');
     }
     this.#world.onions.add(address);
     const listener = new MemoryListener(
@@ -1684,7 +1706,14 @@ export class MemorySession implements NativeSession {
         `a session holds at most ${String(MOST_CLIENT_KEYS)} client keys`,
       );
     }
-    this.#world.clientKeys.set(key.address, key.publicKey.toString('hex'));
+    // As in the core, a key a handle holds for connections being made is
+    // not replaced under them.
+    const publicKey = key.publicKey.toString('hex');
+    const lease = this.#world.leases.get(key.address);
+    if (lease !== undefined && lease.key !== publicKey) {
+      throw keyInUse();
+    }
+    this.#world.clientKeys.set(key.address, publicKey);
   }
 
   /** Removes the key of the onion service `address`. */
@@ -2074,6 +2103,51 @@ export class MemorySession implements NativeSession {
     }
   }
 
+  /**
+   * Holds this handle's client key for a connection to the onion service
+   * `host`, as the core does before it reaches the service, and returns
+   * what ends the hold. The key the session holds for the service serves
+   * if it is the same; another key, the session's or one another handle
+   * holds, fails.
+   */
+  #lease(host: string): () => void {
+    const own = this.#clientKey?.host === host ? this.#clientKey.publicKey : undefined;
+    if (own === undefined) {
+      return () => undefined;
+    }
+    const given = this.#world.clientKeys.get(host);
+    if (given !== undefined) {
+      if (given !== own) {
+        throw keyInUse();
+      }
+      return () => undefined;
+    }
+    const leases = this.#world.leases;
+    const lease = leases.get(host);
+    if (lease === undefined) {
+      if (leases.size >= MOST_CLIENT_KEYS) {
+        throw failure(
+          'ERR_UNDERNEATH_INVALID_CONFIG',
+          `${String(MOST_CLIENT_KEYS)} client keys are held for connections being made, the most held`,
+        );
+      }
+      leases.set(host, { key: own, count: 1 });
+    } else if (lease.key === own) {
+      lease.count += 1;
+    } else {
+      throw keyInUse();
+    }
+    return () => {
+      const held = leases.get(host);
+      if (held !== undefined) {
+        held.count -= 1;
+        if (held.count === 0) {
+          leases.delete(host);
+        }
+      }
+    };
+  }
+
   /** Fails as the core does when `host` admits named clients and this session holds none of their keys. */
   #authorize(host: string): void {
     const admits = this.#world.admits.get(host);
@@ -2083,10 +2157,7 @@ export class MemorySession implements NativeSession {
     const held = this.#world.clientKeys.get(host);
     const own = this.#clientKey?.host === host ? this.#clientKey.publicKey : undefined;
     if (own !== undefined && held !== undefined && own !== held) {
-      throw failure(
-        'ERR_UNDERNEATH_ONION_KEY_IN_USE',
-        'another client key for the onion service is in use',
-      );
+      throw keyInUse();
     }
     const key = own ?? held;
     if (key === undefined) {
@@ -2345,27 +2416,34 @@ export class MemorySession implements NativeSession {
       if (service === undefined) {
         throw failure('ERR_UNDERNEATH_INVALID_ONION', 'not a valid onion address');
       }
-      if (this.#world.unpublished.has(service)) {
+      // As in the core, the handle's key is held before the service is
+      // reached, until the connection is made or fails.
+      const release = this.#lease(service);
+      try {
+        if (this.#world.unpublished.has(service)) {
+          throw failure('ERR_UNDERNEATH_ONION_NOT_FOUND', 'the onion service could not be found');
+        }
+        this.#authorize(service);
+        const at = endpoint(service, port);
+        const listener = this.#world.listeners.get(at);
+        const route = this.#routeFor(at);
+        const opened = await this.#open(
+          listener === undefined
+            ? route === undefined
+              ? undefined
+              : { to: { route, onion: true } }
+            : { to: { listener } },
+        );
+        if (opened !== undefined) {
+          return opened;
+        }
+        if (this.#serves(service)) {
+          throw connectionRefused();
+        }
         throw failure('ERR_UNDERNEATH_ONION_NOT_FOUND', 'the onion service could not be found');
+      } finally {
+        release();
       }
-      this.#authorize(service);
-      const at = endpoint(service, port);
-      const listener = this.#world.listeners.get(at);
-      const route = this.#routeFor(at);
-      const opened = await this.#open(
-        listener === undefined
-          ? route === undefined
-            ? undefined
-            : { to: { route, onion: true } }
-          : { to: { listener } },
-      );
-      if (opened !== undefined) {
-        return opened;
-      }
-      if (this.#serves(service)) {
-        throw connectionRefused();
-      }
-      throw failure('ERR_UNDERNEATH_ONION_NOT_FOUND', 'the onion service could not be found');
     }
     let addresses: string[];
     if (isIP(name) === 0) {
