@@ -99,7 +99,7 @@ Each is described in its chapter:
   pipe is created with Windows' default security, which lets every user
   on the machine connect to it, unless `listen({ path, admit })` names
   the accounts it admits, as
-  [Moving code over](modules.md#underneathnet) describes. A key file or
+  [Moving code over](modules.md) describes. A key file or
   service folder written there takes the permissions of the folder it is
   written in, and key files are not checked for being private when
   read.

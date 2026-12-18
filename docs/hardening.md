@@ -170,7 +170,7 @@ around the package, as far as Node.js announces them, with a process
 warning whose code is `UNDERNEATH_DIRECT_CONNECTION`. It refuses nothing;
 run it while moving code over, and each warning points at code that
 still needs it.
-[Finding direct connections](protection.md#finding-direct-connections-with-watch)
+[The three levels of protection](protection.md)
 says which releases of Node.js announce which connections, and what
 `watch()` cannot see.
 
