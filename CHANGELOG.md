@@ -18,6 +18,10 @@ longer use undici. It takes what Underneath 0.2.0 and 0.2.1 add.
 
 - `session.with({ fresh: true })`: a scope whose every connection and
   lookup through Tor takes a circuit of its own.
+- An error with a system code, such as `ECONNREFUSED`, has the `errno`
+  Node.js gives it on that system; `ENOTFOUND` has getaddrinfo's
+  `EAI_NONAME`, as Node's lookups give it.
+- `TestSession` takes `hosts` and `clientKeys`, as a session does.
 - `session.with({ clientKey })`: a scope whose connections to one onion
   service use a client key that the Tor client holds only while they are
   made, and the error code `ERR_UNDERNEATH_ONION_KEY_IN_USE` for another
@@ -44,6 +48,8 @@ longer use undici. It takes what Underneath 0.2.0 and 0.2.1 add.
 
 - `session.deleteHost()` returns whether addresses were given for the
   name, where it returned `true` for any name.
+- `session.name` is folded to lower case, as the session keeps its state
+  under it: `new Session({ name: 'MyApp' }).name` is `'myapp'`.
 - The session's `'ready'` event gives `{ fromKeptState, took }`: whether
   the session started from what it kept from its last run, and how long
   the start took, in milliseconds. A listener that takes no arguments is
@@ -85,6 +91,9 @@ longer use undici. It takes what Underneath 0.2.0 and 0.2.1 add.
 
 ### Fixed
 
+- An unref'd server listening on an onion address kept the process
+  running while its address was not yet published, for as long as
+  publishing failed. The wait follows the server's `ref()` and `unref()`.
 - The addons for macOS, for x64 Linux with glibc, and for Windows loaded
   only where the machine had a library that the machine that built them
   had: Homebrew's liblzma on macOS, liblzma 5.4 or later on Linux, and
