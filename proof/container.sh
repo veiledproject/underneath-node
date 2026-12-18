@@ -3,7 +3,7 @@
 # package, installs both into a scratch project as npm installs them, and
 # runs every scenario, or those whose names contain $1. With the packs of
 # a release mounted at /packs, it installs those, as published, and builds
-# nothing.
+# neither the addon nor the package; the list of relays is built either way.
 set -eu
 only=${1:-}
 

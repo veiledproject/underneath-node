@@ -125,7 +125,8 @@ demand and before every release, and `npm run check` never does. It runs
 in a Linux container (`proof/Dockerfile`), with the checkout mounted
 read-only: the addon and the package are built, packed with `npm pack`,
 and installed into a scratch project as npm installs them, the addon in
-its platform package. Each scenario in `proof/scenarios.ts` is a program
+its platform package. Before a release, it installs the packs the release
+publishes instead, and builds neither. Each scenario in `proof/scenarios.ts` is a program
 in `proof/programs/` that uses the package as an application does, run
 under `strace` with its own home, cache and temporary folders, and proxy
 settings that lead nowhere. A scenario fails on:
