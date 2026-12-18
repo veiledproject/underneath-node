@@ -130,7 +130,7 @@
       "omitted": "it hands the application the raw sockets of Tor's own connections, which Node.js code has no use for without a socket of the system's."
     },
     "local_sockets": {
-      "omitted": "keepalive probes, interface binding and Multipath TCP belong to sockets outside Tor, which node:net does not tune either."
+      "omitted": "keepalive probes, interface binding and Multipath TCP tune sockets outside Tor; the package leaves the system's defaults on its direct sockets, so Node's setKeepAlive and setNoDelay are accepted and do nothing, and node:net has no counterpart of interface binding or Multipath TCP."
     },
     "system_sockets": {
       "omitted": "Node.js code takes streams, not the system's sockets, and every Node.js interface runs over the package's own."
@@ -228,7 +228,7 @@
       "digest": "5360d6e9b6ac5c07"
     },
     "Config::sandboxed": {
-      "omitted": "for hosts that cannot start programs; Node.js can start programs.",
+      "omitted": "for hosts that forbid starting programs, such as the App Sandbox on macOS, which can hold a Node.js application too; the package does not offer it, and a session on such a host may fail where the core would start a program.",
       "digest": "e4b8d16b79919060"
     },
     "Config::state_folder": {
@@ -436,7 +436,7 @@
       "digest": "5d38c843e042c616"
     },
     "IpVersion::Any": {
-      "offered": "session.with() without family",
+      "offered": "the default: a session, and a scope with no family whose parents set none; a scope keeps the family of its parent",
       "digest": "46ba92b80fbb4d30"
     },
     "IpVersion::V4": {
@@ -640,11 +640,11 @@
       "digest": "a721610317aade57"
     },
     "bridge::BridgeError": {
-      "offered": "ERR_INVALID_ARG_VALUE from new Session(), naming the bridge by its place",
+      "offered": "ERR_INVALID_ARG_VALUE on the session's first use, naming the bridge by its place",
       "digest": "26073e87dbd25a71"
     },
     "bridge::BridgeError::Malformed": {
-      "offered": "ERR_INVALID_ARG_VALUE from new Session()",
+      "offered": "ERR_INVALID_ARG_VALUE on the session's first use",
       "digest": "b30589bfdc605c2e"
     },
     "bridge::Transport": {
@@ -676,19 +676,19 @@
       "digest": "d943113df3183492"
     },
     "bridge::TransportError": {
-      "offered": "ERR_INVALID_ARG_VALUE from new Session(), naming the transport",
+      "offered": "ERR_INVALID_ARG_VALUE on the session's first use, naming the transport",
       "digest": "e1599c181d6746ef"
     },
     "bridge::TransportError::InvalidName": {
-      "offered": "ERR_INVALID_ARG_VALUE from new Session()",
+      "offered": "ERR_INVALID_ARG_VALUE on the session's first use",
       "digest": "b30589bfdc605c2e"
     },
     "bridge::TransportError::NoName": {
-      "offered": "ERR_INVALID_ARG_VALUE from new Session()",
+      "offered": "ERR_INVALID_ARG_VALUE on the session's first use",
       "digest": "b30589bfdc605c2e"
     },
     "bridge::TransportError::RelativePath": {
-      "offered": "ERR_INVALID_ARG_VALUE from new Session()",
+      "offered": "ERR_INVALID_ARG_VALUE on the session's first use",
       "digest": "b30589bfdc605c2e"
     },
     "gate": {
@@ -972,7 +972,7 @@
       "digest": "586a1beeead3e372"
     },
     "net::TcpStream::linger": {
-      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "omitted": "socket tuning: a stream through Tor has no socket of its own to tune, and the package leaves the system's defaults on its direct sockets; Node's setNoDelay and setKeepAlive are accepted and do nothing on any connection, and node:net has no counterpart of the rest.",
       "digest": "bd02b5e6383a3e12"
     },
     "net::TcpStream::local_addr": {
@@ -980,7 +980,7 @@
       "digest": "8190037812e8c107"
     },
     "net::TcpStream::nodelay": {
-      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "omitted": "socket tuning: a stream through Tor has no socket of its own to tune, and the package leaves the system's defaults on its direct sockets; Node's setNoDelay and setKeepAlive are accepted and do nothing on any connection, and node:net has no counterpart of the rest.",
       "digest": "e62c4451bb805379"
     },
     "net::TcpStream::onion_circuit": {
@@ -996,7 +996,7 @@
       "digest": "8190037812e8c107"
     },
     "net::TcpStream::quickack": {
-      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "omitted": "socket tuning: a stream through Tor has no socket of its own to tune, and the package leaves the system's defaults on its direct sockets; Node's setNoDelay and setKeepAlive are accepted and do nothing on any connection, and node:net has no counterpart of the rest.",
       "digest": "5e210aca22813c5f"
     },
     "net::TcpStream::readable": {
@@ -1008,19 +1008,19 @@
       "digest": "0edf5eb47224d04e"
     },
     "net::TcpStream::set_linger": {
-      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "omitted": "socket tuning: a stream through Tor has no socket of its own to tune, and the package leaves the system's defaults on its direct sockets; Node's setNoDelay and setKeepAlive are accepted and do nothing on any connection, and node:net has no counterpart of the rest.",
       "digest": "e8806bf78f826b8b"
     },
     "net::TcpStream::set_nodelay": {
-      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "omitted": "socket tuning: a stream through Tor has no socket of its own to tune, and the package leaves the system's defaults on its direct sockets; Node's setNoDelay and setKeepAlive are accepted and do nothing on any connection, and node:net has no counterpart of the rest.",
       "digest": "1b10171e324ccfb6"
     },
     "net::TcpStream::set_quickack": {
-      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "omitted": "socket tuning: a stream through Tor has no socket of its own to tune, and the package leaves the system's defaults on its direct sockets; Node's setNoDelay and setKeepAlive are accepted and do nothing on any connection, and node:net has no counterpart of the rest.",
       "digest": "b510c65e8d5f9ed4"
     },
     "net::TcpStream::set_ttl": {
-      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "omitted": "socket tuning: a stream through Tor has no socket of its own to tune, and the package leaves the system's defaults on its direct sockets; Node's setNoDelay and setKeepAlive are accepted and do nothing on any connection, and node:net has no counterpart of the rest.",
       "digest": "b915edfc9f763758"
     },
     "net::TcpStream::set_zero_linger": {
@@ -1044,7 +1044,7 @@
       "digest": "2a7c8b3250e25472"
     },
     "net::TcpStream::ttl": {
-      "omitted": "socket tuning: a connection through Tor has none of it, and node:net offers no such option; setNoDelay and setKeepAlive are accepted and do nothing.",
+      "omitted": "socket tuning: a stream through Tor has no socket of its own to tune, and the package leaves the system's defaults on its direct sockets; Node's setNoDelay and setKeepAlive are accepted and do nothing on any connection, and node:net has no counterpart of the rest.",
       "digest": "bcc001b0708dc56d"
     },
     "net::TcpStream::writable": {
@@ -1321,7 +1321,7 @@
     },
     "net::UnixListener::bind_addr": {
       "digest": "8ce2d17d3f27e41b",
-      "offered": "server.listen('\\0name'), an abstract name on Linux and Android"
+      "offered": "server.listen('\\0name'), an abstract name on Linux"
     },
     "net::UnixListener::local_addr": {
       "offered": "server.address(), the path",
@@ -1369,7 +1369,7 @@
     },
     "net::UnixStream::connect_addr": {
       "digest": "e34bc4800cb52a77",
-      "offered": "net.connect({ path: '\\0name' }), an abstract name on Linux and Android"
+      "offered": "net.connect({ path: '\\0name' }), an abstract name on Linux"
     },
     "net::UnixStream::into_split": {
       "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
@@ -2028,11 +2028,11 @@
       "digest": "12f82b68794d364b"
     },
     "onion::Defences::introduction_points": {
-      "offered": "the introductionPoints the application gives listen()",
+      "omitted": "reads back what the application gave listen(); Node.js code keeps its own options, and the package offers no getter of them.",
       "digest": "11d2332899354a30"
     },
     "onion::Defences::introduction_rate": {
-      "offered": "the introductionRate the application gives listen()",
+      "omitted": "reads back what the application gave listen(); Node.js code keeps its own options, and the package offers no getter of them.",
       "digest": "2dd2a40f47afc02a"
     },
     "onion::Defences::new": {
@@ -2184,15 +2184,15 @@
       "digest": "96f9242802f13eb2"
     },
     "onion::OnionKey::client_padding": {
-      "offered": "listen({ onion: { clientPadding } }), which sets it; the package reads it back nowhere",
+      "omitted": "reads back what the application gave listen(); Node.js code keeps its own options, and the package offers no getter of them.",
       "digest": "b07de0aca0e6b599"
     },
     "onion::OnionKey::clients": {
-      "offered": "listen({ onion: { clientAuth } }), the clients the application gives",
+      "omitted": "reads back the clients of a key; the application gives them to listen() and keeps them, and the package offers no getter, not of the clients a key from onion.readKey() carries either.",
       "digest": "90c1a0ef1d824631"
     },
     "onion::OnionKey::defences": {
-      "offered": "the defences the application gives listen()",
+      "omitted": "reads back what the application gave listen(); Node.js code keeps its own options, and the package offers no getter of them.",
       "digest": "431c90bc498b9e63"
     },
     "onion::OnionKey::from_expanded": {
@@ -2240,7 +2240,7 @@
       "digest": "d3a9030831da8beb"
     },
     "onion::OnionKey::without_clients": {
-      "offered": "listen({ onion: { key } }) without clientAuth, which admits every client",
+      "offered": "a key with no clients, such as one from onion.generateKey() or onion.importKey(key.export()): listen() without clientAuth then admits every client, where a key from onion.readKey() admits its folder's clients",
       "digest": "94abe4b190db4ace"
     },
     "onion::OnionKey::write_service_dir": {

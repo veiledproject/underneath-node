@@ -59,7 +59,7 @@ the reply is in, since through Tor `end()` does not tell the peer that
 this side has finished, as [below](#how-a-socket-differs) explains.
 
 The options are those of `net.connect`: `host`, `port`, `path` for a Unix
-socket (an abstract name on Linux and Android, as in `node:net`, starts
+socket (an abstract name on Linux, as in `node:net`, starts
 with `'\0'`) or a Windows named pipe, `timeout`, `allowHalfOpen`, `signal` to
 abort, and the package's `session`. `noDelay`, `keepAlive` and
 `keepAliveInitialDelay` are taken and ignored, as `setNoDelay` and

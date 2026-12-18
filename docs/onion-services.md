@@ -285,9 +285,9 @@ On the service's side:
   the new clients can read, is published within a minute. An address
   that admits any client can be limited to named ones this way, but not
   opened again to any: for that, close every server on the address and
-  listen again without `clientAuth`, on a key that carries no clients. A
-  key that `readKey()` read with an `authorized_clients` folder admits
-  those clients again; an empty `clientAuth` fails with
+  listen again without `clientAuth`, on a key that carries no clients,
+  such as `onion.importKey(key.export())`. A key that `readKey()` read
+  with an `authorized_clients` folder admits those clients again; an empty `clientAuth` fails with
   `ERR_OUT_OF_RANGE`.
 - The descriptor lists one entry for each client the address admits,
   which anyone who fetches it can count, though not read. By default the
