@@ -197,22 +197,21 @@ export function changelogProblems(changelog: string, version: string, core: stri
   return problems;
 }
 
+/** A pack, by its file name, and the manifest inside it. */
+export interface Pack {
+  name: string;
+  manifest: Manifest;
+}
+
 /**
- * Returns what keeps the packs in `folder` from being released as `tag`:
- * each is of the tag's version; one is the root package, which names
- * platform packages as its optional dependencies at exactly that
- * version; and the others are those platform packages, each once, and
- * nothing else.
+ * Returns what keeps `packs` from being released as `tag`: each is of the
+ * tag's version; one is the root package, which names platform packages
+ * as its optional dependencies at exactly that version; and the others
+ * are those platform packages, each once, and nothing else.
  */
-export function packsProblems(
-  tag: string,
-  folder: string,
-  manifestOf: (pack: string) => Manifest = packedManifest,
-): string[] {
+export function packsProblems(tag: string, manifests: readonly Pack[]): string[] {
   const version = tag.replace(/^v/, '');
   const problems: string[] = [];
-  const packs = readdirSync(folder).filter((name) => name.endsWith('.tgz'));
-  const manifests = packs.map((name) => ({ name, manifest: manifestOf(join(folder, name)) }));
   for (const { name, manifest } of manifests) {
     if (manifest.version !== version) {
       problems.push(`${name} is version ${manifest.version}, not ${version}`);
@@ -248,6 +247,13 @@ export function packsProblems(
   return problems;
 }
 
+/** The packs in `folder`, each with the manifest inside it. */
+function packsIn(folder: string): Pack[] {
+  return readdirSync(folder)
+    .filter((name) => name.endsWith('.tgz'))
+    .map((name) => ({ name, manifest: packedManifest(join(folder, name)) }));
+}
+
 /** The manifest inside a pack. */
 function packedManifest(pack: string): Manifest {
   return JSON.parse(
@@ -270,7 +276,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const packs = mode === '--packs';
   const tag = process.argv[final || packs ? 3 : 2] ?? '';
   const problems = packs
-    ? [...tagProblems(root, tag), ...packsProblems(tag, process.argv[4] ?? '')]
+    ? [...tagProblems(root, tag), ...packsProblems(tag, packsIn(process.argv[4] ?? '.'))]
     : [...tagProblems(root, tag), ...manifestProblems(root, final)];
   if (problems.length > 0) {
     console.error(`The tag cannot be released:\n  ${problems.join('\n  ')}`);

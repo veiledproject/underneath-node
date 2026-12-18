@@ -169,6 +169,12 @@ jobs:
             }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    # Bash on every runner, Windows's included: PowerShell would expand no
+    # wildcard, and would let a failing command pass when a later one in
+    # the same step succeeds.
+    defaults:
+      run:
+        shell: bash
     env:
       PLATFORM: ${{ matrix.platform }}
       TARGET: ${{ matrix.target }}

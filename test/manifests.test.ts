@@ -12,8 +12,8 @@ import { describe, it } from 'node:test';
 import {
   changelogProblems,
   folderOf,
-  type Manifest,
   manifestProblems,
+  type Pack,
   packsProblems,
 } from '../scripts/release-check.ts';
 
@@ -167,57 +167,30 @@ describe('the changelog entry of a release', () => {
 });
 
 describe('the packs a release publishes', () => {
-  /** A folder of empty packs, and the manifest each stands for. */
-  function packs(
-    manifests: Record<string, Partial<Manifest>>,
-  ): [string, (pack: string) => Manifest] {
-    const folder = mkdtempSync(join(tmpdir(), 'underneath-node-packs-'));
-    for (const name of Object.keys(manifests)) {
-      writeFileSync(join(folder, name), '');
-    }
-    return [folder, (pack: string) => manifests[pack.slice(folder.length + 1)] as Manifest];
-  }
-  const root = (optional: Record<string, string>): Partial<Manifest> => ({
-    name: 'underneath',
-    version: '0.2.0',
-    optionalDependencies: optional,
+  const root = (optional: Record<string, string>): Pack => ({
+    name: 'underneath-0.2.0.tgz',
+    manifest: { name: 'underneath', version: '0.2.0', optionalDependencies: optional },
+  });
+  const platform = (name: string, version = '0.2.0'): Pack => ({
+    name: `veiledproject-underneath-${name}-${version}.tgz`,
+    manifest: { name: `@veiledproject/underneath-${name}`, version },
   });
 
   it('takes the root and every platform package it names, at the tag’s version', () => {
-    const [folder, manifestOf] = packs({
-      'underneath-0.2.0.tgz': root({
-        '@veiledproject/underneath-a': '0.2.0',
-        '@veiledproject/underneath-b': '0.2.0',
-      }),
-      'veiledproject-underneath-a-0.2.0.tgz': {
-        name: '@veiledproject/underneath-a',
-        version: '0.2.0',
-      },
-      'veiledproject-underneath-b-0.2.0.tgz': {
-        name: '@veiledproject/underneath-b',
-        version: '0.2.0',
-      },
-    });
-    assert.deepEqual(packsProblems('v0.2.0', folder, manifestOf), []);
-    rmSync(folder, { recursive: true });
+    const packs = [
+      root({ '@veiledproject/underneath-a': '0.2.0', '@veiledproject/underneath-b': '0.2.0' }),
+      platform('a'),
+      platform('b'),
+    ];
+    assert.deepEqual(packsProblems('v0.2.0', packs), []);
   });
 
   it('refuses another version, a missing or stray platform package, and no root', () => {
-    const [folder, manifestOf] = packs({
-      'underneath-0.2.0.tgz': root({
-        '@veiledproject/underneath-a': '0.2.0',
-        '@veiledproject/underneath-b': '0.2.0',
-      }),
-      'veiledproject-underneath-a-0.1.0.tgz': {
-        name: '@veiledproject/underneath-a',
-        version: '0.1.0',
-      },
-      'veiledproject-underneath-c-0.2.0.tgz': {
-        name: '@veiledproject/underneath-c',
-        version: '0.2.0',
-      },
-    });
-    const problems = packsProblems('v0.2.0', folder, manifestOf);
+    const problems = packsProblems('v0.2.0', [
+      root({ '@veiledproject/underneath-a': '0.2.0', '@veiledproject/underneath-b': '0.2.0' }),
+      platform('a', '0.1.0'),
+      platform('c'),
+    ]);
     assert.ok(
       problems.some((problem) => problem.includes('version 0.1.0')),
       problems.join('; '),
@@ -227,11 +200,6 @@ describe('the packs a release publishes', () => {
       problems.some((problem) => problem.includes('underneath-c-0.2.0.tgz')),
       problems.join('; '),
     );
-    rmSync(folder, { recursive: true });
-    const [empty, none] = packs({});
-    assert.deepEqual(packsProblems('v0.2.0', empty, none), [
-      '0 packs of underneath, where one is needed',
-    ]);
-    rmSync(empty, { recursive: true });
+    assert.deepEqual(packsProblems('v0.2.0', []), ['0 packs of underneath, where one is needed']);
   });
 });
