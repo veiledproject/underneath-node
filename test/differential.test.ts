@@ -14,7 +14,7 @@ import { createServer as createHttpServer, get } from '../src/http.ts';
 import { fetch, isNetworkLocked, type Session } from '../src/index.ts';
 import { connect, createServer, type Socket } from '../src/net.ts';
 import { TestSession } from '../src/testing.ts';
-import { testSession } from './support.ts';
+import { testSession, until } from './support.ts';
 
 const locked = isNetworkLocked() ? 'Node’s own networking is locked' : false;
 
@@ -78,8 +78,13 @@ function errorOf(error: unknown): Record<string, unknown> {
   );
 }
 
-/** Records a session's events until `settled` is called. */
-function sessionEvents(session: Session): () => Promise<unknown[]> {
+/**
+ * Records a session's events until `settled` is called, which waits for at
+ * least `count` of them: the addon delivers its events from its own thread,
+ * apart from the results of the calls, and on a slow machine they may come
+ * well after those results.
+ */
+function sessionEvents(session: Session): (count?: number) => Promise<unknown[]> {
   const seen: unknown[] = [];
   for (const name of ['starting', 'ready', 'exposure', 'connectFailed', 'reachable']) {
     session.on(name as 'ready', (...args: unknown[]) => {
@@ -92,8 +97,9 @@ function sessionEvents(session: Session): () => Promise<unknown[]> {
       );
     });
   }
-  return async () => {
-    // The addon's events come on later turns of the event loop.
+  return async (count = 0) => {
+    await until(() => seen.length >= count, 10_000);
+    // Then a while longer, so that an event too many shows too.
     await new Promise((resolve) => setTimeout(resolve, 20));
     return seen;
   };
@@ -121,8 +127,11 @@ const echo = (socket: Socket | nodeNet.Socket): void => {
   socket.pipe(socket as never);
 };
 
-/** Connects through `session` to an echo server listening on it, and sends a line. */
-async function echoThrough(session: Session): Promise<[Seen, number[]]> {
+/**
+ * Connects through `session` to an echo server listening on it, and sends a
+ * line; `count` is the number of the session's events to wait for.
+ */
+async function echoThrough(session: Session, count?: number): Promise<[Seen, number[]]> {
   const settled = sessionEvents(session);
   const server = createServer({ session }, echo);
   server.listen(0, '127.0.0.1');
@@ -135,17 +144,19 @@ async function echoThrough(session: Session): Promise<[Seen, number[]]> {
   const data = await readAll(socket);
   await closed;
   await closeServer(server);
-  const seen = { events: ordered(names), data, session: await settled() };
+  const seen = { events: ordered(names), data, session: await settled(count) };
   return [normal(seen, [port, socket.localPort ?? -1]) as Seen, [port]];
 }
 
 describe('the differential tests', () => {
   it('connect and echo: the same events, data and exposures, three ways', async () => {
-    const realSession = testSession();
-    const [real] = await echoThrough(realSession);
-    await realSession.close();
+    // The test session first, whose events come at once: the real session
+    // then waits for as many.
     await using test = new TestSession();
     const [memory] = await echoThrough(test);
+    const realSession = testSession();
+    const [real] = await echoThrough(realSession, memory.session?.length);
+    await realSession.close();
     assert.deepEqual(memory, real);
     // A route in place of a listener gives the client the same.
     await using routed = new TestSession({ routes: { '127.0.0.1:7': echo } });
@@ -184,7 +195,7 @@ describe('the differential tests', () => {
   );
 
   /** Connects through `session` to a port of loopback where nothing listens. */
-  async function refusedThrough(session: Session): Promise<Seen> {
+  async function refusedThrough(session: Session, count?: number): Promise<Seen> {
     const settled = sessionEvents(session);
     const unused = createServer({ session });
     unused.listen(0, '127.0.0.1');
@@ -196,17 +207,18 @@ describe('the differential tests', () => {
     const closed = new Promise((resolve) => socket.once('close', resolve));
     const [error] = (await once(socket, 'error')) as [Error];
     await closed;
-    return normal({ events: names, error: errorOf(error), session: await settled() }, [
+    return normal({ events: names, error: errorOf(error), session: await settled(count) }, [
       port,
     ]) as Seen;
   }
 
   it('a connection refused: the same error and events, three ways', async () => {
-    const realSession = testSession();
-    const real = await refusedThrough(realSession);
-    await realSession.close();
     await using test = new TestSession();
-    assert.deepEqual(await refusedThrough(test), real);
+    const memory = await refusedThrough(test);
+    const realSession = testSession();
+    const real = await refusedThrough(realSession, memory.session?.length);
+    await realSession.close();
+    assert.deepEqual(memory, real);
     assert.equal(real.error?.['code'], 'ECONNREFUSED');
     if (locked === false) {
       const server = nodeNet.createServer();
