@@ -255,6 +255,11 @@ export class BodyReadable extends Readable {
     this.#resume = options.resume;
     this.#abort = options.abort;
     this.#contentType = options.contentType;
+    // The body may fail before its reader comes, as when the response grows
+    // past `maxResponseSize` while the caller is still awaiting `request()`.
+    // The stream keeps the error, and `text()`, `json()`, iteration and
+    // `pipeline()` reject with it; it is not also thrown as uncaught.
+    this.on('error', () => undefined);
   }
 
   /** @internal */

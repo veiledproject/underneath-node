@@ -16,6 +16,7 @@ import { createServer as createHttpServer } from '../src/http.ts';
 import http2 from '../src/http2.ts';
 import https from '../src/https.ts';
 import {
+  BodyReadable,
   Dispatcher,
   type DispatcherOptions,
   type DispatchHandler,
@@ -1014,3 +1015,20 @@ it('takes a PassThrough as a body, as a stream of the caller', { timeout: 20_000
   });
   await session.close();
 });
+
+it(
+  'keeps the error of a body that fails before it is read, for its reader',
+  { timeout: 20_000 },
+  async () => {
+    // As when a response grows past maxResponseSize while the caller still
+    // awaits request(): the error reaches the reader, and no one else.
+    const body = new BodyReadable({
+      resume: () => undefined,
+      abort: () => undefined,
+      contentType: '',
+    });
+    body.destroy(Object.assign(new Error('too large'), { code: 'UND_ERR_RES_EXCEEDED_MAX_SIZE' }));
+    await new Promise((resolve) => setImmediate(resolve));
+    await assert.rejects(body.text(), { code: 'UND_ERR_RES_EXCEEDED_MAX_SIZE' });
+  },
+);
