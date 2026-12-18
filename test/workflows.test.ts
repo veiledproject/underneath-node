@@ -3,7 +3,9 @@
 // call, named in GitHub's self-repository form (`$/`), which resolves to the
 // commit that runs rather than to files in the workspace. A reference GitHub
 // cannot resolve fails only when the workflow runs, which for the release is
-// when a version is tagged.
+// when a version is tagged. The versions of the tools the workflows and
+// images name agree with the one place each is set, since Dependabot
+// updates some of those places and not the others.
 
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -67,5 +69,58 @@ describe('the workflows', () => {
     assert.equal(problems('x.yml', '      - uses: actions/checkout@v7\n').length, 1);
     assert.deepEqual(problems('x.yml', '    uses: $/.github/workflows/pipeline.yml\n'), []);
     assert.ok(!callable('on:\n  push:\n\njobs:\n  workflow_call:\n'));
+  });
+});
+
+describe('the versions the workflows and images name', () => {
+  const root = join(import.meta.dirname, '..');
+  const read = (path: string): string => readFileSync(join(root, path), 'utf8');
+  const images = [
+    'ci/musl/Dockerfile',
+    'ci/emulated/Dockerfile',
+    'ci/glibc/Dockerfile',
+    'proof/Dockerfile',
+  ];
+
+  it('are the Rust of rust-toolchain.toml in every image that builds', () => {
+    const channel = /^channel = "([^"]+)"/m.exec(read('rust-toolchain.toml'))?.[1];
+    assert.ok(channel !== undefined);
+    const named = images.flatMap((path) =>
+      [...read(path).matchAll(/^FROM\s+(?:--platform=\S+\s+)?rust:([\w.]+?)(?:-[a-z]\w*)?@/gm)].map(
+        (found) => `${path}: ${found[1] ?? ''}`,
+      ),
+    );
+    assert.ok(named.length >= 3, named.join(', '));
+    for (const entry of named) {
+      assert.ok(entry.endsWith(`: ${channel}`), `${entry}, not ${channel}`);
+    }
+  });
+
+  it('are the oldest Node.js the package supports, wherever a workflow or image names 22', () => {
+    const { engines } = JSON.parse(read('package.json')) as { engines: { node: string } };
+    const oldest = /^\^(22\.\d+\.\d+)/.exec(engines.node)?.[1];
+    assert.ok(oldest !== undefined, engines.node);
+    const named = [
+      ...workflows.flatMap((name) =>
+        [...readFileSync(join(folder, name), 'utf8').matchAll(/node-version:\s*'?(22[\d.]*)/g)].map(
+          (found) => `${name}: ${found[1] ?? ''}`,
+        ),
+      ),
+      ...[...read('ci/glibc/Dockerfile').matchAll(/^FROM\s+node:(22[\d.]*)/gm)].map(
+        (found) => `ci/glibc/Dockerfile: ${found[1] ?? ''}`,
+      ),
+    ];
+    assert.ok(named.length >= 2, named.join(', '));
+    for (const entry of named) {
+      assert.ok(entry.endsWith(`: ${oldest}`), `${entry}, not ${oldest}`);
+    }
+  });
+
+  it('are the core of package.json in the proof’s list of relays', () => {
+    const { underneath } = JSON.parse(read('package.json')) as { underneath: { core: string } };
+    const required = /^underneath = \{ version = "=?([^"]+)"/m.exec(
+      read('proof/relays/Cargo.toml'),
+    )?.[1];
+    assert.equal(required, underneath.core);
   });
 });
