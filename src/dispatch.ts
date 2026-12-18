@@ -915,7 +915,9 @@ export class Engine implements Watcher {
       release();
       sink.end(trailers);
     });
-    stream.once('error', (error: Error) => {
+    // Every error, not the first alone: a stream destroyed with one may
+    // emit another, which would otherwise be uncaught.
+    stream.on('error', (error: Error) => {
       fail(error);
     });
     stream.once('close', () => {
@@ -1030,7 +1032,10 @@ export class Engine implements Watcher {
         req.shouldKeepAlive = false;
       }
     });
-    req.once('error', (error: Error) => {
+    // Every error, not the first alone: a request destroyed with one, such
+    // as a response over `maxResponseSize`, may emit another as its
+    // connection closes, which would otherwise be uncaught.
+    req.on('error', (error: Error) => {
       fail(error);
     });
     req.on('information', (info: nodeHttp.InformationEvent) => {
@@ -1070,7 +1075,7 @@ export class Engine implements Watcher {
         limits.clear();
         sink.end(response.rawTrailers);
       });
-      response.once('error', (error: Error) => {
+      response.on('error', (error: Error) => {
         fail(error);
       });
       response.once('close', () => {
