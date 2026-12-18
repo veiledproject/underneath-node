@@ -2,7 +2,8 @@
 # pushed: checks the tag, runs every check and the traced proof on the
 # tagged commit, builds the addon for every platform, packs and checks every
 # package, publishes each platform package and then `underneath` to npm,
-# makes a GitHub release, and offers the API reference to the site.
+# makes a GitHub release with the API reference, and starts the rebuild of
+# the site, underneath.dev.
 #
 # Publishing runs in the `release` environment, which only `v*` tags may
 # deploy to and the owner approves. It holds no token: npm trusts this
@@ -370,15 +371,14 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$(cat title.txt)" \
             --notes-file notes.md "reference-$GITHUB_REF_NAME.tar.gz"
 
-  # Offers the reference to underneath.dev: a pull request on underneath-site
-  # that adds static/node/api/<version>/. The owner reviews and merges it,
-  # and the merge deploys the site, so nothing from this repository reaches
-  # the site unreviewed.
+  # Rebuilds underneath.dev, which takes the API reference from the assets
+  # of this repository's releases, so the release and its reference are
+  # live as soon as the site's deployment ends.
   site:
-    name: Offer the reference to the site
-    needs: [publish, reference]
+    name: Rebuild the site
+    needs: github-release
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     # Only release tags may use the environment. It holds the private key
     # of the organisation's app, and nothing else; the app's client ID is a
     # variable of it.
@@ -387,12 +387,8 @@ jobs:
     env:
       HAS_KEY: ${{ secrets.SITE_APP_PRIVATE_KEY != '' }}
     steps:
-      - name: No key, no pull request
-        if: env.HAS_KEY != 'true'
-        run: echo "::warning::The site environment holds no app key; offer the reference by hand."
-      # A token that lasts an hour, for the site's repository alone, with
-      # the power to push a branch and open a pull request, revoked when the
-      # job ends.
+      # A token that lasts an hour, for the site's repository and its
+      # workflows alone, revoked when the job ends.
       - name: A token for the site
         id: token
         if: env.HAS_KEY == 'true'
@@ -402,58 +398,15 @@ jobs:
           private-key: ${{ secrets.SITE_APP_PRIVATE_KEY }}
           owner: veiledproject
           repositories: underneath-site
-          permission-contents: write
-          permission-pull-requests: write
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          permission-actions: write
+      # The site reads the release from npm, and the API reference from
+      # this release's assets, as it builds, so starting its workflow is
+      # all a release needs to do.
+      - name: Start the site's deployment
         if: env.HAS_KEY == 'true'
-        with:
-          name: reference
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.HAS_KEY == 'true'
-        with:
-          repository: veiledproject/underneath-site
-          token: ${{ steps.token.outputs.token }}
-          path: site
-          persist-credentials: false
-      - name: Open the pull request
-        if: env.HAS_KEY == 'true'
-        working-directory: site
+        run: gh workflow run pages.yml --repo veiledproject/underneath-site --ref main
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          APP_SLUG: ${{ steps.token.outputs.app-slug }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          branch="api/node-$version"
-          folder="static/node/api/$version"
-          title="reference: add Underneath for Node.js $version"
-          body="The API reference of Underneath for Node.js $version, built by the release of $GITHUB_REF_NAME in $GITHUB_REPOSITORY (run $GITHUB_RUN_ID). Merging it serves it at /node/api/$version/."
-          # A run of the release again leaves the merged reference and its
-          # own pull request alone, and opens the pull request that a run
-          # which pushed the branch failed to open.
-          if [ -e "$folder" ]; then
-            echo "underneath-site has the reference of $version already"
-            exit 0
-          fi
-          if git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null; then
-            opened=$(gh pr list --repo veiledproject/underneath-site --head "$branch" --state all --json number --jq length)
-            if [ "$opened" = 0 ]; then
-              gh pr create --repo veiledproject/underneath-site --base main --head "$branch" \
-                --title "$title" --body "$body"
-            else
-              echo "underneath-site has the pull request of $version already"
-            fi
-            exit 0
-          fi
-          mkdir -p "$folder"
-          tar -xzf "../reference-$GITHUB_REF_NAME.tar.gz" -C "$folder"
-          bot="${APP_SLUG}[bot]"
-          id=$(gh api "users/$bot" --jq .id)
-          git config user.name "$bot"
-          git config user.email "$id+$bot@users.noreply.github.com"
-          git switch --create "$branch"
-          git add "$folder"
-          git commit --quiet --message "$title"
-          gh auth setup-git
-          git push origin "$branch"
-          gh pr create --repo veiledproject/underneath-site --base main --head "$branch" \
-            --title "$title" --body "$body"
+      - name: No key for the site
+        if: env.HAS_KEY != 'true'
+        run: echo "::warning::The site environment has no SITE_APP_PRIVATE_KEY, so the site was not rebuilt."
