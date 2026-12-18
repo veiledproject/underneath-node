@@ -5,7 +5,6 @@
  * @packageDocumentation
  */
 
-import { once } from 'node:events';
 import { Readable, type Writable } from 'node:stream';
 
 import { dispatchError, type DispatchError } from './dispatch-handler.ts';
@@ -347,6 +346,31 @@ export function lengthOf(body: DispatchBody): number | undefined {
 }
 
 /**
+ * Resolves once `out` drains or closes, and rejects if it fails first. It
+ * removes its listeners whichever comes, so a long body that waits many
+ * times leaves none behind.
+ */
+function drained(out: Writable): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const settle = (): void => {
+      out.off('drain', settle);
+      out.off('close', settle);
+      out.off('error', failed);
+      resolve();
+    };
+    const failed = (error: Error): void => {
+      out.off('drain', settle);
+      out.off('close', settle);
+      out.off('error', failed);
+      reject(error);
+    };
+    out.on('drain', settle);
+    out.on('close', settle);
+    out.on('error', failed);
+  });
+}
+
+/**
  * Writes `body` to `out` and ends it, waiting for `out` to drain as it
  * asks. A body that fails destroys `out` with its error.
  *
@@ -368,7 +392,7 @@ export async function writeBody(out: Writable, body: DispatchBody): Promise<void
         break;
       }
       if (!out.write(chunk)) {
-        await Promise.race([once(out, 'drain'), once(out, 'close')]);
+        await drained(out);
       }
     }
     if (!out.destroyed) {

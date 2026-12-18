@@ -540,7 +540,7 @@ export function stream<TOpaque>(
               return false;
             }
             out.on('drain', resume);
-            out.once('error', (error: Error) => {
+            out.on('error', (error: Error) => {
               abortRequest?.(error);
               fail(error);
             });

@@ -406,6 +406,39 @@ describe('Dispatcher', () => {
         }
         await dispatcher.close();
       });
+
+      it(`waits for a streamed body to drain over ${protocol} without piling up listeners`, async () => {
+        const dispatcher = make(options);
+        const warnings: Error[] = [];
+        const warned = (warning: Error): void => {
+          warnings.push(warning);
+        };
+        process.on('warning', warned);
+        try {
+          const chunk = Buffer.alloc(64 * 1024, 'd');
+          const { body: response } = await dispatcher.request({
+            origin: origin(),
+            path: '/echo',
+            method: 'POST',
+            body: (async function* () {
+              for (let i = 0; i < 40; i += 1) {
+                await Promise.resolve();
+                yield chunk;
+              }
+            })(),
+          });
+          const echoed = (await response.json()) as Echo;
+          assert.equal(echoed.body.length, 40 * chunk.length);
+          await new Promise((resolve) => setImmediate(resolve));
+          assert.deepEqual(
+            warnings.filter((warning) => warning.name === 'MaxListenersExceededWarning'),
+            [],
+          );
+        } finally {
+          process.off('warning', warned);
+          await dispatcher.close();
+        }
+      });
     }
 
     it(
