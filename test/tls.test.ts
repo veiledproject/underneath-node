@@ -12,7 +12,7 @@ import type { Session } from '../src/index.ts';
 import { createServer as createNetServer } from '../src/net.ts';
 import tls, { connect, createServer } from '../src/tls.ts';
 import { authority, type Credentials, issue, selfSigned } from './certificate.ts';
-import { readAll, testSession, until } from './support.ts';
+import { readAll, resetsAllowed, testSession, until } from './support.ts';
 
 describe('underneath/tls', () => {
   const credentials = selfSigned();
@@ -116,6 +116,7 @@ describe('underneath/tls', () => {
     // The client's end reaches the connection under the server's TLS before
     // the server answers; the answer and TLS's closing message still go out.
     const late = createServer({ ...credentials, session }, (socket) => {
+      resetsAllowed(socket);
       setTimeout(() => socket.end('late answer'), 100);
     });
     late.listen(0, '127.0.0.1');
@@ -301,7 +302,7 @@ describe('underneath/tls', () => {
   it('emits timeout on the TLS socket, as tls.connect does', async () => {
     const accepted: import('../src/net.ts').Socket[] = [];
     const silent = createNetServer({ session }, (socket) => {
-      accepted.push(socket);
+      accepted.push(resetsAllowed(socket));
     });
     silent.listen(0, '127.0.0.1');
     await once(silent, 'listening');
@@ -322,7 +323,7 @@ describe('underneath/tls', () => {
     async () => {
       const path = join(tmpdir(), `underneath-node-test-tls-${String(process.pid)}.sock`);
       const local = createServer({ ...credentials, session }, (socket) => {
-        socket.end('over a path');
+        resetsAllowed(socket).end('over a path');
       });
       local.listen(path);
       await once(local, 'listening');
@@ -344,6 +345,7 @@ describe('underneath/tls', () => {
   it('reports the addresses of the connection under TLS, at both ends', async () => {
     let serverSide: { remoteAddress?: string | undefined; localPort?: number | undefined } = {};
     const addressed = createServer({ ...credentials, session }, (socket) => {
+      resetsAllowed(socket);
       serverSide = { remoteAddress: socket.remoteAddress, localPort: socket.localPort };
       socket.end();
     });

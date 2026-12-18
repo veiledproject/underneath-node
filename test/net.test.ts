@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 
 import type { ExposureEvent, Session } from '../src/index.ts';
 import net, { connect, createConnection, createServer, Server, Socket } from '../src/net.ts';
-import { echoServer, readAll, testSession, until } from './support.ts';
+import { echoServer, readAll, resetsAllowed, testSession, until } from './support.ts';
 
 describe('underneath/net', () => {
   let session: Session;
@@ -371,7 +371,7 @@ describe('a server of underneath/net', () => {
 
   it('counts its connections, and closes once the last one ends', async () => {
     const accepted: Socket[] = [];
-    const server = createServer({ session }, (socket) => accepted.push(socket));
+    const server = createServer({ session }, (socket) => accepted.push(resetsAllowed(socket)));
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const { port } = server.address() as { port: number };
@@ -538,7 +538,7 @@ describe('a server of underneath/net', () => {
       const exposures: ExposureEvent[] = [];
       session.on('exposure', (event) => exposures.push(event));
       const server = createServer({ session }, (socket) => {
-        socket.end('abstract');
+        resetsAllowed(socket).end('abstract');
       });
       server.listen(path);
       await once(server, 'listening');
@@ -553,7 +553,7 @@ describe('a server of underneath/net', () => {
     { skip: process.platform === 'win32' },
     async () => {
       const path = join(tmpdir(), `underneath-node-test-${String(process.pid)}.sock`);
-      const server = createServer({ session }, (socket) => socket.pipe(socket));
+      const server = createServer({ session }, (socket) => resetsAllowed(socket).pipe(socket));
       server.listen(path);
       await once(server, 'listening');
       assert.equal(server.address(), path);

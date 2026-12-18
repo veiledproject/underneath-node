@@ -15,7 +15,7 @@ import https from '../src/https.ts';
 import { Dispatcher, fetch, type Session } from '../src/index.ts';
 import { TestSession } from '../src/testing.ts';
 import { selfSigned } from './certificate.ts';
-import { testSession } from './support.ts';
+import { resetsAllowed, testSession } from './support.ts';
 
 describe('fetch', () => {
   const credentials = selfSigned();
@@ -170,7 +170,7 @@ describe('fetch', () => {
   it('bounds the connection, TLS with it, by connectTimeout', async () => {
     const accepted: NetSocket[] = [];
     const silent = createNetServer({ session }, (socket) => {
-      accepted.push(socket);
+      accepted.push(resetsAllowed(socket));
     });
     silent.listen(0, '127.0.0.1');
     await once(silent, 'listening');

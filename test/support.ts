@@ -23,10 +23,22 @@ export function testSession(options: SessionOptions = {}): Session {
   });
 }
 
+/**
+ * Gives a test server's connection a listener for its errors, and returns
+ * it. A client that closes once it has its answer may reset the
+ * connection while the server still writes, as it may with Node's own
+ * sockets; the server goes on, as a server should, rather than end the
+ * process with an uncaught error.
+ */
+export function resetsAllowed<T extends NodeJS.EventEmitter>(socket: T): T {
+  socket.on('error', () => undefined);
+  return socket;
+}
+
 /** Starts a server on a loopback port that echoes what it reads. */
 export async function echoServer(session: Session): Promise<{ server: Server; port: number }> {
   const server = createServer({ session }, (socket: Socket) => {
-    socket.pipe(socket);
+    resetsAllowed(socket).pipe(socket);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

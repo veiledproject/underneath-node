@@ -12,7 +12,7 @@ import { promises as dns } from '../src/dns.ts';
 import { type ExposureEvent, onion, type Session } from '../src/index.ts';
 import { connect, createServer, type Server } from '../src/net.ts';
 import { TestSession } from '../src/testing.ts';
-import { readAll, testSession, until } from './support.ts';
+import { readAll, resetsAllowed, testSession, until } from './support.ts';
 
 const kinds: [string, () => Session][] = [
   ['a real session', () => testSession()],
@@ -28,7 +28,7 @@ for (const [kind, make] of kinds) {
     before(async () => {
       session = make();
       server = createServer({ session }, (socket) => {
-        socket.resume().end('scoped');
+        resetsAllowed(socket).resume().end('scoped');
       });
       server.listen(0, '127.0.0.1');
       await once(server, 'listening');
