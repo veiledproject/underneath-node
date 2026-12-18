@@ -340,7 +340,8 @@ impl NativeStream {
 
     /// Opens a connection to `address` at `port` through Tor, on the
     /// circuit this stream was opened on, so it leaves through the same
-    /// exit relay.
+    /// exit relay. Destroying this stream while the connection is being
+    /// made ends it with `EPIPE`.
     #[napi]
     pub async fn connect_beside(&self, address: String, port: u16) -> napi::Result<NativeStream> {
         let ip: std::net::IpAddr = address
@@ -355,11 +356,18 @@ impl NativeStream {
                 )),
             });
         };
-        let opened = (*stream)
-            .as_ref()
-            .connect_beside(SocketAddr::new(ip, port))
-            .await
-            .map_err(|e| failure(&e))?;
+        // The connection being made holds this stream, so a destroy ends
+        // it: otherwise the stream would stay open until it was made.
+        let opened = tokio::select! {
+            opened = (*stream).as_ref().connect_beside(SocketAddr::new(ip, port)) => {
+                opened.map_err(|e| failure(&e))?
+            }
+            () = self.destroyed.wait() => return Err(broken()),
+        };
+        drop(stream);
+        if self.destroyed.is_set() {
+            return Err(broken());
+        }
         Ok(Self::tcp(opened))
     }
 
@@ -379,23 +387,19 @@ impl NativeStream {
         let writing = Arc::clone(&self.writing);
         let destroyed = Arc::clone(&self.destroyed);
         env.spawn_future(async move {
-            let mut writing = tokio::select! {
-                writing = writing.lock() => writing,
+            let mut held = tokio::select! {
+                held = writing.lock() => held,
                 () = destroyed.wait() => return Err(broken()),
             };
-            let Some(half) = writing.as_mut() else {
+            let Some(half) = held.as_mut() else {
                 return Err(broken());
             };
             let written = tokio::select! {
                 written = half.write_all(&data) => written.map_err(|e| failure(&e)),
                 () = destroyed.wait() => Err(broken()),
             };
-            // A destroy while this write held the writing side could not take
-            // it, so the write lets go of it: otherwise the connection stays
-            // open with no one to close it.
-            if destroyed.is_set() {
-                writing.take();
-            }
+            drop(held);
+            let_go(&writing, &destroyed);
             written
         })
     }
@@ -404,21 +408,19 @@ impl NativeStream {
     /// the stream ends the wait.
     #[napi]
     pub async fn shutdown(&self) -> napi::Result<()> {
-        let mut writing = tokio::select! {
-            writing = self.writing.lock() => writing,
+        let mut held = tokio::select! {
+            held = self.writing.lock() => held,
             () = self.destroyed.wait() => return Ok(()),
         };
-        let Some(half) = writing.as_mut() else {
+        let Some(half) = held.as_mut() else {
             return Ok(());
         };
         let shut = tokio::select! {
             shut = half.shutdown() => shut.map_err(|e| failure(&e)),
             () = self.destroyed.wait() => Ok(()),
         };
-        // As in `write`: a destroy that came meanwhile could not take it.
-        if self.destroyed.is_set() {
-            writing.take();
-        }
+        drop(held);
+        let_go(&self.writing, &self.destroyed);
         shut
     }
 
@@ -465,11 +467,27 @@ impl NativeStream {
         lock(&self.beside).take();
         lock(&self.sink).take();
         self.destroyed.set();
-        if let Ok(mut writing) = self.writing.try_lock() {
-            writing.take();
-        }
         // Otherwise a write or a shutdown holds the side: woken above, it
         // drops it as it ends.
+        let_go(&self.writing, &self.destroyed);
+    }
+}
+
+/// Drops the writing side if the stream is destroyed and no write or
+/// shutdown holds it.
+///
+/// A destroy calls this after it sets the flag, and each write and
+/// shutdown after it lets go of the side. Whichever comes second finds both
+/// the flag set and the side free, so the side is dropped even when the
+/// destroy came while a write held it: otherwise the connection would stay
+/// open with no one to close it. The fence keeps the flag and the lock from
+/// each being seen without the other.
+fn let_go(writing: &Writing, destroyed: &Destroyed) {
+    std::sync::atomic::fence(Ordering::SeqCst);
+    if destroyed.is_set()
+        && let Ok(mut writing) = writing.try_lock()
+    {
+        writing.take();
     }
 }
 
@@ -478,5 +496,27 @@ impl Drop for NativeStream {
     /// destroyed, so its reading task does not keep the connection.
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_destroy_while_a_write_holds_the_writing_side_still_drops_it() {
+        let (near, _far) = tokio::io::duplex(64);
+        let writing: Writing = Arc::new(tokio::sync::Mutex::new(Some(Box::new(near))));
+        let destroyed = Destroyed::default();
+        // A write that has read the flag before the destroy, and still
+        // holds the side.
+        let held = writing.try_lock().unwrap();
+        destroyed.set();
+        let_go(&writing, &destroyed);
+        assert!(held.is_some());
+        // The write ends as `write` and `shutdown` end.
+        drop(held);
+        let_go(&writing, &destroyed);
+        assert!(writing.try_lock().unwrap().is_none());
     }
 }
