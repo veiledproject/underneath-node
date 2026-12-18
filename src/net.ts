@@ -1181,6 +1181,15 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
       }
       this.#native = native;
       native.start((failure, stream) => {
+        if (!current()) {
+          // Accepted before close() and delivered after it: as in
+          // `node:net`, a closed server emits no more connections, and the
+          // client is let go, as one left in the backlog is.
+          if (failure === null) {
+            stream.destroy();
+          }
+          return;
+        }
         if (failure !== null) {
           this.emit('error', fromNative(failure, { syscall: 'accept' }));
         } else {

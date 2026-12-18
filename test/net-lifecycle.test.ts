@@ -108,6 +108,48 @@ describe('a server of underneath/net, around its listener', () => {
     }
   });
 
+  it('emits no connection after close(), however many were accepted before it', async () => {
+    const session = testSession();
+    const clients: Socket[] = [];
+    const accepted: Socket[] = [];
+    try {
+      let late = 0;
+      const server = createServer({ session }, (socket) => {
+        accepted.push(socket);
+        if (accepted.length > 1) {
+          late += 1;
+          socket.destroy();
+          return;
+        }
+        // Holds the event loop while the listener accepts the other
+        // clients, which then wait to be handed to JavaScript.
+        const until = Date.now() + 200;
+        while (Date.now() < until) {
+          // Busy on purpose.
+        }
+        server.close();
+        socket.destroy();
+      });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      const { port } = server.address() as { port: number };
+      for (let made = 0; made < 20; made += 1) {
+        const client = net.connect({ session, host: '127.0.0.1', port });
+        client.on('error', () => undefined);
+        clients.push(client);
+      }
+      await once(server, 'close');
+      await wait(100);
+      assert.equal(late, 0);
+      assert.equal(accepted.length, 1);
+    } finally {
+      for (const socket of [...clients, ...accepted]) {
+        socket.destroy();
+      }
+      await session.close();
+    }
+  });
+
   it('closes, and says so, with a signal that has already aborted', async () => {
     await using session = new TestSession();
     const server = createServer({ session });
