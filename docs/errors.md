@@ -137,8 +137,8 @@ for a folder that does not belong to the user alone.
 | `EBADF`                          | A member that needs the bound socket, such as `address()`, was called before it. |
 
 Argument errors are thrown at once, as Node.js throws them, except those
-of `listen()`'s `onion` option, which come as the server's `'error'`. The
-others come as the call's error.
+of `listen()`'s `onion` and `admit` options, which come as the server's
+`'error'`. The others come as the call's error.
 
 Under [the lock](protection.md#the-lock-chosen-at-launch), Node.js itself
 fails its own network calls with `ERR_ACCESS_DENIED`. The package's calls

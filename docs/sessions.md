@@ -177,16 +177,16 @@ rules of their own as well as the session's. Pass it wherever a session
 is taken. Its agents and its `fetch` dispatcher are its own, so HTTP
 connections are never pooled across scopes.
 
-| Option      | What it does                                                                                                                                                                                                                                                                                                                      |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `isolation` | Keeps the scope's connections through Tor on circuits of their own, which no connection under another key shares.                                                                                                                                                                                                                 |
-| `fresh`     | Gives each of the scope's connections and lookups through Tor a circuit of its own, which nothing else shares. It replaces `isolation`, and is replaced by it, in a scope of the scope.                                                                                                                                           |
-| `clientKey` | A client key for one onion service that requires client authorization, which the scope's connections to that service use, and which the Tor client holds only while they are made.                                                                                                                                                |
-| `family`    | `4` or `6`: its lookups give only addresses of that family; a connection by a name the session knows uses only those, and one by name through Tor asks an exit relay that reaches that family for that family alone.                                                                                                              |
-| `refuse`    | Exposures it refuses, beyond the session's.                                                                                                                                                                                                                                                                                       |
-| `strict`    | Refuses every exposure.                                                                                                                                                                                                                                                                                                           |
-| `hostsFile` | `false` reads no hosts file; names given with `hosts` still answer.                                                                                                                                                                                                                                                               |
-| `exit`      | The exit relay, one rule of three: `keep` keeps one for each host, `ports` picks one that also allows those ports, and `share` uses the one a `keep` or `ports` connection kept. Each is a preference: where it cannot be met, the connection takes the path it would otherwise take. A scope of a scope keeps its parent's rule. |
+| Option      | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isolation` | Keeps the scope's connections through Tor on circuits of their own, which no connection under another key shares.                                                                                                                                                                                                                                                                                                                                 |
+| `fresh`     | Gives each connection and lookup the scope opens through Tor a circuit of its own, which nothing else shares. It replaces `isolation`, and is replaced by it, in a scope of the scope; both in one call throw `ERR_INVALID_ARG_VALUE`.                                                                                                                                                                                                            |
+| `clientKey` | A client key for one onion service that requires client authorization, which the scope's connections to that service use, and which the Tor client holds only while they are made.                                                                                                                                                                                                                                                                |
+| `family`    | `4` or `6`: its lookups give only addresses of that family; a connection by a name the session knows uses only those, and one by name through Tor asks an exit relay that reaches that family for that family alone.                                                                                                                                                                                                                              |
+| `refuse`    | Exposures it refuses, beyond the session's.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `strict`    | Refuses every exposure.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `hostsFile` | `false` reads no hosts file; names given with `hosts` still answer.                                                                                                                                                                                                                                                                                                                                                                               |
+| `exit`      | The exit relay, one rule of three: `keep` keeps one for each host, `ports` picks one that also allows those ports, at most 64 different ones, and `share` uses the one a `keep` or `ports` connection kept. `ports` and `share` apply to connections by address; one by name takes its own path. Each is a preference: where it cannot be met, the connection takes the path it would otherwise take. A scope of a scope keeps its parent's rule. |
 
 An application that acts for several users at once gives each a scope,
 so the exit relays cannot link one user's traffic to another's through a
@@ -211,7 +211,9 @@ them apart, not their relays.
 Where no two connections should share a circuit at all, such as
 connections made on behalf of different peers, `fresh: true` gives each
 connection and lookup a circuit of its own. It is slower: each waits for
-a circuit to be built for it.
+a circuit to be built for it. A connection opened with
+[`beside`](modules.md#underneathnet) is the exception it asks to be: it
+goes on the circuit of the socket it names, even one of a `fresh` scope.
 
 ```ts
 import { Session } from 'underneath';
@@ -237,8 +239,9 @@ does needs the login again. `session.renewCircuits()` lets go of every
 kept path.
 
 A scope may refuse more than its session, never less, and a scope of a
-scope adds its rules to its parent's. Code given only a scope cannot
-reach what the scope refuses:
+scope adds its rules to its parent's. What code does through a scope
+cannot reach what the scope refuses; what it does with Node's own modules,
+or with another session, goes around the scope:
 
 ```ts
 import { Session } from 'underneath';
@@ -281,7 +284,7 @@ session.deleteHost('printer.office.example.com'); // true
 
 `deleteHost()` returns whether addresses were given for the name, as
 `Map.prototype.delete` does. Names match whatever their case and a final
-dot. The session holds at most 64 addresses a name and 4096 names; more
+dot. The session holds at most 64 addresses per name and 4096 names; more
 fail with `ERR_UNDERNEATH_INVALID_CONFIG`.
 
 A private address is reached directly, through the gate; a public one
@@ -363,7 +366,8 @@ Nothing needs them: a session that is never told finds out as connections
 fail.
 
 `renewCircuits()` puts the next connections on new paths through the
-Tor network: no circuit a connection has used is used again, and the exit
+Tor network: no circuit a connection has used is used again, except by
+a connection opened `beside` a socket still on it, and the exit
 relays kept with `exit: { keep: true }` are let go of. A new circuit may
 still pass through the same relays, its exit relay among them, so it
 does not promise a server another address. Connections already open stay

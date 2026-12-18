@@ -72,14 +72,17 @@ and the server sees it come from the same address. It is for a protocol
 that opens a second connection to a port the server names, and accepts
 it only from the address the first came from, such as FTP's passive
 data connections. `host` must then be an IP address of the public
-internet. Nothing is chosen anew: if the circuit cannot carry the
+internet, and the connection goes through `beside`'s session, whatever
+`session` the call names. Nothing is chosen anew: the connection goes on
+that socket's circuit even where the session's rules would give it
+another, as in a `fresh` scope, and if the circuit cannot carry the
 connection, it fails, with `ECONNREFUSED` where the exit relay refuses
 the port, `ECONNRESET` once the circuit has closed,
 `ERR_UNDERNEATH_UNSUPPORTED` beside a direct connection or one to an
 onion service, `ERR_UNDERNEATH_INVALID_ADDRESS` for an address of this
-machine or its network, `ENOTCONN` if `beside` has not
-connected, and `EPIPE` once it is destroyed. A scope with `exit: { ports }` picks a circuit whose exit
-relay allows the ports the protocol will need.
+machine or its network, `ENOTCONN` if `beside` has not connected, and
+`EPIPE` once it is destroyed. `beside` with a `host` that is not an IP
+address, or with `path`, throws `ERR_INVALID_ARG_VALUE`.
 
 ```ts
 import { connect } from 'underneath/net';
@@ -92,6 +95,12 @@ control.once('connect', () => {
 });
 control.on('error', () => control.destroy());
 ```
+
+A scope with `exit: { ports }` prefers, for its connections by address,
+an exit relay that also allows the ports the protocol will need, at most
+64 different ones. A connection by name takes its own path, and one by
+address takes another where no such exit relay is available: connect the
+first connection by address for the preference to apply.
 
 `createServer` returns a `Server` with the members of `net.Server`. It
 listens on a private address of this machine, a Unix socket, a named pipe
@@ -114,8 +123,12 @@ before `'connection'`. An admitted account cannot make instances of the
 pipe, so it cannot take the pipe's name. Accounts are named by SID
 alone, never by name: finding a domain account by its name can ask a
 domain controller over the network, outside Tor. A socket the server
-accepts on a pipe gives its client's SID as `socket.clientAccount`.
-Elsewhere `admit` fails with `ERR_UNDERNEATH_UNSUPPORTED`.
+accepts on a pipe gives its client's SID as `socket.clientAccount`, or
+`undefined` where Windows does not give the account, as for a client
+that runs with more rights than the server. An `admit` list that is
+empty, longer than 64 or not of SIDs, or `admit` without `path`, comes as
+the server's `'error'`. Elsewhere `admit` fails with
+`ERR_UNDERNEATH_UNSUPPORTED`.
 
 The options of `createServer` are those of `net.createServer`:
 `allowHalfOpen`, `pauseOnConnect` and `highWaterMark`, which each accepted

@@ -95,11 +95,14 @@ Each is described in its chapter:
   sets none on a socket it listens on: with a umask of `022` only the
   user may connect, with `000` every user on the machine can. Put the
   socket in a folder only the user can enter.
-- **On Windows**, the package reads and sets no permissions. A named
+- **On Windows**, the package sets no permissions of its own. A named
   pipe is created with Windows' default security, which lets every user
-  on the machine connect to it. A key file or service folder written
-  there takes the permissions of the folder it is written in, and key
-  files are not checked for being private when read.
+  on the machine connect to it, unless `listen({ path, admit })` names
+  the accounts it admits, as
+  [Moving code over](modules.md#underneathnet) describes. A key file or
+  service folder written there takes the permissions of the folder it is
+  written in, and key files are not checked for being private when
+  read.
 - **A pluggable transport is a program the application trusts.** It
   makes its own connections, outside the gate, and runs as the user with
   the process's environment. It is not stopped when the session closes,
