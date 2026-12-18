@@ -66,6 +66,31 @@ abort, and the package's `session`. `noDelay`, `keepAlive` and
 `setKeepAlive` are. `localAddress`, `localPort`, `family`, `lookup` and
 the like have no meaning through Tor and are not taken.
 
+`beside`, the package's own, opens the connection on the circuit of a
+connected socket through Tor, so it leaves through the same exit relay
+and the server sees it come from the same address. It is for a protocol
+that opens a second connection to a port the server names, and accepts
+it only from the address the first came from, such as FTP's passive
+data connections. `host` must then be an IP address of the public
+internet. Nothing is chosen anew: if the circuit cannot carry the
+connection, it fails, with `ECONNREFUSED` where the exit relay refuses
+the port, `ECONNRESET` once the circuit has closed, and
+`ERR_UNDERNEATH_UNSUPPORTED` beside a direct connection or one to an
+onion service. A scope with `exit: { ports }` picks a circuit whose exit
+relay allows the ports the protocol will need.
+
+```ts
+import { connect } from 'underneath/net';
+
+const control = connect({ host: 'ftp.example.com', port: 21 });
+control.once('connect', () => {
+  // The port and address the server named for its data connection.
+  const data = connect({ host: '198.51.100.7', port: 50123, beside: control });
+  data.on('error', () => data.destroy());
+});
+control.on('error', () => control.destroy());
+```
+
 `createServer` returns a `Server` with the members of `net.Server`. It
 listens on a private address of this machine, a Unix socket, a named pipe
 or [an onion address](onion-services.md):
@@ -76,6 +101,19 @@ import { createServer } from 'underneath/net';
 const server = createServer((socket) => socket.pipe(socket));
 server.listen(0, '127.0.0.1', () => console.log(server.address()));
 ```
+
+On Windows, `listen({ path, admit })` limits who may open a named pipe:
+`admit` names accounts by their security identifiers (SIDs), 1 to 64,
+such as `'S-1-5-21-3623811015-3361044348-30300820-1013'`, which
+`whoami /user` prints. Only they, the pipe's owner (the account the
+process runs as) and the system may then open the pipe, and no one
+logged on over the network; a client of another account is disconnected
+before `'connection'`. An admitted account cannot make instances of the
+pipe, so it cannot take the pipe's name. Accounts are named by SID
+alone, never by name: finding a domain account by its name can ask a
+domain controller over the network, outside Tor. A socket the server
+accepts on a pipe gives its client's SID as `socket.clientAccount`.
+Elsewhere `admit` fails with `ERR_UNDERNEATH_UNSUPPORTED`.
 
 The options of `createServer` are those of `net.createServer`:
 `allowHalfOpen`, `pauseOnConnect` and `highWaterMark`, which each accepted

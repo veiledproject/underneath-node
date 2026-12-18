@@ -26,6 +26,7 @@ export type {
   ExposureEvent,
   OfflineReason,
   PurgeOptions,
+  ReadyEvent,
   ScopeOptions,
   SessionEventMap,
   SessionInterface,

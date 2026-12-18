@@ -2130,12 +2130,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "91d3c7928816ab9ebef4682f0ade7e64c74f0ecd50428cef4eeaa5aa62155307"
 
 [[package]]
-name = "linux-raw-sys"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
-
-[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2155,17 +2149,6 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
-
-[[package]]
-name = "machine-uid"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfe0d6336d341b10ae80e099b8f3c59f34bf8aef66ef25e83aa98bf2955c0ae7"
-dependencies = [
- "libc",
- "windows-registry",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "memchr"
@@ -3073,19 +3056,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf0c4a6ece9950b9abdb62b1cfcf2a68b3b67a10ba445b3bb85be2a293d0632"
 dependencies = [
  "nom",
-]
-
-[[package]]
-name = "rustix"
-version = "1.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
-dependencies = [
- "bitflags",
- "errno",
- "libc",
- "linux-raw-sys",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5124,9 +5094,9 @@ dependencies = [
 
 [[package]]
 name = "underneath"
-version = "0.1.2"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0577713ef35cf2763589e8e73f2e367d1f57345db14aec6df200808b20701630"
+checksum = "679c95ff3b24934a0bebd1a2f1a34eac78bdecbc06233e8c5ed7377b36115370"
 dependencies = [
  "arti-client",
  "aws-lc-rs",
@@ -5135,9 +5105,8 @@ dependencies = [
  "futures-core",
  "futures-io",
  "futures-task",
- "machine-uid",
+ "liblzma-sys",
  "rusqlite",
- "rustix",
  "rustls",
  "safelog",
  "socket2",
@@ -5158,6 +5127,7 @@ dependencies = [
  "tor-proto",
  "tor-protover",
  "tor-rtcompat",
+ "underneath-system",
  "zeroize",
 ]
 
@@ -5171,6 +5141,16 @@ dependencies = [
  "tokio",
  "underneath",
  "zeroize",
+]
+
+[[package]]
+name = "underneath-system"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eca48b1bc90479d8b290063784e37367298a80fb942843537e5fd97e483156be"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5494,17 +5474,6 @@ checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core",
  "windows-link 0.2.1",
-]
-
-[[package]]
-name = "windows-registry"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720"
-dependencies = [
- "windows-link 0.2.1",
- "windows-result",
- "windows-strings",
 ]
 
 [[package]]

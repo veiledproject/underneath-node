@@ -69,21 +69,21 @@ A session is an `EventEmitter`. Its events are typed:
 `session.on('exposure', ({ exposure, to }) => …)` checks the listener's
 arguments.
 
-| Event              | Arguments          | When                                                                 |
-| ------------------ | ------------------ | -------------------------------------------------------------------- |
-| `'starting'`       |                    | The session is connecting to the Tor network.                        |
-| `'ready'`          |                    | The session is connected to the Tor network.                         |
-| `'offline'`        | `{ reason }`       | The session has lost the Tor network.                                |
-| `'online'`         |                    | The session has the Tor network again.                               |
-| `'exposure'`       | `{ exposure, to }` | The gate admitted something outside Tor.                             |
-| `'connectFailed'`  | `{ to, from? }`    | A direct connection the gate admitted failed.                        |
-| `'dropped'`        | `{ from }`         | Something from a public address reached a listener, and was dropped. |
-| `'reachable'`      | `{ address }`      | An onion address the session listens on is published.                |
-| `'unreachable'`    | `{ address }`      | An onion address the session listens on could not be published.      |
-| `'stateDiscarded'` |                    | What the session kept from its last run could not be used.           |
-| `'stateNotKept'`   |                    | The session was asked to keep its state, but cannot this run.        |
-| `'outdated'`       | `{ lacking }`      | The Tor network recommends a newer release of the package.           |
-| `'obsolete'`       | `{ lacking }`      | The Tor network no longer accepts this release.                      |
+| Event              | Arguments                 | When                                                                                                                                               |
+| ------------------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'starting'`       |                           | The session is connecting to the Tor network.                                                                                                      |
+| `'ready'`          | `{ fromKeptState, took }` | The session is connected to the Tor network: whether it started from what it kept from its last run, and how long the start took, in milliseconds. |
+| `'offline'`        | `{ reason }`              | The session has lost the Tor network.                                                                                                              |
+| `'online'`         |                           | The session has the Tor network again.                                                                                                             |
+| `'exposure'`       | `{ exposure, to }`        | The gate admitted something outside Tor.                                                                                                           |
+| `'connectFailed'`  | `{ to, from? }`           | A direct connection the gate admitted failed.                                                                                                      |
+| `'dropped'`        | `{ from }`                | Something from a public address reached a listener, and was dropped.                                                                               |
+| `'reachable'`      | `{ address }`             | An onion address the session listens on is published.                                                                                              |
+| `'unreachable'`    | `{ address }`             | An onion address the session listens on could not be published.                                                                                    |
+| `'stateDiscarded'` |                           | What the session kept from its last run could not be used.                                                                                         |
+| `'stateNotKept'`   |                           | The session was asked to keep its state, but cannot this run.                                                                                      |
+| `'outdated'`       | `{ lacking }`             | The Tor network recommends a newer release of the package.                                                                                         |
+| `'obsolete'`       | `{ lacking }`             | The Tor network no longer accepts this release.                                                                                                    |
 
 `reason` is one of `'noNetwork'`, `'filtered'`, `'torUnreachable'`,
 `'clockSkewed'`, `'noRelayList'` and `'other'`: why the session cannot
@@ -180,6 +180,8 @@ connections are never pooled across scopes.
 | Option      | What it does                                                                                                                                                                                                                                                                                                                      |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `isolation` | Keeps the scope's connections through Tor on circuits of their own, which no connection under another key shares.                                                                                                                                                                                                                 |
+| `fresh`     | Gives each of the scope's connections and lookups through Tor a circuit of its own, which nothing else shares. It replaces `isolation`, and is replaced by it, in a scope of the scope.                                                                                                                                           |
+| `clientKey` | A client key for one onion service that requires client authorization, which the scope's connections to that service use, and which the Tor client holds only while they are made.                                                                                                                                                |
 | `family`    | `4` or `6`: its lookups, and connections by a name the session knows, use only addresses of that family.                                                                                                                                                                                                                          |
 | `refuse`    | Exposures it refuses, beyond the session's.                                                                                                                                                                                                                                                                                       |
 | `strict`    | Refuses every exposure.                                                                                                                                                                                                                                                                                                           |
@@ -205,6 +207,23 @@ await forBob.body?.cancel();
 
 Two circuits may still pass through the same relays; isolation keeps
 them apart, not their relays.
+
+Where no two connections should share a circuit at all, such as
+connections made on behalf of different peers, `fresh: true` gives each
+connection and lookup a circuit of its own. It is slower: each waits for
+a circuit to be built for it.
+
+```ts
+import { Session } from 'underneath';
+import { connect } from 'underneath/net';
+
+const session = new Session({ name: 'my-app' });
+const dials = session.with({ fresh: true });
+const one = connect({ host: 'example.com', port: 443, session: dials });
+const two = connect({ host: 'example.com', port: 443, session: dials });
+one.on('error', () => one.destroy());
+two.on('error', () => two.destroy());
+```
 
 A site that expects the requests of one login to come from one address
 gets that with `exit: { keep: true }`: the first connection to a host
@@ -257,8 +276,13 @@ const session = new Session({
   hosts: { 'printer.office.example.com': ['192.168.1.20'] },
 });
 session.setHost('nas.office.example.com', ['192.168.1.30', 'fd00::30']);
-session.deleteHost('printer.office.example.com');
+session.deleteHost('printer.office.example.com'); // true
 ```
+
+`deleteHost()` returns whether addresses were given for the name, as
+`Map.prototype.delete` does. Names match whatever their case and a final
+dot. The session holds at most 64 addresses a name and 4096 names; more
+fail with `ERR_UNDERNEATH_INVALID_CONFIG`.
 
 A private address is reached directly, through the gate; a public one
 through Tor, by address. A name that no connection would ever look up

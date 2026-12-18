@@ -70,12 +70,13 @@ enum Listening {
     /// A listener on a path, with the file it made, or on an abstract name,
     /// which has none.
     Unix(underneath::net::UnixListener, Option<SocketFile>),
-    /// A named pipe: the handle that makes its instances, its name, and
-    /// its first instance until accepting starts.
+    /// A named pipe: the handle that makes its instances, its name, the
+    /// accounts it admits, and its first instance until accepting starts.
     #[cfg(windows)]
     Pipe(
         Net,
         String,
+        Vec<underneath::net::windows::named_pipe::Account>,
         Mutex<Option<underneath::net::windows::named_pipe::NamedPipeServer>>,
     ),
 }
@@ -192,7 +193,13 @@ impl NativeListener {
     }
 
     #[cfg(unix)]
-    pub fn bind_path(net: &Net, path: &str) -> napi::Result<Self> {
+    pub fn bind_path(net: &Net, path: &str, admit: Vec<String>) -> napi::Result<Self> {
+        if !admit.is_empty() {
+            return Err(failure(&std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "admitting accounts is for named pipes, on Windows",
+            )));
+        }
         if let Some(name) = path.strip_prefix('\0') {
             let address = abstract_address(name)?;
             let listener =
@@ -218,16 +225,28 @@ impl NativeListener {
     }
 
     #[cfg(windows)]
-    pub fn bind_path(net: &Net, path: &str) -> napi::Result<Self> {
-        use underneath::net::windows::named_pipe::ServerOptions;
+    pub fn bind_path(net: &Net, path: &str, admit: Vec<String>) -> napi::Result<Self> {
+        use underneath::net::windows::named_pipe::{Account, ServerOptions};
+        let accounts = admit
+            .iter()
+            .map(|sid| Account::parse(sid))
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(|e| crate::error::invalid(e.to_string()))?;
         // The first instance is made here, so a pipe that cannot be made or
         // that the gate refuses fails the bind; accepting takes it over.
-        let first = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(net, path)
-            .map_err(|e| failure(&e))?;
+        let mut options = ServerOptions::new();
+        options.first_pipe_instance(true);
+        for account in &accounts {
+            options.admit(account.clone());
+        }
+        let first = options.create(net, path).map_err(|e| failure(&e))?;
         Ok(Self::new(
-            Listening::Pipe(net.clone(), path.to_owned(), Mutex::new(Some(first))),
+            Listening::Pipe(
+                net.clone(),
+                path.to_owned(),
+                accounts,
+                Mutex::new(Some(first)),
+            ),
             path_address(path),
         ))
     }
@@ -297,6 +316,7 @@ async fn deliver(
 async fn accept_pipes(
     net: Net,
     path: String,
+    accounts: Vec<underneath::net::windows::named_pipe::Account>,
     mut server: underneath::net::windows::named_pipe::NamedPipeServer,
     sink: Arc<Mutex<ConnectionSink>>,
 ) {
@@ -304,6 +324,10 @@ async fn accept_pipes(
     let delivering = Arc::new(Semaphore::new(MOST_DELIVERING));
     let mut options = ServerOptions::new();
     options.first_pipe_instance(false);
+    // Every instance admits the same accounts as the first.
+    for account in accounts {
+        options.admit(account);
+    }
     loop {
         if let Err(error) = server.connect().await {
             deliver(&sink, &delivering, Err(failure(&error))).await;
@@ -317,7 +341,13 @@ async fn accept_pipes(
             }
         };
         let connected = std::mem::replace(&mut server, next);
-        let stream = NativeStream::new(Box::new(connected), None, None);
+        // Read now, while the client is connected; the core disconnects a
+        // client whose account the pipe does not admit before this.
+        let account = connected
+            .client_account()
+            .ok()
+            .map(|account| account.sid().to_owned());
+        let stream = NativeStream::new(Box::new(connected), None, None).with_account(account);
         if !deliver(&sink, &delivering, Ok(stream)).await {
             return;
         }
@@ -345,12 +375,17 @@ impl NativeListener {
         let sink = Arc::new(Mutex::new(sink));
         *lock(&self.sink) = Some(Arc::clone(&sink));
         #[cfg(windows)]
-        if let Listening::Pipe(net, path, first) = listening.as_ref() {
+        if let Listening::Pipe(net, path, accounts, first) = listening.as_ref() {
             let Some(first) = lock(first).take() else {
                 return;
             };
-            let task =
-                napi::bindgen_prelude::spawn(accept_pipes(net.clone(), path.clone(), first, sink));
+            let task = napi::bindgen_prelude::spawn(accept_pipes(
+                net.clone(),
+                path.clone(),
+                accounts.clone(),
+                first,
+                sink,
+            ));
             *lock(&self.acceptor) = Some(task);
             return;
         }
@@ -505,7 +540,7 @@ mod tests {
         .unwrap();
         let key = underneath::onion::OnionKey::generate().unwrap();
         let address = key.address().to_owned();
-        session.add_onion_key(key);
+        session.add_onion_key(key).unwrap();
         let onions = Onions::default();
         lock(&onions).insert(
             address.clone(),
@@ -514,6 +549,7 @@ mod tests {
                 binding: 0,
                 published: true,
                 defences: underneath::onion::Defences::new(),
+                client_padding: None,
             },
         );
         let first = OnionLease::new(session.clone(), Arc::clone(&onions), address.clone());

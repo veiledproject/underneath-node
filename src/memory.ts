@@ -131,8 +131,19 @@ function defencesOf(options: NativeOnionOptions): string {
   return JSON.stringify([
     rate === undefined || burst === undefined ? null : [rate, burst],
     points ?? null,
+    // The padding of the descriptor, which a further server must ask for too.
+    options.clientPadding ?? null,
   ]);
 }
+
+/** The most addresses the core's address book holds for one name. */
+const MOST_ADDRESSES = 64;
+
+/** The most names the core's address book holds. */
+const MOST_NAMES = 4096;
+
+/** The most client keys a session of the core holds, one for each service. */
+const MOST_CLIENT_KEYS = 1024;
 
 /** Returns the set of public keys, as hex, that `clients` holds. */
 function admitted(clients: readonly Buffer[]): Set<string> {
@@ -279,8 +290,15 @@ class Pipe {
 export class MemoryStream implements NativeStream {
   readonly peer: NativeAddress | null;
   readonly local: NativeAddress | null;
+  /** A test session's pipes report no client's account. */
+  readonly account = null;
   /** Whether the stream runs through Tor, which ends it when the session ends. */
   viaTor = false;
+  /**
+   * Opens a connection on this stream's circuit, for a stream through an
+   * exit relay; `undefined` for any other.
+   */
+  beside: ((address: string, port: number) => Promise<NativeStream>) | undefined;
   #in: Pipe;
   #out: Pipe;
   #other: MemoryStream | undefined;
@@ -313,6 +331,24 @@ export class MemoryStream implements NativeStream {
     this.#out = outbound;
     this.peer = peer;
     this.local = local;
+  }
+
+  /** Opens a connection beside this stream, as the addon's does. */
+  async connectBeside(address: string, port: number): Promise<NativeStream> {
+    await Promise.resolve();
+    if (isIP(address) === 0) {
+      throw failure('ERR_INVALID_ARG_VALUE', `${JSON.stringify(address)} is not an IP address`);
+    }
+    if (this.#destroyed) {
+      throw failure('EPIPE', 'broken pipe');
+    }
+    if (this.beside === undefined) {
+      throw failure(
+        'ERR_UNDERNEATH_UNSUPPORTED',
+        'a connection beside a stream that leaves through no exit relay cannot be made',
+      );
+    }
+    return this.beside(address, port);
   }
 
   /** Returns the two ends of a new stream, each with its own addresses. */
@@ -1197,6 +1233,8 @@ class World {
   announced = new Set<string>();
   // The client keys the session holds, by onion address, as hex public keys.
   clientKeys = new Map<string, string>();
+  // How many circuits of their own connections of `fresh` handles took.
+  fresh = 0;
   name = 'test';
   // What the circuits' addresses are made from, and how often they were renewed.
   seed = randomBytes(16);
@@ -1209,6 +1247,13 @@ class World {
   /** Creates the world of a session whose first handle's listeners are `sinks`. */
   constructor(sinks: ((event: NativeEvent) => void)[]) {
     this.sessionSinks = sinks;
+  }
+
+  /** Returns the address a server sees for a circuit no other connection shares. */
+  freshCircuit(): string {
+    this.fresh += 1;
+    // No isolation key holds a NUL byte at its start, so none shares this.
+    return this.circuit(`\u0000fresh ${String(this.fresh)}`);
   }
 
   /** Returns the address a server sees for a client's circuit of `isolation`, which renewal changes. */
@@ -1245,6 +1290,11 @@ export class MemorySession implements NativeSession {
   #family: number | undefined;
   // The circuits this handle's connections through Tor share.
   #isolation = '';
+  // Whether each connection through Tor takes a circuit of its own.
+  #fresh = false;
+  // The client key this handle's connections to its service use: the
+  // service's host and the key's public key in hex.
+  #clientKey: { host: string; publicKey: string } | undefined;
   // Whether this handle reads no hosts file.
   #noHostsFile = false;
   // What every handle on the session shares.
@@ -1395,7 +1445,27 @@ export class MemorySession implements NativeSession {
     if (fault?.kind === 'reset') {
       opened.resetAfter(fault.afterBytes ?? 0);
     }
+    if (opened.viaTor && !isOnion(name)) {
+      opened.beside = (address, to) => this.#beside(address, to);
+    }
     return opened;
+  }
+
+  /**
+   * Opens a connection to `address` beside a stream through an exit relay.
+   * Every exit relay of a test session reaches every route, so this is a
+   * connection to `address` through Tor, as the core makes one on the same
+   * circuit.
+   */
+  async #beside(address: string, port: number): Promise<NativeStream> {
+    this.#check();
+    if (zoneOf(address) !== undefined) {
+      throw failure(
+        'ERR_UNDERNEATH_INVALID_ADDRESS',
+        'no exit relay is asked for an address of this machine or its network',
+      );
+    }
+    return this.connect(address, port);
   }
 
   /** Connects to the Unix socket or named pipe at `path`. */
@@ -1521,8 +1591,8 @@ export class MemorySession implements NativeSession {
       ) {
         throw failure(
           'ERR_INVALID_ARG_VALUE',
-          'the onion address is listened on already with other clients, publication or ' +
-            'introduction settings: every server on one address must ask for the same',
+          'the onion address is listened on already with other clients, padding, publication ' +
+            'or introduction settings: every server on one address must ask for the same',
         );
       }
     } else {
@@ -1599,6 +1669,15 @@ export class MemorySession implements NativeSession {
   /** Adds the key for an onion service that requires client authorization. */
   addClientKey(key: NativeClientKey): void {
     this.#check();
+    if (
+      !this.#world.clientKeys.has(key.address) &&
+      this.#world.clientKeys.size >= MOST_CLIENT_KEYS
+    ) {
+      throw failure(
+        'ERR_UNDERNEATH_INVALID_CONFIG',
+        `a session holds at most ${String(MOST_CLIENT_KEYS)} client keys`,
+      );
+    }
     this.#world.clientKeys.set(key.address, key.publicKey.toString('hex'));
   }
 
@@ -1609,8 +1688,16 @@ export class MemorySession implements NativeSession {
   }
 
   /** Listens on the Unix socket or named pipe at `path`. */
-  async listenPath(path: string): Promise<NativeListener> {
+  async listenPath(path: string, admit?: string[] | null): Promise<NativeListener> {
     this.#check();
+    // As in the addon: only a named pipe admits accounts. A test session
+    // admits every client of one.
+    if (admit !== undefined && admit !== null && admit.length > 0 && process.platform !== 'win32') {
+      throw failure(
+        'ERR_UNDERNEATH_UNSUPPORTED',
+        'admitting accounts is for named pipes, on Windows',
+      );
+    }
     const exposure = pathExposure(path, process.platform);
     // As in the core, the gate admits the path, and reports it, before
     // anything is bound.
@@ -1907,7 +1994,7 @@ export class MemorySession implements NativeSession {
   }
 
   /** Opens another handle on the session, with `scope`'s rules added to this handle's. */
-  derive(scope: NativeScope): NativeSession {
+  derive(scope: NativeScope, clientKey?: NativeClientKey | null): NativeSession {
     this.#check();
     const handle = new MemorySession();
     handle.#world = this.#world;
@@ -1915,7 +2002,13 @@ export class MemorySession implements NativeSession {
     handle.#strict = this.#strict || scope.strict;
     handle.#refuse = new Set([...this.#refuse, ...scope.refuse]);
     handle.#family = scope.family ?? this.#family;
-    handle.#isolation = scope.isolation ?? this.#isolation;
+    // `fresh` and `isolation` replace each other, as in the addon.
+    handle.#fresh = scope.fresh || (scope.isolation === undefined && this.#fresh);
+    handle.#isolation = scope.fresh ? '' : (scope.isolation ?? this.#isolation);
+    handle.#clientKey =
+      clientKey === undefined || clientKey === null
+        ? this.#clientKey
+        : { host: onionHost(clientKey.address), publicKey: clientKey.publicKey.toString('hex') };
     handle.#noHostsFile = this.#noHostsFile || scope.noHostsFile;
     return handle;
   }
@@ -1935,13 +2028,26 @@ export class MemorySession implements NativeSession {
         throw failure('ERR_INVALID_ARG_VALUE', `${JSON.stringify(address)} is not an IP address`);
       }
     }
+    // The core's limits: 64 addresses a name, and 4096 names.
+    if (addresses.length > MOST_ADDRESSES) {
+      throw failure(
+        'ERR_UNDERNEATH_INVALID_CONFIG',
+        `the address book holds at most ${String(MOST_ADDRESSES)} addresses a name`,
+      );
+    }
+    if (!this.#world.book.has(key) && this.#world.book.size >= MOST_NAMES) {
+      throw failure(
+        'ERR_UNDERNEATH_INVALID_CONFIG',
+        `the address book holds at most ${String(MOST_NAMES)} names`,
+      );
+    }
     this.#world.book.set(key, addresses.map(hostKey));
   }
 
-  /** Forgets the addresses given for `name`; the hosts file's stay. */
-  deleteHost(name: string): void {
+  /** Forgets the addresses given for `name`, and says whether any were given; the hosts file's stay. */
+  deleteHost(name: string): boolean {
     this.#check();
-    this.#world.book.delete(hostKey(name));
+    return this.#world.book.delete(hostKey(name));
   }
 
   /** Publishes the onion address `address`, or stops publishing it. */
@@ -1968,7 +2074,15 @@ export class MemorySession implements NativeSession {
     if (admits === undefined) {
       return;
     }
-    const key = this.#world.clientKeys.get(host);
+    const held = this.#world.clientKeys.get(host);
+    const own = this.#clientKey?.host === host ? this.#clientKey.publicKey : undefined;
+    if (own !== undefined && held !== undefined && own !== held) {
+      throw failure(
+        'ERR_UNDERNEATH_ONION_KEY_IN_USE',
+        'another client key for the onion service is in use',
+      );
+    }
+    const key = own ?? held;
     if (key === undefined) {
       throw failure(
         'ERR_UNDERNEATH_ONION_NEEDS_KEY',
@@ -2042,6 +2156,7 @@ export class MemorySession implements NativeSession {
       return Promise.resolve();
     }
     this.#world.starting ??= (async () => {
+      const began = performance.now();
       this.#emit({ kind: 'starting' });
       await delay(this.#world.bootstrap.delay);
       // The start is the session's: only the end of the session ends it,
@@ -2053,7 +2168,8 @@ export class MemorySession implements NativeSession {
         throw torUnreachable();
       }
       this.#world.started = true;
-      this.#emit({ kind: 'ready' });
+      // A test session keeps nothing between runs.
+      this.#emit({ kind: 'ready', fromKeptState: false, took: performance.now() - began });
     })().finally(() => {
       this.#world.starting = undefined;
     });
@@ -2386,7 +2502,11 @@ export class MemorySession implements NativeSession {
       client = { peer: { address, family: familyOf(address), port }, local: null };
     } else if ('listener' in destination.to && destination.to.listener.circuits) {
       server = {
-        peer: { address: this.#world.circuit(this.#isolation), family: 'IPv6', port: 0 },
+        peer: {
+          address: this.#fresh ? this.#world.freshCircuit() : this.#world.circuit(this.#isolation),
+          family: 'IPv6',
+          port: 0,
+        },
         local: null,
       };
     }

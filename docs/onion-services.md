@@ -284,6 +284,13 @@ On the service's side:
   that admits any client can be limited to named ones this way, but not
   opened again to any: for that, close every server on the address and
   listen again without `clientAuth`.
+- The descriptor lists one entry for each client the address admits,
+  which anyone who fetches it can count, though not read. The entries are
+  padded with entries for keys nobody holds, which look the same as a
+  real client's, to the next multiple of 16; `clientPadding: n` lists at
+  least `n`, up to `onion.MAX_CLIENTS`, so the descriptor does not show
+  how many clients there are. It stays while `setClientAuth()` replaces
+  the clients, and every server on one address must ask for the same.
 - A `ClientPublicKey` is not a secret. Its text, `descriptor:x25519:…`,
   is what a client hands the operator: `ClientPublicKey.from(text)` reads
   it, and `String(key)` writes it. `onion.readClientPublicKeys(dir)` reads
@@ -295,6 +302,14 @@ On the client's side:
 - The session's `clientKeys` option, or `session.addClientKey(key)`, gives
   it the key for one service; `session.removeClientKey(address)` takes it
   away. Keys are held in memory only.
+- `session.with({ clientKey: key })` makes a scope whose connections to
+  that service use the key, and no other connections. The Tor client
+  holds the key only while such a connection is being made, and lets go
+  of it once the last of them has been made, so no key outlives the
+  connections it is for and there is nothing to remove later. The client
+  holds one key a service: while the session or another scope uses
+  another key for the same service, a connection fails with
+  `ERR_UNDERNEATH_ONION_KEY_IN_USE`.
 - `key.export()` and `onion.importClientKey(address, secret)` move a
   `ClientKey` to and from the application's own store.
   `importClientKey` clears the bytes it is given as soon as it takes
@@ -305,6 +320,8 @@ On the client's side:
 - A connection fails with `ERR_UNDERNEATH_ONION_NEEDS_KEY` if the service
   requires a key and the session has none for it, and with
   `ERR_UNDERNEATH_ONION_WRONG_KEY` if the service does not accept it.
+  A session holds at most 1024 client keys, one a service; a key for
+  another service after that fails with `ERR_UNDERNEATH_INVALID_CONFIG`.
 
 The clients an address admits decide who can find it, not who may use
 it: a client whose key is removed may still reach the address for a while

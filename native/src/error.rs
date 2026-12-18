@@ -65,6 +65,7 @@ fn code_of(error: &std::io::Error) -> String {
             ErrorKind::OnionNoAnswer => "ERR_UNDERNEATH_ONION_NO_ANSWER",
             ErrorKind::OnionNeedsKey => "ERR_UNDERNEATH_ONION_NEEDS_KEY",
             ErrorKind::OnionWrongKey => "ERR_UNDERNEATH_ONION_WRONG_KEY",
+            ErrorKind::OnionKeyInUse => "ERR_UNDERNEATH_ONION_KEY_IN_USE",
             ErrorKind::NotPublished => "ERR_UNDERNEATH_NOT_PUBLISHED",
             ErrorKind::InvalidClients => "ERR_UNDERNEATH_INVALID_CLIENTS",
             _ => "ERR_UNDERNEATH_FAILED",

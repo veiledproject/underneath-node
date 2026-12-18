@@ -310,10 +310,15 @@ test('the global fetch', async () => {
   listens, and a change to the clients it admits applies to the next
   connection: there is no descriptor to publish, cache or fetch, and no
   introduction defence.
-- **Circuits.** Each isolation has its own circuit, and `renewCircuits()`
-  gives later connections new ones, which an onion server sees at a new
-  address; nothing models relays, so no test can show which exit a
-  connection used.
+- **Circuits.** Each isolation has its own circuit, each connection of a
+  `fresh` scope one of its own, and `renewCircuits()` gives later
+  connections new ones, which an onion server sees at a new address;
+  nothing models relays, so no test can show which exit a connection
+  used. A connection `beside` another through Tor goes to the route of
+  its address, as every exit relay of a test session reaches every
+  route, and none is refused.
+- **Named pipes.** `admit` is taken on Windows and admits every client,
+  and `socket.clientAccount` is `undefined`.
 
 ## In production by mistake
 

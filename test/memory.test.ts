@@ -180,6 +180,7 @@ describe('the test session’s handle', () => {
     session.deleteHost('four.test');
     assert.deepEqual(await session.lookup('four.test'), ['127.0.0.1']);
     const scope = session.derive({
+      fresh: false,
       refuse: [],
       strict: false,
       noHostsFile: true,
@@ -250,6 +251,7 @@ describe('the test session’s handle', () => {
 
   it('ends a start in progress with the last handle, not with the handle that began it', async () => {
     const scope = {
+      fresh: false,
       refuse: [],
       strict: false,
       noHostsFile: false,
@@ -325,6 +327,7 @@ describe('the test session’s handle', () => {
     });
     const scope = session.derive({
       isolation: 'b',
+      fresh: false,
       refuse: [],
       strict: false,
       noHostsFile: false,

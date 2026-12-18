@@ -9,12 +9,28 @@ with the version of Underneath the release is built on.
 
 ## [0.2.0] - Unreleased
 
-Built on Underneath 0.1.2.
+Built on Underneath 0.2.0.
 
 The package has no dependencies of its own: `Dispatcher` and `fetch` no
-longer use undici.
+longer use undici. It takes what Underneath 0.2.0 adds.
 
 ### Changed
+
+- `session.deleteHost()` returns whether addresses were given for the
+  name, where it returned `true` for any name.
+- The session's `'ready'` event gives `{ fromKeptState, took }`: whether
+  the session started from what it kept from its last run, and how long
+  the start took, in milliseconds. A listener that takes no arguments is
+  unaffected.
+- An onion address that admits named clients pads the entries of its
+  descriptor to the next multiple of 16, so the descriptor does not show
+  how many clients it admits.
+- A connection by name through a scope of `family` goes to an exit relay
+  that reaches that family, and asks it for that family alone.
+- The session holds at most 64 addresses a name and 4096 names, 1024
+  client keys and 1024 onion keys; more fail with
+  `ERR_UNDERNEATH_INVALID_CONFIG`. A scope's `exit.ports` takes at most
+  64 ports.
 
 - `Dispatcher` is a dispatcher of the package's own, no longer an
   instance of undici's `Agent`, nor declared as one. It takes the same
@@ -28,6 +44,20 @@ longer use undici.
 
 ### Added
 
+- `session.with({ fresh: true })`: a scope whose every connection and
+  lookup through Tor takes a circuit of its own.
+- `session.with({ clientKey })`: a scope whose connections to one onion
+  service use a client key that the Tor client holds only while they are
+  made, and the error code `ERR_UNDERNEATH_ONION_KEY_IN_USE` for another
+  key of the service in use meanwhile.
+- `net.connect({ host, port, beside })`: a connection on the circuit of
+  another connection through Tor, which leaves through the same exit
+  relay, for protocols such as FTP's passive mode.
+- `listen({ onion: { clientPadding } })`: the least number of clients
+  an address's descriptor lists.
+- On Windows, `listen({ path, admit })`: a named pipe that only the
+  accounts named by their SIDs, its owner and the system may open, and
+  `socket.clientAccount`, the SID of a pipe's client.
 - The types of the dispatcher's calls and handlers, `BodyReadable`,
   `DispatchController` and `DispatcherLike`, from the package's root.
 - `fetch` takes any dispatcher, undici's `MockAgent` among them, in its

@@ -460,6 +460,8 @@ export interface NativeEvent {
     address?: string;
     lacking?: string;
     reason?: string;
+    fromKeptState?: boolean;
+    took?: number;
 }
 export interface NativeTransport {
     path: string;
@@ -491,10 +493,12 @@ export interface NativeOnionOptions {
     introductionRate?: number;
     introductionBurst?: number;
     introductionPoints?: number;
+    clientPadding?: number;
     unpublished: boolean;
 }
 export interface NativeScope {
     isolation?: string;
+    fresh: boolean;
     family?: number;
     refuse: string[];
     strict: boolean;
@@ -513,12 +517,12 @@ export interface NativeSession {
     listenOnion(key: NativeOnionKey, port: number, options: NativeOnionOptions): Promise<NativeListener>;
     setOnionClients(address: string, clients: Buffer[]): void;
     setOnionPublished(address: string, published: boolean): void;
-    derive(scope: NativeScope): NativeSession;
+    derive(scope: NativeScope, clientKey?: NativeClientKey | null): NativeSession;
     setHost(name: string, addresses: string[]): void;
-    deleteHost(name: string): void;
+    deleteHost(name: string): boolean;
     addClientKey(key: NativeClientKey): void;
     removeClientKey(address: string): void;
-    listenPath(path: string): Promise<NativeListener>;
+    listenPath(path: string, admit?: string[] | null): Promise<NativeListener>;
     bindUdp(host: string, port: number, family: number): Promise<NativeUdpSocket>;
     bindUdpFor(host: string, port: number, family: number): Promise<NativeUdpSocket>;
     lookup(host: string): Promise<string[]>;
@@ -535,6 +539,7 @@ export interface NativeSession {
 export interface NativeStream {
     readonly peer: NativeAddress | null;
     readonly local: NativeAddress | null;
+    readonly account: string | null;
     start(sink: NativeCallback<Buffer | null>): void;
     want(): void;
     write(data: Buffer): Promise<void>;
@@ -542,6 +547,7 @@ export interface NativeStream {
     destroy(): void;
     ref(): void;
     unref(): void;
+    connectBeside(address: string, port: number): Promise<NativeStream>;
 }
 export interface NativeListener {
     readonly address: NativeListenerAddress;
@@ -1796,7 +1802,7 @@ import { BodyReadable, DispatchController, Dispatcher, fetch } from "./fetch.ts"
 import * as onionKeys from "./onion-namespace.ts";
 import { defaultSession, purge, Session } from "./session.ts";
 export { defaultSession, purge, Session } from "./session.ts";
-export type { Exposure, ExposureEvent, OfflineReason, PurgeOptions, ScopeOptions, SessionEventMap, SessionInterface, SessionOptions, Transport, } from "./session.ts";
+export type { Exposure, ExposureEvent, OfflineReason, PurgeOptions, ReadyEvent, ScopeOptions, SessionEventMap, SessionInterface, SessionOptions, Transport, } from "./session.ts";
 export type { UnderneathError } from "./errors.ts";
 export * as onion from "./onion-namespace.ts";
 export { BodyReadable, DispatchController, Dispatcher, fetch } from "./fetch.ts";
@@ -1877,8 +1883,11 @@ export declare class MemoryStream implements NativeStream {
     #private;
     readonly peer: NativeAddress | null;
     readonly local: NativeAddress | null;
+    readonly account: null;
     viaTor: boolean;
+    beside: ((address: string, port: number) => Promise<NativeStream>) | undefined;
     private constructor();
+    connectBeside(address: string, port: number): Promise<NativeStream>;
     static pair(client: {
         peer: NativeAddress | null;
         local: NativeAddress | null;
@@ -1974,7 +1983,7 @@ export declare class MemorySession implements NativeSession {
     setOnionClients(address: string, clients: Buffer[]): void;
     addClientKey(key: NativeClientKey): void;
     removeClientKey(address: string): void;
-    listenPath(path: string): Promise<NativeListener>;
+    listenPath(path: string, admit?: string[] | null): Promise<NativeListener>;
     bindUdp(host: string, port: number, family: number): Promise<NativeUdpSocket>;
     bindUdpFor(host: string, port: number, family: number): Promise<NativeUdpSocket>;
     lookup(host: string): Promise<string[]>;
@@ -1984,9 +1993,9 @@ export declare class MemorySession implements NativeSession {
     networkChanged(): void;
     close(): Promise<void>;
     closeSync(): void;
-    derive(scope: NativeScope): NativeSession;
+    derive(scope: NativeScope, clientKey?: NativeClientKey | null): NativeSession;
     setHost(name: string, addresses: string[]): void;
-    deleteHost(name: string): void;
+    deleteHost(name: string): boolean;
     setOnionPublished(address: string, published: boolean): void;
 }
 export {};
@@ -2018,6 +2027,7 @@ export interface TcpConnectOpts extends CommonConnectOpts {
     noDelay?: boolean;
     keepAlive?: boolean;
     keepAliveInitialDelay?: number;
+    beside?: Socket;
 }
 export interface IpcConnectOpts extends CommonConnectOpts {
     path: string;
@@ -2055,6 +2065,7 @@ export declare class Socket extends Duplex {
     get bufferSize(): number;
     get pending(): boolean;
     get readyState(): SocketReadyState;
+    get clientAccount(): string | undefined;
     get remoteAddress(): string | undefined;
     get remoteFamily(): string | undefined;
     get remotePort(): number | undefined;
@@ -2082,12 +2093,14 @@ export interface ListenOptions {
     port?: number | string;
     host?: string;
     path?: string;
+    admit?: readonly string[];
     backlog?: number;
     signal?: AbortSignal;
     onion?: {
         key: OnionKey;
         clientAddresses?: "circuit";
         clientAuth?: readonly ClientPublicKey[];
+        clientPadding?: number;
         introductionRate?: {
             perSecond: number;
             burst: number;
@@ -2286,6 +2299,8 @@ export interface SessionOptions {
 }
 export interface ScopeOptions {
     isolation?: string;
+    fresh?: boolean;
+    clientKey?: ClientKey;
     family?: 4 | 6;
     refuse?: readonly Exposure[];
     strict?: boolean;
@@ -2300,11 +2315,16 @@ export interface ExposureEvent {
     exposure: Exposure;
     to: string;
 }
+export interface ReadyEvent {
+    fromKeptState: boolean;
+    took: number;
+}
 export type OfflineReason = "noNetwork" | "filtered" | "torUnreachable" | "clockSkewed" | "noRelayList" | "other";
 export interface SessionEventMap {
     starting: [
     ];
     ready: [
+        event: ReadyEvent
     ];
     stateDiscarded: [
     ];

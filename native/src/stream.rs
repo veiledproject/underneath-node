@@ -2,16 +2,19 @@
 //! `Socket`.
 
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll, ready};
 
 use napi::Env;
 use napi::bindgen_prelude::{Buffer, PromiseRaw, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::sync::Notify;
 use underneath::Net;
+use underneath::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::error::failure;
 
@@ -22,8 +25,78 @@ const MOST_READ: usize = 64 * 1024;
 pub trait Io: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin + 'static> Io for T {}
 
+/// The reading side of a stream.
+type Reader = Box<dyn AsyncRead + Send + Unpin>;
+
+/// The writing side of a stream.
+type Writer = Box<dyn AsyncWrite + Send + Unpin>;
+
 /// The writing side, shared with a write in progress.
-type Writing = Arc<tokio::sync::Mutex<Option<WriteHalf<Box<dyn Io>>>>>;
+type Writing = Arc<tokio::sync::Mutex<Option<Writer>>>;
+
+/// The reading side of a TCP stream, which shares the stream with
+/// `connect_beside`: it reads through a shared reference, as the core's
+/// own read half does.
+struct TcpReading(Arc<OwnedReadHalf>);
+
+impl AsyncRead for TcpReading {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let stream: &underneath::net::TcpStream = (*self.0).as_ref();
+        loop {
+            ready!(stream.poll_read_ready(cx))?;
+            match stream.try_read(buf.initialize_unfilled()) {
+                Ok(read) => {
+                    buf.advance(read);
+                    return Poll::Ready(Ok(()));
+                }
+                // Readiness can be stale; polling again registers the wake.
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => return Poll::Ready(Err(error)),
+            }
+        }
+    }
+}
+
+/// The writing side of a TCP stream. Dropped, it leaves the stream's
+/// writing open, as the other kinds' writing sides do: only `shutdown`
+/// ends it, and dropping the whole stream closes it.
+struct TcpWriting(Option<OwnedWriteHalf>);
+
+impl TcpWriting {
+    fn half(&mut self) -> Pin<&mut OwnedWriteHalf> {
+        Pin::new(self.0.as_mut().expect("held until dropped"))
+    }
+}
+
+impl AsyncWrite for TcpWriting {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        self.half().poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.half().poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.half().poll_shutdown(cx)
+    }
+}
+
+impl Drop for TcpWriting {
+    fn drop(&mut self) {
+        if let Some(half) = self.0.take() {
+            half.forget();
+        }
+    }
+}
 
 /// Whether the stream has been destroyed, which ends a write or a
 /// shutdown in progress: one that waits for a peer that reads nothing
@@ -92,7 +165,9 @@ type DataSink =
 /// A stream of the core.
 #[napi]
 pub struct NativeStream {
-    reading: Mutex<Option<ReadHalf<Box<dyn Io>>>>,
+    reading: Mutex<Option<Reader>>,
+    /// The TCP stream, for `connect_beside`, until the stream is destroyed.
+    beside: Mutex<Option<Arc<OwnedReadHalf>>>,
     writing: Writing,
     /// Woken once for each chunk JavaScript asks for.
     wanted: Arc<Notify>,
@@ -101,13 +176,41 @@ pub struct NativeStream {
     destroyed: Arc<Destroyed>,
     peer: Option<NativeAddress>,
     local: Option<NativeAddress>,
+    /// The SID of the account of a named pipe's client.
+    account: Option<String>,
 }
 
 impl NativeStream {
     pub fn new(stream: Box<dyn Io>, peer: Option<SocketAddr>, local: Option<SocketAddr>) -> Self {
         let (reading, writing) = tokio::io::split(stream);
+        Self::of(Box::new(reading), Box::new(writing), None, peer, local)
+    }
+
+    /// Returns a TCP stream, which can open connections beside itself.
+    pub fn tcp(stream: underneath::net::TcpStream) -> Self {
+        let peer = stream.peer_addr().ok();
+        let local = stream.local_addr().ok();
+        let (reading, writing) = stream.into_split();
+        let reading = Arc::new(reading);
+        Self::of(
+            Box::new(TcpReading(Arc::clone(&reading))),
+            Box::new(TcpWriting(Some(writing))),
+            Some(reading),
+            peer,
+            local,
+        )
+    }
+
+    fn of(
+        reading: Reader,
+        writing: Writer,
+        beside: Option<Arc<OwnedReadHalf>>,
+        peer: Option<SocketAddr>,
+        local: Option<SocketAddr>,
+    ) -> Self {
         Self {
             reading: Mutex::new(Some(reading)),
+            beside: Mutex::new(beside),
             writing: Arc::new(tokio::sync::Mutex::new(Some(writing))),
             wanted: Arc::new(Notify::new()),
             sink: Mutex::new(None),
@@ -115,16 +218,22 @@ impl NativeStream {
             destroyed: Arc::default(),
             peer: peer.map(Into::into),
             local: local.map(Into::into),
+            account: None,
         }
+    }
+
+    /// Returns the stream with the SID of its client's account.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn with_account(mut self, account: Option<String>) -> Self {
+        self.account = account;
+        self
     }
 
     pub async fn connect(net: &Net, host: &str, port: u16) -> napi::Result<Self> {
         let stream = underneath::net::TcpStream::connect(net, (host, port))
             .await
             .map_err(|e| failure(&e))?;
-        let peer = stream.peer_addr().ok();
-        let local = stream.local_addr().ok();
-        Ok(Self::new(Box::new(stream), peer, local))
+        Ok(Self::tcp(stream))
     }
 
     #[cfg(unix)]
@@ -166,6 +275,12 @@ impl NativeStream {
     #[napi(getter)]
     pub fn local(&self) -> Option<NativeAddress> {
         self.local.clone()
+    }
+
+    /// The SID of the account of a named pipe's client, on Windows.
+    #[napi(getter)]
+    pub fn account(&self) -> Option<String> {
+        self.account.clone()
     }
 
     /// Starts reading: from now on each `want` makes one read, whose result
@@ -221,6 +336,31 @@ impl NativeStream {
             }
         });
         *lock(&self.reader) = Some(task);
+    }
+
+    /// Opens a connection to `address` at `port` through Tor, on the
+    /// circuit this stream was opened on, so it leaves through the same
+    /// exit relay.
+    #[napi]
+    pub async fn connect_beside(&self, address: String, port: u16) -> napi::Result<NativeStream> {
+        let ip: std::net::IpAddr = address
+            .parse()
+            .map_err(|_| crate::error::invalid(format!("{address:?} is not an IP address")))?;
+        let Some(stream) = lock(&self.beside).clone() else {
+            return Err(match self.destroyed.is_set() {
+                true => broken(),
+                false => failure(&std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "a connection beside a stream that is not a TCP stream",
+                )),
+            });
+        };
+        let opened = (*stream)
+            .as_ref()
+            .connect_beside(SocketAddr::new(ip, port))
+            .await
+            .map_err(|e| failure(&e))?;
+        Ok(Self::tcp(opened))
     }
 
     /// Asks for one more chunk.
@@ -322,6 +462,7 @@ impl NativeStream {
             task.abort();
         }
         lock(&self.reading).take();
+        lock(&self.beside).take();
         lock(&self.sink).take();
         self.destroyed.set();
         if let Ok(mut writing) = self.writing.try_lock() {

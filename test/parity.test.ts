@@ -92,7 +92,8 @@ for (const [kind, make] of kinds) {
         await readAll(connect({ host: 'printer.lan.example.com', port, session: four })),
         'scoped',
       );
-      assert.equal(session.deleteHost('printer.lan.example.com'), true);
+      assert.equal(session.deleteHost('Printer.lan.example.com.'), true);
+      assert.equal(session.deleteHost('printer.lan.example.com'), false);
       assert.throws(
         () => {
           session.setHost('localhost', ['127.0.0.1']);

@@ -73,7 +73,8 @@
     },
     "pipes": {
       "offered": [
-        "underneath/net: connect({ path }) and Server.listen(path) with a Windows pipe's name"
+        "underneath/net: connect({ path }) and Server.listen(path) with a Windows pipe's name",
+        "Server.listen({ path, admit }) and socket.clientAccount"
       ]
     },
     "blocking": {
@@ -88,7 +89,10 @@
       ]
     },
     "circuits": {
-      "offered": ["session.with({ isolation, family, exit: { keep, share, ports } })"]
+      "offered": [
+        "session.with({ isolation, fresh, family, exit: { keep, share, ports } })",
+        "net.connect({ beside })"
+      ]
     },
     "onion_services": {
       "offered": [
@@ -107,8 +111,10 @@
         "the session option clientKeys",
         "session.addClientKey()",
         "session.removeClientKey()",
+        "session.with({ clientKey })",
         "Server.listen({ onion: { clientAuth } })",
-        "server.setClientAuth()"
+        "server.setClientAuth()",
+        "Server.listen({ onion: { clientPadding } })"
       ]
     },
     "onion_defences": {
@@ -219,7 +225,7 @@
     },
     "Config::resolve": {
       "offered": "the session option hosts",
-      "digest": "5356a4e9b6a3b28c"
+      "digest": "5360d6e9b6ac5c07"
     },
     "Config::sandboxed": {
       "omitted": "for hosts that cannot start programs; Node.js can start programs.",
@@ -325,6 +331,10 @@
       "offered": "the code ERR_UNDERNEATH_OBSOLETE",
       "digest": "c36683c365139311"
     },
+    "ErrorKind::OnionKeyInUse": {
+      "offered": "the code ERR_UNDERNEATH_ONION_KEY_IN_USE",
+      "digest": "c36683c365139311"
+    },
     "ErrorKind::OnionNeedsKey": {
       "offered": "the code ERR_UNDERNEATH_ONION_NEEDS_KEY",
       "digest": "c36683c365139311"
@@ -402,8 +412,8 @@
       "digest": "724646c6f75dc940"
     },
     "Event::Ready": {
-      "offered": "the session's 'ready' event",
-      "digest": "b501af9d75919d4b"
+      "offered": "the session's 'ready' event, with fromKeptState and took",
+      "digest": "cd731964b826ff77"
     },
     "Event::Starting": {
       "offered": "the session's 'starting' event",
@@ -462,12 +472,16 @@
       "digest": "28b6d4f15799c57b"
     },
     "Net::exit_allowing": {
-      "offered": "session.with({ exit: { ports } })",
-      "digest": "35fdf354b42a9100"
+      "offered": "session.with({ exit: { ports } }), which takes at most 64 distinct ports",
+      "digest": "36082554b4333a7b"
+    },
+    "Net::fresh": {
+      "offered": "session.with({ fresh: true })",
+      "digest": "206ee83211c8873c"
     },
     "Net::isolated": {
       "offered": "session.with({ isolation })",
-      "digest": "606bc09fb53e202b"
+      "digest": "60618e9fb53576b0"
     },
     "Net::keeping_exit": {
       "offered": "session.with({ exit: { keep: true } })",
@@ -493,9 +507,13 @@
       "offered": "session.with({ strict })",
       "digest": "3542b0deafa38e69"
     },
+    "Net::with_client_key": {
+      "offered": "session.with({ clientKey })",
+      "digest": "15b269429b5e2b3f"
+    },
     "Net::with_ip_version": {
       "offered": "session.with({ family })",
-      "digest": "44da36829024d547"
+      "digest": "44d00482901c2bcc"
     },
     "Net::without_hosts_file": {
       "offered": "session.with({ hostsFile: false })",
@@ -507,11 +525,11 @@
     },
     "Session::add_client_key": {
       "offered": "session.addClientKey()",
-      "digest": "90bfc2b9d192a9fc"
+      "digest": "90c9f4b9d19b5377"
     },
     "Session::add_onion_key": {
       "offered": "listen({ onion: { key } }), which gives the key to the session",
-      "digest": "4c40258615693be0"
+      "digest": "97e250e4342a0093"
     },
     "Session::blocking_start": {
       "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
@@ -522,8 +540,8 @@
       "digest": "28b6d4f15799c57b"
     },
     "Session::forget_name": {
-      "offered": "session.deleteHost()",
-      "digest": "6d9aa8d3781b6099"
+      "offered": "session.deleteHost(), which returns its answer",
+      "digest": "81e8b0f6de89e3b0"
     },
     "Session::is_onion_listened": {
       "omitted": "Node.js code asks a server, through server.listening; which servers listen on an address is the package's to track.",
@@ -567,7 +585,7 @@
     },
     "Session::resolve": {
       "offered": "session.setHost()",
-      "digest": "c62099c2b0ac1d08"
+      "digest": "c62acbc2b0b4c683"
     },
     "Session::resume": {
       "offered": "session.resume()",
@@ -575,7 +593,7 @@
     },
     "Session::set_onion_clients": {
       "offered": "server.setClientAuth()",
-      "digest": "552b30705a90d4ee"
+      "digest": "5527ca705a8df1c5"
     },
     "Session::set_onion_published": {
       "offered": "listen({ onion: { publish } }) and server.setPublished()",
@@ -944,6 +962,10 @@
     "net::TcpStream::connect": {
       "offered": "net.connect() and net.createConnection()",
       "digest": "8bb588de77025409"
+    },
+    "net::TcpStream::connect_beside": {
+      "offered": "net.connect({ host, port, beside })",
+      "digest": "630075c8703ca673"
     },
     "net::TcpStream::into_split": {
       "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
@@ -1405,6 +1427,10 @@
       "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
       "digest": "fdc8f0be299c5920"
     },
+    "net::blocking::TcpStream::connect_beside": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "41cec445a48523bb"
+    },
     "net::blocking::TcpStream::onion_circuit": {
       "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
       "digest": "b7bc9dc4fb9c7e4f"
@@ -1741,6 +1767,22 @@
       "offered": "net.connect({ path }) and server.listen(path) with a Windows pipe's name",
       "digest": "d6928250f367778f"
     },
+    "net::windows::named_pipe::Account": {
+      "offered": "the SIDs of listen({ path, admit }) and socket.clientAccount",
+      "digest": "790fe8b505b30af4"
+    },
+    "net::windows::named_pipe::Account::of_this_process": {
+      "omitted": "A pipe always admits its owner, the account the process runs as, so a server never names it; and a script that wants its own SID has no use for it in this package's interface.",
+      "digest": "29c211eaf51ed559"
+    },
+    "net::windows::named_pipe::Account::parse": {
+      "offered": "listen({ path, admit }), whose SIDs the addon parses",
+      "digest": "8c38d83b3c45be4a"
+    },
+    "net::windows::named_pipe::Account::sid": {
+      "offered": "socket.clientAccount",
+      "digest": "8bdde7dedb53483e"
+    },
     "net::windows::named_pipe::ClientOptions": {
       "offered": "net.connect({ path }) with a pipe's name",
       "digest": "7243eddb6711e2ac"
@@ -1801,6 +1843,10 @@
       "offered": "the net.Socket a server on a pipe accepts",
       "digest": "c36ad12b4a9ff2f3"
     },
+    "net::windows::named_pipe::NamedPipeServer::client_account": {
+      "offered": "socket.clientAccount on a socket a server on a pipe accepted",
+      "digest": "981d2a15a8f47ed5"
+    },
     "net::windows::named_pipe::NamedPipeServer::connect": {
       "offered": "the server's 'connection' event",
       "digest": "3fd3deb21f4e62fb"
@@ -1848,6 +1894,10 @@
     "net::windows::named_pipe::ServerOptions::access_system_security": {
       "omitted": "node:net opens and serves a Windows pipe in byte mode, for reading and writing, with no further option.",
       "digest": "83b642ae9d9b24c6"
+    },
+    "net::windows::named_pipe::ServerOptions::admit": {
+      "offered": "listen({ path, admit })",
+      "digest": "8b3896a1a1af11c5"
     },
     "net::windows::named_pipe::ServerOptions::create": {
       "offered": "server.listen(path) with a pipe's name",
@@ -1986,7 +2036,7 @@
       "digest": "2dd2a40f47afc02a"
     },
     "onion::Defences::new": {
-      "offered": "listen({ onion: { \u2026 } }) without defences",
+      "offered": "listen({ onion: { … } }) without defences",
       "digest": "2290efa8340351ff"
     },
     "onion::Defences::proof_of_work": {
@@ -2133,6 +2183,10 @@
       "offered": "key.address",
       "digest": "96f9242802f13eb2"
     },
+    "onion::OnionKey::client_padding": {
+      "offered": "listen({ onion: { clientPadding } }), which sets it; the package reads it back nowhere",
+      "digest": "b07de0aca0e6b599"
+    },
     "onion::OnionKey::clients": {
       "offered": "listen({ onion: { clientAuth } }), the clients the application gives",
       "digest": "90c1a0ef1d824631"
@@ -2173,9 +2227,13 @@
       "offered": "listen({ onion: { clientAuth } })",
       "digest": "9aa91fcdbe4eb193"
     },
+    "onion::OnionKey::with_client_padding": {
+      "offered": "listen({ onion: { clientPadding } })",
+      "digest": "69365aed94215db8"
+    },
     "onion::OnionKey::with_clients": {
       "offered": "listen({ onion: { clientAuth } })",
-      "digest": "4c9d55cdc37f1c41"
+      "digest": "4ca0bbcdc381ff6a"
     },
     "onion::OnionKey::with_defences": {
       "offered": "listen({ onion: { introductionRate, introductionPoints } })",

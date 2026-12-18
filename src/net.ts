@@ -79,6 +79,23 @@ export interface TcpConnectOpts extends CommonConnectOpts {
   keepAlive?: boolean;
   /** Accepted and ignored, with `keepAlive`. */
   keepAliveInitialDelay?: number;
+  /**
+   * A connected socket through Tor whose circuit the connection is opened
+   * on, so it leaves through the same exit relay and the server sees it
+   * come from the same address. This is for a protocol that opens a second
+   * connection to a port the server names, and accepts it only from the
+   * address the first came from, such as FTP's passive data connections.
+   * `host` must be an IP address of the public internet, and the
+   * connection goes through `beside`'s session. Nothing is chosen anew:
+   * if the circuit cannot carry the connection, it fails with
+   * `ECONNREFUSED` where the exit relay refuses the port or the address,
+   * `ECONNRESET` once the circuit has closed, which it does when no
+   * connection uses it, and `ERR_UNDERNEATH_UNSUPPORTED` beside a direct
+   * connection or one to an onion service, which leave through no exit
+   * relay. `session.with({ exit: { ports } })` picks a circuit whose exit
+   * relay allows the ports a protocol will need.
+   */
+  beside?: Socket;
 }
 
 /** Where a connection to a Unix socket or a Windows named pipe goes. */
@@ -161,6 +178,7 @@ export class Socket extends Duplex {
   #port: number | undefined;
   #path: string | undefined;
   #peer: NativeAddress | null = null;
+  #account: string | undefined;
   #local: NativeAddress | null = null;
   #onOnion = false;
   #signal: AbortSignal | undefined;
@@ -263,6 +281,16 @@ export class Socket extends Duplex {
     if (host !== undefined && typeof host !== 'string') {
       throw invalidArgType('options.host', 'of type string', host);
     }
+    const beside: unknown = 'path' in options ? undefined : options.beside;
+    if (beside !== undefined) {
+      if (!(beside instanceof Socket)) {
+        throw invalidArgType('options.beside', 'an instance of Socket', beside);
+      }
+      if (typeof host !== 'string' || isIP(host) === 0) {
+        throw invalidArgValue('options.host', host, 'must be an IP address with options.beside');
+      }
+      this.#session = beside.#session ?? defaultSession;
+    }
     this.connecting = true;
     const session = this.#session ?? defaultSession;
     let context: ErrorContext;
@@ -279,7 +307,18 @@ export class Socket extends Duplex {
         this.#host = host;
         this.#port = to;
         context = { syscall: 'connect', address: host, port: to };
-        connecting = native.connect(host, to);
+        if (beside instanceof Socket) {
+          const first = beside.#native;
+          if (first === undefined) {
+            throw codedError(
+              'ERR_SOCKET_CLOSED',
+              'the socket beside which to connect is not connected',
+            );
+          }
+          connecting = first.connectBeside(host, to);
+        } else {
+          connecting = native.connect(host, to);
+        }
       }
     } catch (failure) {
       this.connecting = false;
@@ -347,11 +386,13 @@ export class Socket extends Duplex {
     this.#path = undefined;
     this.#peer = null;
     this.#local = null;
+    this.#account = undefined;
   }
 
   #opened(native: NativeStream): void {
     this.#native = native;
     this.#peer = native.peer;
+    this.#account = native.account ?? undefined;
     this.#local = native.local;
     const generation = this.#generation;
     native.start((failure, chunk) => {
@@ -591,6 +632,18 @@ export class Socket extends Duplex {
   }
 
   /**
+   * On Windows, the security identifier (SID) of the account of a client of
+   * a server on a named pipe, such as
+   * `'S-1-5-21-3623811015-3361044348-30300820-1013'`; `undefined` for any
+   * other socket, and where Windows does not say, as for a client that runs
+   * with more rights than the server. With `listen({ path, admit })` it is
+   * one of the accounts admitted, the server's own, or the system's.
+   */
+  get clientAccount(): string | undefined {
+    return this.#account;
+  }
+
+  /**
    * The far end's address: the host as given through Tor, which may be a
    * name; the address for a direct connection; `undefined` for a Unix
    * socket, and for a client of a server on an onion address, which is
@@ -775,6 +828,22 @@ export interface ListenOptions {
   host?: string;
   /** A Unix socket's path, or a Windows pipe's name. */
   path?: string;
+  /**
+   * On Windows, the accounts that may open the named pipe at `path`, by
+   * their security identifiers (SIDs), such as
+   * `'S-1-5-21-3623811015-3361044348-30300820-1013'`, 1 to 64. Once any is
+   * named, only they, the pipe's owner (the account the process runs as)
+   * and the system may open it, and no one logged on over the network; a
+   * client of another account that connects is disconnected before
+   * `'connection'`. An admitted account may read and write, but cannot
+   * make instances of the pipe, so it cannot take the pipe's name.
+   * Accounts are named by SID alone, never by name: finding a domain
+   * account by its name can ask a domain controller over the network,
+   * outside Tor. `whoami /user` prints a user's SID. Default: the
+   * system's rules for a new pipe. Elsewhere it fails with
+   * `ERR_UNDERNEATH_UNSUPPORTED`.
+   */
+  admit?: readonly string[];
   /** Accepted and ignored: the queue of connections is the system's. */
   backlog?: number;
   /** Closes the server when aborted. */
@@ -805,6 +874,17 @@ export interface ListenOptions {
      * `authorized_clients`.
      */
     clientAuth?: readonly ClientPublicKey[];
+    /**
+     * Lists at least this many clients, 0 to `onion.MAX_CLIENTS`, in the
+     * address's descriptor while it admits named clients, so the descriptor
+     * does not show how many it admits. Anyone who fetches a descriptor can
+     * count its entries, though not read them; the entries past the real
+     * clients are made for keys nobody holds, and look the same as a real
+     * client's. It stays while `server.setClientAuth()` replaces the
+     * clients, and an address that admits any client lists none. Default:
+     * the clients padded to the next multiple of 16.
+     */
+    clientPadding?: number;
     /**
      * Asks the address's introduction points to pass on at most `perSecond`
      * clients a second, in bursts of at most `burst`, and to drop the rest
@@ -1030,7 +1110,10 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
       const native = nativeSession(this.#session ?? defaultSession);
       if (options.path !== undefined) {
         context = { syscall: 'listen', path: options.path };
-        binding = native.listenPath(options.path);
+        binding =
+          options.admit === undefined
+            ? native.listenPath(options.path)
+            : native.listenPath(options.path, accountsOf(options.admit));
       } else if (options.onion !== undefined) {
         const key = nativeOnionKey(options.onion.key);
         const port = portOf(options.port, 'options.port');
@@ -1459,6 +1542,14 @@ function onionOptions(onion: NonNullable<ListenOptions['onion']>): NativeOnionOp
   if (onion.clientAuth !== undefined) {
     made.clients = clientsOf(onion.clientAuth, 'options.onion.clientAuth');
   }
+  if (onion.clientPadding !== undefined) {
+    made.clientPadding = countOf(
+      onion.clientPadding,
+      'options.onion.clientPadding',
+      0,
+      MAX_CLIENTS,
+    );
+  }
   const rate: unknown = onion.introductionRate;
   if (rate !== undefined) {
     if (typeof rate !== 'object' || rate === null) {
@@ -1482,6 +1573,29 @@ function onionOptions(onion: NonNullable<ListenOptions['onion']>): NativeOnionOp
     );
   }
   return made;
+}
+
+/** Returns the SIDs of the accounts a named pipe admits, or throws for a list that cannot be. */
+function accountsOf(admit: unknown): string[] {
+  if (!Array.isArray(admit)) {
+    throw invalidArgType('options.admit', 'an instance of Array', admit);
+  }
+  if (admit.length === 0 || admit.length > 64) {
+    throw outOfRange('options.admit.length', '>= 1 && <= 64', admit.length);
+  }
+  return admit.map((sid: unknown, index) => {
+    if (typeof sid !== 'string') {
+      throw invalidArgType(`options.admit[${String(index)}]`, 'of type string', sid);
+    }
+    if (sid.length > 187 || !/^S-1-\d+(-\d+){1,15}$/.test(sid)) {
+      throw invalidArgValue(
+        `options.admit[${String(index)}]`,
+        sid,
+        'must be a SID, such as S-1-5-21-…',
+      );
+    }
+    return sid;
+  });
 }
 
 /** Returns the bytes of each client public key, or throws for a list that cannot be admitted. */

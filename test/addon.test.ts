@@ -64,6 +64,7 @@ const session = [
 const stream = [
   'peer',
   'local',
+  'account',
   'start',
   'want',
   'write',
@@ -71,6 +72,7 @@ const stream = [
   'destroy',
   'ref',
   'unref',
+  'connectBeside',
 ] as const;
 const listener = ['address', 'start', 'reachable', 'close', 'ref', 'unref'] as const;
 const udpSocket = [

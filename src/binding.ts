@@ -51,6 +51,8 @@ export interface NativeEvent {
   address?: string;
   lacking?: string;
   reason?: string;
+  fromKeptState?: boolean;
+  took?: number;
 }
 
 /** A pluggable transport, as the addon takes it. */
@@ -94,12 +96,14 @@ export interface NativeOnionOptions {
   introductionRate?: number;
   introductionBurst?: number;
   introductionPoints?: number;
+  clientPadding?: number;
   unpublished: boolean;
 }
 
 /** The rules of a scope of a session. */
 export interface NativeScope {
   isolation?: string;
+  fresh: boolean;
   family?: number;
   refuse: string[];
   strict: boolean;
@@ -124,12 +128,12 @@ export interface NativeSession {
   ): Promise<NativeListener>;
   setOnionClients(address: string, clients: Buffer[]): void;
   setOnionPublished(address: string, published: boolean): void;
-  derive(scope: NativeScope): NativeSession;
+  derive(scope: NativeScope, clientKey?: NativeClientKey | null): NativeSession;
   setHost(name: string, addresses: string[]): void;
-  deleteHost(name: string): void;
+  deleteHost(name: string): boolean;
   addClientKey(key: NativeClientKey): void;
   removeClientKey(address: string): void;
-  listenPath(path: string): Promise<NativeListener>;
+  listenPath(path: string, admit?: string[] | null): Promise<NativeListener>;
   bindUdp(host: string, port: number, family: number): Promise<NativeUdpSocket>;
   bindUdpFor(host: string, port: number, family: number): Promise<NativeUdpSocket>;
   lookup(host: string): Promise<string[]>;
@@ -148,6 +152,7 @@ export interface NativeSession {
 export interface NativeStream {
   readonly peer: NativeAddress | null;
   readonly local: NativeAddress | null;
+  readonly account: string | null;
   start(sink: NativeCallback<Buffer | null>): void;
   want(): void;
   write(data: Buffer): Promise<void>;
@@ -155,6 +160,7 @@ export interface NativeStream {
   destroy(): void;
   ref(): void;
   unref(): void;
+  connectBeside(address: string, port: number): Promise<NativeStream>;
 }
 
 /** A listener of the core, as the addon gives it. */

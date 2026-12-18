@@ -146,9 +146,33 @@ export interface ScopeOptions {
    * for this key, which no connection under another key shares: the exit
    * relay cannot tell from the circuit that the two keys' traffic comes
    * from one client. For an application that acts for several users or
-   * accounts at once. Default: each host's own circuit.
+   * accounts at once. Default: each host's own circuit. It replaces the
+   * `fresh` of the session or scope it is made from.
    */
   isolation?: string;
+  /**
+   * Gives each of the scope's connections and lookups through Tor a circuit
+   * of its own, which no other connection or lookup shares, so no two of
+   * them can be linked by their circuit, such as connections on behalf of
+   * different peers. It is slower: each connection waits for a circuit to be
+   * built for it. Two circuits may still pass through the same relays. It
+   * replaces the `isolation` of the session or scope it is made from, and
+   * cannot be set together with `isolation`. Default: `false`.
+   */
+  fresh?: boolean;
+  /**
+   * A client key for one onion service that requires client authorization,
+   * which the scope's connections to that service use, and no other
+   * connections. The Tor client holds it only while such a connection is
+   * being made, and lets go of it once the last of them has been made,
+   * whether or not it worked: no key outlives the connections it is for,
+   * and there is nothing to remove later. It replaces the `clientKey` of the
+   * scope it is made from. The client holds one key for a service at a
+   * time: while another key for the same service is in use, given with
+   * `session.addClientKey()` or by another scope, a connection fails with
+   * `ERR_UNDERNEATH_ONION_KEY_IN_USE`. The same key is shared.
+   */
+  clientKey?: ClientKey;
   /** Makes the scope's lookups give only IPv4 (`4`) or IPv6 (`6`) addresses, as `dns.lookup`'s `family` does. */
   family?: 4 | 6;
   /** Exposures the scope refuses, beyond those the session refuses. */
@@ -196,6 +220,22 @@ export interface ExposureEvent {
   to: string;
 }
 
+/** How the session connected to the Tor network, given with `'ready'`. */
+export interface ReadyEvent {
+  /**
+   * Whether the session started from what it kept from its last run:
+   * `false` for a first start, and for one whose kept state was discarded
+   * or could not be kept.
+   */
+  fromKeptState: boolean;
+  /**
+   * How long the call that started the session took, in milliseconds, from
+   * `'starting'`. A start that an earlier call began and left unfinished
+   * counts from this call.
+   */
+  took: number;
+}
+
 /** Why the session cannot reach the Tor network, as far as it can tell. */
 export type OfflineReason =
   'noNetwork' | 'filtered' | 'torUnreachable' | 'clockSkewed' | 'noRelayList' | 'other';
@@ -205,7 +245,7 @@ export interface SessionEventMap {
   /** The session is connecting to the Tor network. */
   starting: [];
   /** The session is connected to the Tor network. */
-  ready: [];
+  ready: [event: ReadyEvent];
   /** What the session kept from its last run could not be used, and was discarded. */
   stateDiscarded: [];
   /** The session was asked to keep its state, but cannot this run. */
@@ -793,7 +833,10 @@ export class Session extends EventEmitter implements SessionInterface {
     // does, whatever becomes of its parent before the scope is first used.
     let handle: NativeSession;
     try {
-      handle = parent.derive(scope);
+      handle =
+        options.clientKey === undefined
+          ? parent.derive(scope)
+          : parent.derive(scope, nativeClientKey(options.clientKey));
     } catch (failure) {
       throw fromNative(failure);
     }
@@ -831,9 +874,10 @@ export class Session extends EventEmitter implements SessionInterface {
 
   /**
    * Forgets the addresses given for `name`: a connection to it then goes to
-   * the hosts file, if one is read, or through Tor. Returns `true`, as
-   * `Map.prototype.delete` does when it removed something; the core does
-   * not say, so it is `true` for any name.
+   * the hosts file, if one is read, or through Tor. Returns whether
+   * addresses were given for `name`, as `Map.prototype.delete` says whether
+   * it removed anything. Names match whatever their case and a final dot,
+   * so `Printer.lan.` forgets `printer.lan`.
    */
   deleteHost(name: string): boolean {
     if (typeof name !== 'string') {
@@ -841,11 +885,10 @@ export class Session extends EventEmitter implements SessionInterface {
     }
     const native = this.#open();
     try {
-      native.deleteHost(name);
+      return native.deleteHost(name);
     } catch (failure) {
       throw fromNative(failure);
     }
-    return true;
   }
 
   /**
@@ -979,8 +1022,10 @@ export class Session extends EventEmitter implements SessionInterface {
 
   #dispatch(event: NativeEvent): void {
     switch (event.kind) {
-      case 'starting':
       case 'ready':
+        this.emit('ready', { fromKeptState: event.fromKeptState ?? false, took: event.took ?? 0 });
+        break;
+      case 'starting':
       case 'stateDiscarded':
       case 'stateNotKept':
       case 'online':
@@ -1150,9 +1195,19 @@ function scopeOf(options: unknown): NativeScope {
   if (typeof options !== 'object' || options === null) {
     throw invalidArgType('options', 'of type object', options);
   }
-  const { isolation, family, refuse, strict, hostsFile, exit } = options as Record<string, unknown>;
+  const { isolation, fresh, clientKey, family, refuse, strict, hostsFile, exit } =
+    options as Record<string, unknown>;
   if (isolation !== undefined && typeof isolation !== 'string') {
     throw invalidArgType('options.isolation', 'of type string', isolation);
+  }
+  if (fresh !== undefined && typeof fresh !== 'boolean') {
+    throw invalidArgType('options.fresh', 'of type boolean', fresh);
+  }
+  if (fresh === true && isolation !== undefined) {
+    throw invalidArgValue('options.fresh', fresh, 'cannot be set together with options.isolation');
+  }
+  if (clientKey !== undefined && !(clientKey instanceof ClientKey)) {
+    throw invalidArgType('options.clientKey', 'an instance of ClientKey', clientKey);
   }
   if (family !== undefined && family !== 4 && family !== 6) {
     throw invalidArgValue('options.family', family, 'must be 4 or 6');
@@ -1187,8 +1242,13 @@ function scopeOf(options: unknown): NativeScope {
   ) {
     throw invalidArgValue('options.exit.ports', ports, 'must be an array of ports');
   }
+  // The core counts each port once, and takes at most 64.
+  if (ports !== undefined && new Set(ports as number[]).size > 64) {
+    throw invalidArgValue('options.exit.ports', ports, 'must hold at most 64 ports');
+  }
   return {
     ...(isolation === undefined ? {} : { isolation }),
+    fresh: fresh === true,
     ...(family === undefined ? {} : { family }),
     refuse: [...((refuse as Exposure[] | undefined) ?? [])],
     strict: strict === true,

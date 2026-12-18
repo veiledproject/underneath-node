@@ -274,6 +274,73 @@ describe('an onion address that admits named clients', () => {
     await server[Symbol.asyncDispose]();
   });
 
+  it('is reached through a scope that holds a key only for its connections', async () => {
+    const service = onion.generateKey();
+    const admitted = onion.generateClientKey(service.address);
+    const other = onion.generateClientKey(service.address);
+    await using session = new TestSession();
+    const server = createServer({ session }, (socket) => {
+      socket.resume().end('admitted');
+    });
+    server.listen({ port: 80, onion: { key: service, clientAuth: [admitted.publicKey] } });
+    await once(server, 'listening');
+    const codeOf = async (scope: Session): Promise<string | undefined> => {
+      const socket = connect({ host: service.address, port: 80, session: scope });
+      const [error] = (await once(socket, 'error')) as [NodeJS.ErrnoException];
+      return error.code;
+    };
+    const scope = session.with({ clientKey: admitted });
+    assert.equal(
+      await readAll(connect({ host: service.address, port: 80, session: scope })),
+      'admitted',
+    );
+    // The session itself holds no key, and a scope of the scope keeps it.
+    assert.equal(await codeOf(session), 'ERR_UNDERNEATH_ONION_NEEDS_KEY');
+    assert.equal(
+      await readAll(
+        connect({ host: service.address, port: 80, session: scope.with({ isolation: 'b' }) }),
+      ),
+      'admitted',
+    );
+    // The client holds one key a service: another the session holds is in
+    // the way, and the same one is shared.
+    session.addClientKey(other);
+    assert.equal(await codeOf(scope), 'ERR_UNDERNEATH_ONION_KEY_IN_USE');
+    session.addClientKey(admitted);
+    assert.equal(
+      await readAll(connect({ host: service.address, port: 80, session: scope })),
+      'admitted',
+    );
+    assert.throws(() => session.with({ clientKey: admitted.publicKey as never }), {
+      code: 'ERR_INVALID_ARG_TYPE',
+    });
+    await server[Symbol.asyncDispose]();
+  });
+
+  it('pads its descriptor, which every port of the address must ask for alike', async () => {
+    const service = onion.generateKey();
+    const admitted = onion.generateClientKey(service.address);
+    await using session = new TestSession();
+    const first = createServer({ session });
+    first.listen({
+      port: 80,
+      onion: { key: service, clientAuth: [admitted.publicKey], clientPadding: 32 },
+    });
+    await once(first, 'listening');
+    const other = createServer({ session });
+    other.listen({ port: 81, onion: { key: service, clientAuth: [admitted.publicKey] } });
+    const [error] = (await once(other, 'error')) as [NodeJS.ErrnoException];
+    assert.equal(error.code, 'ERR_INVALID_ARG_VALUE');
+    const same = createServer({ session });
+    same.listen({
+      port: 82,
+      onion: { key: service, clientAuth: [admitted.publicKey], clientPadding: 32 },
+    });
+    await once(same, 'listening');
+    await same[Symbol.asyncDispose]();
+    await first[Symbol.asyncDispose]();
+  });
+
   it('refuses options that cannot be used', async () => {
     const key = onion.generateKey();
     await using session = new TestSession();
@@ -290,6 +357,14 @@ describe('an onion address that admits named clients', () => {
     );
     assert.equal(
       await errorOf({ port: 80, onion: { key, introductionPoints: 2 } }),
+      'ERR_OUT_OF_RANGE',
+    );
+    assert.equal(
+      await errorOf({ port: 80, onion: { key, clientPadding: onion.MAX_CLIENTS + 1 } }),
+      'ERR_OUT_OF_RANGE',
+    );
+    assert.equal(
+      await errorOf({ port: 80, onion: { key, clientPadding: -1 } }),
       'ERR_OUT_OF_RANGE',
     );
     assert.equal(

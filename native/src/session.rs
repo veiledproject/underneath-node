@@ -9,7 +9,7 @@ use napi::bindgen_prelude::{Buffer, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
 use underneath::bridge::{Bridge, Transport};
-use underneath::onion::Defences;
+use underneath::onion::{ClientKey, Defences};
 use underneath::{Blockage, Config, Event, IpVersion, Keep, Net, Session};
 
 use crate::datagram::NativeUdpSocket;
@@ -83,6 +83,9 @@ pub struct NativeOnionOptions {
     pub introduction_burst: Option<u32>,
     /// How many introduction points the address keeps.
     pub introduction_points: Option<u32>,
+    /// How many clients the descriptor lists at least while the address
+    /// admits named ones.
+    pub client_padding: Option<u32>,
     /// Keeps the address from being published.
     pub unpublished: bool,
 }
@@ -94,6 +97,9 @@ pub struct NativeOnionOptions {
 pub struct NativeScope {
     /// The key of the circuits its connections through Tor keep to.
     pub isolation: Option<String>,
+    /// Gives each connection and lookup through Tor a circuit of its own,
+    /// in place of `isolation`.
+    pub fresh: bool,
     /// 4 or 6: the only addresses its lookups give.
     pub family: Option<u32>,
     /// The names of the exposures it refuses, beyond the session's.
@@ -116,8 +122,18 @@ impl NativeScope {
     fn with(&self, more: NativeScope) -> NativeScope {
         let mut refuse = self.refuse.clone();
         refuse.extend(more.refuse);
+        // `fresh` and `isolation` replace each other, as the core's handles
+        // do: the one `more` sets wins.
+        let (isolation, fresh) = if more.fresh {
+            (None, true)
+        } else if more.isolation.is_some() {
+            (more.isolation, false)
+        } else {
+            (self.isolation.clone(), self.fresh)
+        };
         NativeScope {
-            isolation: more.isolation.or_else(|| self.isolation.clone()),
+            isolation,
+            fresh,
             family: more.family.or(self.family),
             refuse,
             strict: self.strict || more.strict,
@@ -141,6 +157,10 @@ pub struct NativeEvent {
     pub address: Option<String>,
     pub lacking: Option<String>,
     pub reason: Option<String>,
+    /// For `ready`: whether the client started from the kept state.
+    pub from_kept_state: Option<bool>,
+    /// For `ready`: how long the start took, in milliseconds.
+    pub took: Option<f64>,
 }
 
 /// A JavaScript listener for a session's events. It never keeps the event
@@ -166,6 +186,7 @@ pub struct Onion {
     pub binding: usize,
     pub published: bool,
     pub defences: Defences,
+    pub client_padding: Option<usize>,
 }
 
 /// The onion addresses a session's listeners hold, by address.
@@ -347,7 +368,15 @@ fn flatten(event: &Event) -> Option<NativeEvent> {
         Event::Starting => plain("starting"),
         Event::StateDiscarded => plain("stateDiscarded"),
         Event::StateNotKept => plain("stateNotKept"),
-        Event::Ready => plain("ready"),
+        Event::Ready {
+            from_kept_state,
+            took,
+            ..
+        } => NativeEvent {
+            from_kept_state: Some(*from_kept_state),
+            took: Some(took.as_secs_f64() * 1000.0),
+            ..plain("ready")
+        },
         Event::Online => plain("online"),
         Event::Outdated { lacking, .. } => NativeEvent {
             lacking: Some(lacking.clone()),
@@ -395,7 +424,7 @@ fn session_wide(event: &Event) -> bool {
         Event::Starting
             | Event::StateDiscarded
             | Event::StateNotKept
-            | Event::Ready
+            | Event::Ready { .. }
             | Event::Online
             | Event::Outdated { .. }
             | Event::Obsolete { .. }
@@ -408,7 +437,7 @@ fn session_wide(event: &Event) -> bool {
 fn startup(event: &Event) -> bool {
     matches!(
         event,
-        Event::Starting | Event::StateDiscarded | Event::StateNotKept | Event::Ready
+        Event::Starting | Event::StateDiscarded | Event::StateNotKept | Event::Ready { .. }
     )
 }
 
@@ -448,6 +477,9 @@ pub struct NativeSession {
     /// The onion addresses of the session's listeners, shared by its
     /// handles.
     onions: Onions,
+    /// The client key a scope's connections to its onion service use,
+    /// held by the core only while they are made.
+    client_key: Option<ClientKey>,
 }
 
 #[napi]
@@ -483,6 +515,7 @@ impl NativeSession {
                 scope: None,
                 own: None,
                 onions: Arc::clone(&shared.onions),
+                client_key: None,
             });
         }
         let hosts = options
@@ -529,6 +562,7 @@ impl NativeSession {
             scope: None,
             own: None,
             onions,
+            client_key: None,
         })
     }
 
@@ -560,6 +594,12 @@ impl NativeSession {
         if let Some(isolation) = &scope.isolation {
             net = net.isolated(isolation);
         }
+        if scope.fresh {
+            net = net.fresh();
+        }
+        if let Some(key) = &self.client_key {
+            net = net.with_client_key(key.clone());
+        }
         match scope.family {
             Some(4) => net = net.with_ip_version(IpVersion::V4),
             Some(6) => net = net.with_ip_version(IpVersion::V6),
@@ -589,9 +629,14 @@ impl NativeSession {
     }
 
     /// Opens a handle on the same session with `scope`'s rules added to
-    /// this handle's: a scope refuses more, never less.
+    /// this handle's: a scope refuses more, never less. `client_key`
+    /// replaces this handle's client key.
     #[napi]
-    pub fn derive(&self, scope: NativeScope) -> napi::Result<NativeSession> {
+    pub fn derive(
+        &self,
+        scope: NativeScope,
+        client_key: Option<&NativeClientKey>,
+    ) -> napi::Result<NativeSession> {
         let session = self.session()?;
         let mut sessions = sessions();
         let shared = sessions
@@ -610,6 +655,9 @@ impl NativeSession {
             scope: Some(merged),
             own: Some(Arc::default()),
             onions: Arc::clone(&self.onions),
+            client_key: client_key
+                .map(|key| key.key().clone())
+                .or_else(|| self.client_key.clone()),
         })
     }
 
@@ -735,6 +783,10 @@ impl NativeSession {
             defences = defences.with_introduction_points(u8::try_from(points).unwrap_or(u8::MAX));
         }
         key = key.with_defences(defences);
+        if let Some(count) = options.client_padding {
+            key = key.with_client_padding(usize::try_from(count).unwrap_or(usize::MAX));
+        }
+        let client_padding = key.client_padding();
         let address = key.address().to_owned();
         let lease = {
             let mut onions = lock(&self.onions);
@@ -765,17 +817,18 @@ impl NativeSession {
                 if wanted != running
                     || onion.published == options.unpublished
                     || onion.defences != defences
+                    || onion.client_padding != client_padding
                 {
                     return Err(invalid(
                         "the onion address is listened on already with other clients, \
-                         publication or introduction settings: every server on one \
-                         address must ask for the same",
+                         padding, publication or introduction settings: every server \
+                         on one address must ask for the same",
                     ));
                 }
                 onion.listeners += 1;
                 onion.binding += 1;
             } else {
-                session.add_onion_key(key);
+                session.add_onion_key(key).map_err(|e| failure(&e))?;
                 if options.unpublished
                     && let Err(error) = session.set_onion_published(&address, false)
                 {
@@ -794,6 +847,7 @@ impl NativeSession {
                         binding: 1,
                         published: !options.unpublished,
                         defences,
+                        client_padding,
                     },
                 );
             }
@@ -838,11 +892,17 @@ impl NativeSession {
             .map_err(|e| failure(&e))
     }
 
-    /// Listens on the Unix socket or the named pipe at `path`.
+    /// Listens on the Unix socket or the named pipe at `path`. `admit`,
+    /// for a named pipe, names by their SIDs the accounts that may open it
+    /// besides its owner and the system.
     #[napi]
-    pub async fn listen_path(&self, path: String) -> napi::Result<NativeListener> {
+    pub async fn listen_path(
+        &self,
+        path: String,
+        admit: Option<Vec<String>>,
+    ) -> napi::Result<NativeListener> {
         let net = self.net()?;
-        NativeListener::bind_path(&net, &path)
+        NativeListener::bind_path(&net, &path, admit.unwrap_or_default())
     }
 
     /// Looks up `host`'s addresses: in the application's own names, or
@@ -902,11 +962,11 @@ impl NativeSession {
             .map_err(|e| failure(&e))
     }
 
-    /// Forgets the addresses given for `name`.
+    /// Forgets the addresses given for `name`, and returns whether any
+    /// were given.
     #[napi]
-    pub fn delete_host(&self, name: String) -> napi::Result<()> {
-        self.session()?.forget_name(&name);
-        Ok(())
+    pub fn delete_host(&self, name: String) -> napi::Result<bool> {
+        Ok(self.session()?.forget_name(&name))
     }
 
     /// Sets whether the onion address `address` is published.
@@ -1073,12 +1133,9 @@ mod tests {
 
     #[test]
     fn a_scope_hears_the_start_of_the_client_it_started() {
-        for event in [
-            Event::Starting,
-            Event::StateDiscarded,
-            Event::StateNotKept,
-            Event::Ready,
-        ] {
+        // `Ready` carries fields only the core can make; the matches name
+        // it beside these.
+        for event in [Event::Starting, Event::StateDiscarded, Event::StateNotKept] {
             assert!(session_wide(&event), "{event:?}");
             assert!(startup(&event), "{event:?}");
             assert!(for_scope(&event), "{event:?}");
