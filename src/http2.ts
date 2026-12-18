@@ -17,7 +17,7 @@ import { connect as connectSocket, type Socket } from './net.ts';
 import { refuseCreateConnection, withoutSession } from './options.ts';
 import { type Served, serve } from './serve.ts';
 import type { Session } from './session.ts';
-import { upgrade } from './secure.ts';
+import { runClear, upgrade } from './secure.ts';
 import type * as self from './http2.ts';
 
 /**
@@ -82,6 +82,9 @@ export function connect(
     return transport;
   };
   const client = nodeHttp2.connect(authority, { ...options, createConnection });
+  if (!secure && transport !== undefined) {
+    runClear(client, transport);
+  }
   if (transport !== undefined) {
     transports.set(client, { stream: transport, event: secure ? 'secureConnect' : 'connect' });
     if (listener !== undefined) {

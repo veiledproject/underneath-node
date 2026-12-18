@@ -6,13 +6,17 @@
  * @packageDocumentation
  */
 
-import type { Server as NodeServer } from 'node:net';
+import { Server as HttpServer, STATUS_CODES } from 'node:http';
+import type { Http2Session } from 'node:http2';
+import { Server as HttpsServer } from 'node:https';
+import type { Server as NodeServer, Socket as NodeSocket } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { Server as TlsServer, type TLSSocket } from 'node:tls';
 
 import { invalidArgValue } from './errors.ts';
 import { type ClientPublicKey } from './onion.ts';
 import { createServer, type ListenOptions, type OnionControls, type Server } from './net.ts';
-import { bridge, rawOf } from './secure.ts';
+import { bridge, rawOf, runClear } from './secure.ts';
 import type { Session } from './session.ts';
 
 /**
@@ -89,31 +93,71 @@ function checkListenOptions(given: unknown): void {
   }
 }
 
+/** The status of the answer Node's HTTP server gives a client error of each code. */
+const CLIENT_ERROR_STATUS: Record<string, number> = {
+  HPE_HEADER_OVERFLOW: 431,
+  HPE_CHUNK_EXTENSIONS_OVERFLOW: 413,
+  ERR_HTTP_REQUEST_TIMEOUT: 408,
+};
+
+/**
+ * Answers a client error as Node's HTTP server does when nothing listens
+ * for `'clientError'`, but sends the answer before closing the connection.
+ * Node's own writes the answer and destroys the socket at once, which
+ * works where the write leaves at once, as it does on Node's own socket;
+ * a write to a connection of this package leaves a moment later, and the
+ * destroy would drop it, so that a client, such as one that speaks TLS to
+ * a plain server, never hears why.
+ */
+function answerClientError(error: Error & { code?: string }, socket: NodeSocket): void {
+  const message = (socket as { _httpMessage?: { _headerSent?: boolean } | null })._httpMessage;
+  if (!socket.writable || message?._headerSent === true) {
+    socket.destroy(error);
+    return;
+  }
+  const status = CLIENT_ERROR_STATUS[error.code ?? ''] ?? 400;
+  socket.once('finish', () => socket.destroy(error));
+  socket.end(
+    `HTTP/1.1 ${String(status)} ${STATUS_CODES[status] ?? ''}\r\nConnection: close\r\n\r\n`,
+    'ascii',
+  );
+}
+
 /**
  * Makes `server` take its connections from a listener of this package:
  * `listen`, `close`, `address`, `listening`, `ref`, `unref`,
  * `getConnections`, `maxConnections`, `setPublished`, `setClientAuth` and
  * `Symbol.asyncDispose` act on that listener, and each connection it
- * accepts goes to `server` as Node's own listener would hand it over.
+ * accepts goes to `server` as Node's own listener would hand it over,
+ * with the server's `highWaterMark`. An HTTP or HTTPS server with no
+ * listener of `'clientError'` answers a client error as Node's own does,
+ * and sends the answer before it closes the connection.
  *
  * Only this one instance changes; Node's classes and modules do not.
  */
 export function serve<T extends NodeServer>(server: T, session: Session | undefined): Served<T> {
   // Node's servers set these from their options, and HTTP's own server
   // allows half-open connections, so that it can answer a client that has
-  // ended its side.
-  const { allowHalfOpen, pauseOnConnect } = server as {
+  // ended its side. `highWaterMark` is that of each connection, and so of
+  // each request and response of an HTTP server.
+  const { allowHalfOpen, pauseOnConnect, highWaterMark } = server as {
     allowHalfOpen?: boolean;
     pauseOnConnect?: boolean;
+    highWaterMark?: number;
   };
   const secure = server instanceof TlsServer;
   const listener: Server = createServer({
     ...(session === undefined ? {} : { session }),
     ...(allowHalfOpen === undefined ? {} : { allowHalfOpen }),
     ...(pauseOnConnect === undefined ? {} : { pauseOnConnect }),
+    ...(highWaterMark === undefined ? {} : { highWaterMark }),
   });
+  // The connection the server is handed, while it takes it.
+  let taking: Duplex | undefined;
   listener.on('connection', (socket) => {
+    taking = socket;
     server.emit('connection', socket);
+    taking = undefined;
     if (secure) {
       // Node's TLS server has made its TLS socket over `socket`, with the
       // server's `allowHalfOpen`; from here on only TLS ends `socket`, as
@@ -147,17 +191,16 @@ export function serve<T extends NodeServer>(server: T, session: Session | undefi
     rawOf(tls)?.destroy();
   });
   // An HTTP/2 server's sessions, which its own close() closes.
-  const sessions = new Set<{
-    close(): void;
-    once(event: 'close', listener: () => void): unknown;
-  }>();
-  server.on(
-    'session',
-    (opened: { close(): void; once(event: 'close', listener: () => void): unknown }) => {
-      sessions.add(opened);
-      opened.once('close', () => sessions.delete(opened));
-    },
-  );
+  const sessions = new Set<Http2Session>();
+  server.on('session', (opened: Http2Session) => {
+    // An HTTP/2 server in the clear makes its session as it takes the
+    // connection.
+    if (!secure && taking !== undefined) {
+      runClear(opened, taking);
+    }
+    sessions.add(opened);
+    opened.once('close', () => sessions.delete(opened));
+  });
   const closeIdle = (server as { closeIdleConnections?: () => void }).closeIdleConnections;
   const close = (callback?: (error?: Error) => void): T => {
     // The callback is called on the server, as Node's own close() calls it.
@@ -184,7 +227,22 @@ export function serve<T extends NodeServer>(server: T, session: Session | undefi
     }
     return server;
   };
+  // Node's HTTP servers answer a client error themselves when nothing
+  // listens for it; here the answer is sent before the connection closes.
+  const emit = server.emit.bind(server);
+  const answers = server instanceof HttpServer || server instanceof HttpsServer;
   Object.defineProperties(server, {
+    emit: {
+      configurable: true,
+      writable: true,
+      value: (event: string | symbol, ...args: unknown[]): boolean => {
+        if (answers && event === 'clientError' && server.listenerCount('clientError') === 0) {
+          answerClientError(args[0] as Error, args[1] as NodeSocket);
+          return true;
+        }
+        return emit(event, ...args);
+      },
+    },
     listen: {
       configurable: true,
       value: (...args: unknown[]): T => {

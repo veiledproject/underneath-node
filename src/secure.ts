@@ -1,9 +1,12 @@
 /**
- * TLS, Node's own, over a connection of this package.
+ * TLS, Node's own, over a connection of this package, and what Node's
+ * HTTP/2 needs to run in the clear over one.
  *
  * @packageDocumentation
  */
 
+import type { Http2Session } from 'node:http2';
+import type { Duplex } from 'node:stream';
 import * as nodeTls from 'node:tls';
 
 import { isIP } from './ip.ts';
@@ -139,4 +142,38 @@ export function rawOf(tls: nodeTls.TLSSocket): Socket | undefined {
     ._handle;
   const stream = handle?._parentWrap?.stream;
   return stream instanceof Socket ? stream : undefined;
+}
+
+/**
+ * Lets Node's HTTP/2 run in the clear over `raw`, a connection of this
+ * package, without ending the process when the other end ends its side.
+ *
+ * Node's HTTP/2 runs over a stream that is not its own socket through a
+ * wrapper, which by default ends its side as soon as the other end has
+ * ended. A frame that HTTP/2 writes before that ending completes, such as
+ * the answer to a `PING` that came just before the end, fails an assertion
+ * inside Node.js. The wrapper is kept from ending itself here; `raw` still
+ * ends its own side when the other end ends, and its close closes the
+ * wrapper and the session with it. A frame written in the moment after
+ * `raw` ended fails as a write after end, which the wrapper would pass on
+ * as an error where the session may no longer listen; that one error is
+ * dropped, as Node's own socket drops a write to a connection already
+ * shut. Over TLS, Node's TLS stands between the two, and `bridge` does the
+ * same for it.
+ *
+ * @internal
+ */
+export function runClear(session: Http2Session, raw: Duplex): void {
+  // `session.socket` hands a property it does not guard to the wrapper.
+  (session.socket as { allowHalfOpen: boolean }).allowHalfOpen = true;
+  const passOn = raw.listeners('error') as ((error: Error) => void)[];
+  raw.removeAllListeners('error');
+  raw.on('error', (error: Error & { code?: string }) => {
+    if (error.code === 'ERR_STREAM_WRITE_AFTER_END' && raw.writableEnded) {
+      return;
+    }
+    for (const listener of passOn) {
+      listener.call(raw, error);
+    }
+  });
 }

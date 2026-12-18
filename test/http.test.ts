@@ -12,9 +12,10 @@ import http, { Agent, createServer, get, request } from '../src/http.ts';
 import http2 from '../src/http2.ts';
 import https from '../src/https.ts';
 import tls from '../src/tls.ts';
-import { defaultSession, type Session } from '../src/index.ts';
+import { defaultSession, Dispatcher, type Session } from '../src/index.ts';
+import { connect as connectSocket, createServer as createNetServer } from '../src/net.ts';
 import { selfSigned } from './certificate.ts';
-import { testSession } from './support.ts';
+import { testSession, until } from './support.ts';
 
 async function body(response: nodeHttp.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -346,6 +347,11 @@ describe('connections to a Unix socket', { skip: process.platform === 'win32' },
   });
 });
 
+// HTTP/2 frames, for peers that send a few and end their side at once.
+const H2_PREFACE = Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n');
+const H2_SETTINGS = Buffer.from([0, 0, 0, 4, 0, 0, 0, 0, 0]);
+const H2_PING = Buffer.from([0, 0, 8, 6, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+
 describe('underneath/http2', () => {
   const credentials = selfSigned();
   let session: Session;
@@ -446,6 +452,57 @@ describe('underneath/http2', () => {
     client.close();
     await closed(server);
   });
+
+  // Node's HTTP/2 runs in the clear over a wrapper of the package's
+  // connection; were the wrapper to end its own side when the peer ends,
+  // the answer to the peer's PING would fail an assertion inside Node.js
+  // and end the process.
+  it('lives through clients that send a PING and end at once, in the clear', async () => {
+    const server = http2.createServer({ session }, (_req, res) => res.end());
+    const sessions = new Set<unknown>();
+    server.on('session', (opened) => {
+      sessions.add(opened);
+      opened.on('error', () => undefined);
+      opened.once('close', () => sessions.delete(opened));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    for (let i = 0; i < 20; i += 1) {
+      const socket = connectSocket({ port, host: '127.0.0.1', session });
+      socket.on('error', () => undefined);
+      socket.resume();
+      socket.end(Buffer.concat([H2_PREFACE, H2_SETTINGS, H2_PING]));
+      await once(socket, 'close');
+    }
+    // Each session closes with its connection.
+    await until(() => sessions.size === 0);
+    assert.equal(sessions.size, 0);
+    await closed(server);
+  });
+
+  it('lives through servers that send a PING and end at once, in the clear', async () => {
+    const server = createNetServer({ session }, (socket) => {
+      socket.on('error', () => undefined);
+      socket.resume();
+      socket.end(Buffer.concat([H2_SETTINGS, H2_PING]));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const origin = `http://127.0.0.1:${String(port)}`;
+    for (let i = 0; i < 10; i += 1) {
+      const client = http2.connect(origin, { session });
+      client.on('error', () => undefined);
+      await once(client, 'close');
+    }
+    const dispatcher = new Dispatcher({ session, h2Options: { useH2c: true } });
+    for (let i = 0; i < 10; i += 1) {
+      await assert.rejects(dispatcher.request({ origin, path: '/', method: 'GET' }));
+    }
+    await dispatcher.close();
+    await closed(server);
+  });
 });
 
 describe('Node’s own servers behind a listener of the session', () => {
@@ -458,6 +515,48 @@ describe('Node’s own servers behind a listener of the session', () => {
 
   after(async () => {
     await session.close();
+  });
+
+  it('give each connection the server’s highWaterMark, as Node’s own do', async () => {
+    let seen = 0;
+    const server = createServer({ session, highWaterMark: 1234 }, (req, res) => {
+      seen = req.readableHighWaterMark;
+      res.end();
+    });
+    const port = await listening(server);
+    const agent = new Agent({ session });
+    const req = get(`http://127.0.0.1:${String(port)}/`, { agent });
+    const [response] = (await once(req, 'response')) as [nodeHttp.IncomingMessage];
+    await body(response);
+    assert.equal(seen, 1234);
+    agent.destroy();
+    await closed(server);
+  });
+
+  it('send the answer to a client error before they close the connection', async () => {
+    const server = createServer({ session }, (_req, res) => res.end());
+    const port = await listening(server);
+    const socket = connectSocket({ port, host: '127.0.0.1', session });
+    socket.end('not HTTP\r\n\r\n');
+    let text = '';
+    socket.setEncoding('utf8');
+    for await (const chunk of socket) {
+      text += chunk as string;
+    }
+    assert.equal(text, 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    // A listener of the application's answers instead, as in Node.js.
+    server.on('clientError', (_error, raw) => {
+      raw.end('HTTP/1.1 418 I’m a Teapot\r\n\r\n');
+    });
+    const again = connectSocket({ port, host: '127.0.0.1', session });
+    again.end('not HTTP\r\n\r\n');
+    let other = '';
+    again.setEncoding('utf8');
+    for await (const chunk of again) {
+      other += chunk as string;
+    }
+    assert.match(other, /^HTTP\/1\.1 418 /);
+    await closed(server);
   });
 
   it('have the onion controls of the package’s server', () => {

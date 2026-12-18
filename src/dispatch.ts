@@ -24,7 +24,7 @@ import { Agent as HttpAgent } from './http.ts';
 import { Agent as HttpsAgent } from './https.ts';
 import { isIP } from './ip.ts';
 import { connect, type Socket } from './net.ts';
-import { rawOf } from './secure.ts';
+import { rawOf, runClear } from './secure.ts';
 import type { Session } from './session.ts';
 
 /** How the engine connects and how long it waits. @internal */
@@ -928,6 +928,9 @@ export class Engine implements Watcher {
           : { maxHeaderListSize: options.maxHeaderSize }),
       },
     });
+    if (origin.protocol === 'http:') {
+      runClear(session, socket);
+    }
     const entry: H2Entry = {
       key,
       session,

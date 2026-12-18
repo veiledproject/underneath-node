@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 import type { Session } from '../src/index.ts';
+import { createServer as createHttpServer } from '../src/http.ts';
 import { createServer as createNetServer } from '../src/net.ts';
 import tls, { connect, createServer } from '../src/tls.ts';
 import { authority, type Credentials, issue, selfSigned } from './certificate.ts';
@@ -132,6 +133,21 @@ describe('underneath/tls', () => {
     assert.equal(await readAll(socket as never), 'late answer');
     await new Promise<void>((resolve) =>
       late.close(() => {
+        resolve();
+      }),
+    );
+  });
+
+  it('fails with OpenSSL’s error on a server that answers in plain HTTP, as tls.connect does', async () => {
+    const plain = createHttpServer({ session }, (_req, res) => res.end());
+    plain.listen(0, '127.0.0.1');
+    await once(plain, 'listening');
+    const { port: plainPort } = plain.address() as AddressInfo;
+    const socket = connect({ host: '127.0.0.1', port: plainPort, session });
+    const [error] = (await once(socket, 'error')) as [NodeJS.ErrnoException];
+    assert.equal(error.code, 'ERR_SSL_WRONG_VERSION_NUMBER');
+    await new Promise<void>((resolve) =>
+      plain.close(() => {
         resolve();
       }),
     );
