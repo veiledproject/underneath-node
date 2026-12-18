@@ -560,3 +560,32 @@ describe('Node’s own servers behind a listener of the session', () => {
     client.close();
   });
 });
+
+it('drops a second hand-back of a kept connection, which Node’s client can make', async () => {
+  // Node's HTTP client hands a kept connection back when its response ends
+  // and again when its request emits 'finish', if the one comes just before
+  // the other. The second would destroy a connection already free, or take
+  // one a new request uses; both agents drop it.
+  const session = testSession();
+  for (const agent of [
+    new Agent({ session, keepAlive: true }),
+    new https.Agent({ session, keepAlive: true }),
+  ]) {
+    let destroyed = false;
+    const free = {
+      _httpMessage: null,
+      destroy: () => {
+        destroyed = true;
+      },
+    };
+    const options = { host: 'example.com', port: 443 };
+    (agent.freeSockets as Record<string, unknown[]>)[agent.getName(options)] = [free];
+    assert.equal(agent.emit('free', free, options), false);
+    assert.equal(destroyed, false);
+    // A connection whose request is still under way.
+    assert.equal(agent.emit('free', { _httpMessage: { destroyed: false } }, options), false);
+    (agent.freeSockets as Record<string, unknown[]>)[agent.getName(options)] = [];
+    agent.destroy();
+  }
+  await session.close();
+});

@@ -1591,6 +1591,7 @@ export interface AgentOptions extends nodeHttp.AgentOptions {
 export declare class Agent extends nodeHttp.Agent {
     readonly session: Session;
     constructor(options?: AgentOptions);
+    emit(event: string | symbol, ...args: unknown[]): boolean;
     createConnection(options: nodeHttp.ClientRequestArgs, callback?: (error: Error | null, socket: Duplex) => void): Duplex;
 }
 export declare function agentFor(session: Session): Agent;
@@ -1747,6 +1748,7 @@ export interface AgentOptions extends Omit<nodeHttps.AgentOptions, "session"> {
 export declare class Agent extends nodeHttps.Agent {
     readonly session: Session;
     constructor(options?: AgentOptions);
+    emit(event: string | symbol, ...args: unknown[]): boolean;
     createConnection(options: nodeHttps.RequestOptions, callback?: (error: Error | null, socket: Duplex) => void): Duplex;
 }
 export declare function agentFor(session: Session): Agent;

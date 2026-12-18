@@ -15,7 +15,7 @@ import * as nodeHttps from 'node:https';
 import type { Duplex } from 'node:stream';
 
 import { connect, type Socket } from './net.ts';
-import { refuseProxy, withAgent, withoutSession } from './options.ts';
+import { handedBackTwice, refuseProxy, withAgent, withoutSession } from './options.ts';
 import { type Served, serve } from './serve.ts';
 import { closeWith, defaultSession, Session } from './session.ts';
 import { upgrade } from './secure.ts';
@@ -62,6 +62,18 @@ export class Agent extends nodeHttps.Agent {
     this.session = session ?? defaultSession;
     // Its idle connections carry no request once the session is closed.
     closeWith(this.session, this);
+  }
+
+  /**
+   * Emits an event of the agent, as `http.Agent` does, but drops a second
+   * hand-back of the same connection, which Node's HTTP client makes in a
+   * race that this package's connections open (see `handedBackTwice`).
+   */
+  override emit(event: string | symbol, ...args: unknown[]): boolean {
+    if (event === 'free' && handedBackTwice(this, args[0], args[1] as object | undefined)) {
+      return false;
+    }
+    return super.emit(event, ...args);
   }
 
   /**

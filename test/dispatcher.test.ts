@@ -262,11 +262,12 @@ describe('Dispatcher', () => {
         const opened: string[] = [];
         dispatcher.on('connect', (origin: URL) => opened.push(origin.origin));
         assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
+        const afterFirst = opened.length;
         assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
         assert.equal(
           tlsConnections - before,
           1,
-          `the server accepted ${String(tlsConnections - before)}; the dispatcher opened ${JSON.stringify(opened)}`,
+          `the server accepted ${String(tlsConnections - before)}; the dispatcher opened ${String(afterFirst)} for the first request and ${String(opened.length - afterFirst)} for the second`,
         );
         await dispatcher.close();
       },

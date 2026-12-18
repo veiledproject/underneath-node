@@ -108,3 +108,29 @@ export function withAgent(
   }
   return out;
 }
+
+/**
+ * Whether a connection handed back to `agent` is handed back a second time.
+ * Node's HTTP client hands a kept connection back when its response ends
+ * and again when its request emits 'finish', if the one comes in the
+ * moment before the other; over this package's connections, whose writes
+ * complete a moment later than a socket of Node's own, that moment comes.
+ * The second hand-back would destroy a connection already free, or take
+ * one that a new request now uses. A connection is handed back once its
+ * request is destroyed, or with no request when it replaces a closed one;
+ * so one already free, or one carrying a request still under way, is
+ * handed back twice.
+ *
+ * @internal
+ */
+export function handedBackTwice(
+  agent: { freeSockets: NodeJS.ReadOnlyDict<unknown[]>; getName(options?: object): string },
+  socket: unknown,
+  options: object | undefined,
+): boolean {
+  const message = (socket as { _httpMessage?: { destroyed?: boolean } | null })._httpMessage;
+  if (message?.destroyed === false) {
+    return true;
+  }
+  return agent.freeSockets[agent.getName(options)]?.includes(socket) === true;
+}
