@@ -315,6 +315,12 @@ jobs:
           dest="node_modules/@veiledproject/underneath-$PLATFORM"
           mkdir -p "$dest"
           tar -xzf packs/veiledproject-underneath-"$PLATFORM"-*.tgz -C "$dest" --strip-components 1
+      # On macOS, a watch that samples any Node.js process that runs for 45
+      # seconds or more, so a test that hangs there shows its stacks; it
+      # runs until the job ends, and its record is printed if the job fails.
+      - name: Watch for stuck tests
+        if: runner.os == 'macOS' && inputs.kind != 'build' && matrix.test == 'here'
+        run: ci/sample-stuck.sh "$RUNNER_TEMP/stuck.txt" > /dev/null 2>&1 &
       - name: The tests on Node.js 26, and under the lock
         if: inputs.kind != 'build' && matrix.test == 'here'
         run: |
@@ -337,6 +343,9 @@ jobs:
       - name: The tests on Node.js 22.19.0
         if: inputs.kind != 'build' && matrix.test == 'here'
         run: npm test
+      - name: The stacks of stuck tests
+        if: failure() && runner.os == 'macOS' && inputs.kind != 'build' && matrix.test == 'here'
+        run: cat "$RUNNER_TEMP/stuck.txt" || true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: inputs.kind != 'build' && matrix.test == 'here'
         with:
