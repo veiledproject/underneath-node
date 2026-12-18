@@ -3,6 +3,7 @@ title: Guide
 children:
   Getting started: getting-started.md
   The three levels of protection: protection.md
+  Hardening an application: hardening.md
   Sessions: sessions.md
   Onion services: onion-services.md
   Moving code over: modules.md
@@ -24,20 +25,24 @@ package's declarations, is at
 2. [The three levels of protection](protection.md): the library by
    default, the defaults switch, and the lock of Node's permission model,
    with exactly what each covers; and `watch()`.
-3. [Sessions](sessions.md): options, events, the gate, one session per
+3. [Hardening an application](hardening.md), step by step: watching and
+   closing the gate, scopes, keeping nothing on disk, routing Node's own
+   `fetch` and HTTP with `useForDefaults()`, `watch()`, and the lock, with
+   one entry point that takes every step.
+4. [Sessions](sessions.md): options, events, the gate, one session per
    name, closing and exit, state between runs, and serverless hosts.
-4. [Onion services](onion-services.md): keys, listening, clients'
+5. [Onion services](onion-services.md): keys, listening, clients'
    addresses, client authorization, and defences against floods.
-5. [Moving code over](modules.md) from `node:net`, `tls`, `http`,
+6. [Moving code over](modules.md) from `node:net`, `tls`, `http`,
    `https`, `http2`, `dns`, `dgram` and `fetch`, and how a socket differs.
-6. [Errors](errors.md): every code the package uses, and how to branch on
+7. [Errors](errors.md): every code the package uses, and how to branch on
    them.
-7. [Testing](testing.md) with `underneath/testing`: routes, lookups,
+8. [Testing](testing.md) with `underneath/testing`: routes, lookups,
    faults and events in memory, and how it sits with other tools.
-8. [Onion services with web frameworks](frameworks.md): Express,
+9. [Onion services with web frameworks](frameworks.md): Express,
    Fastify, Koa and Hono, and rate limiting.
-9. [Limitations](limitations.md): what is left out, and where the package
-   differs from Node's own modules.
+10. [Limitations](limitations.md): what is left out, and where the package
+    differs from Node's own modules.
 
 Every example in the guide is typechecked as part of the package's
 checks, and run against an in-memory session, with no network, unless

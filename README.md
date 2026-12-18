@@ -119,22 +119,45 @@ None is forced, and each says exactly what it covers.
    the package's modules: `underneath/net`, `tls`, `http`, `https`,
    `http2`, `dns` and its `fetch`; `underneath/dgram` reaches this
    machine and its network alone, through the gate, since Tor carries no
-   datagrams. Node's own modules are untouched.
+   datagrams. Node's own modules are untouched. The session's gate
+   reports each step outside Tor, such as to loopback or a Unix socket,
+   and refuses those the application names, or all of them:
+
+   ```ts
+   import { Session } from 'underneath';
+
+   const session = new Session({ name: 'my-app', strict: true });
+   session.on('exposure', ({ exposure, to }) => console.warn(`outside Tor: ${exposure} to ${to}`));
+   ```
+
 2. **The defaults, with one call.** `useForDefaults()` sets Node's own
    defaults, `http.globalAgent`, `https.globalAgent` and the global
-   dispatcher of `fetch()`, to go through Tor. Code that passes an agent
-   of its own keeps it, and `net`, `tls` and `dns` are not touched.
-   `restoreDefaults()` undoes it.
+   dispatcher of `fetch()` and `WebSocket`, to go through Tor, at run
+   time and without patching anything. Dependencies that use them follow,
+   with no change of their own. Code that passes an agent of its own keeps
+   it, and `net`, `tls` and `dns` are not touched. `restoreDefaults()`
+   undoes it.
+
+   ```ts
+   import { useForDefaults } from 'underneath';
+
+   useForDefaults();
+   const response = await fetch('https://example.com/'); // Node's own fetch, through Tor
+   ```
+
 3. **The lock, chosen at launch.** On Node.js 25 or later,
    `node --permission --allow-addons --allow-fs-read=. app.js` makes
-   Node.js refuse every
-   network call it would make itself, with `ERR_ACCESS_DENIED`, while the
-   package's connections still work. `--allow-addons` admits every native
-   addon, not only this one, and the lock does not reach child processes
-   or workers given their own flags.
+   Node.js refuse every network call it would make itself, with
+   `ERR_ACCESS_DENIED`, while the package's connections still work. A
+   session with `requireLock: true` refuses to start without it.
+   `--allow-addons` admits every native addon, not only this one, and the
+   lock does not reach child processes or workers given their own flags.
 
 `watch()` reports each connection Node.js still opens itself, while code
-moves over.
+moves over. [Hardening an application](https://github.com/veiledproject/underneath-node/blob/main/docs/hardening.md)
+takes every step in order, and
+[`examples/hardened.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/hardened.ts)
+puts them in one program.
 
 ## Platforms
 
@@ -178,13 +201,14 @@ Small programs in
 [`examples`](https://github.com/veiledproject/underneath-node/tree/main/examples),
 each the counterpart of an example of Underneath for Rust:
 
-| Example                                                                                                  | What it does                                                    |
-| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| [`fetch.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/fetch.ts)               | Fetches a web page over plain HTTP with `underneath/net`        |
-| [`fetch-https.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/fetch-https.ts)   | Fetches a web page over HTTPS with `fetch`                      |
-| [`echo-server.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/echo-server.ts)   | An echo server on loopback, which the session reports           |
-| [`onion-server.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/onion-server.ts) | An echo server on an onion address that stays the same each run |
-| [`onion-client.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/onion-client.ts) | Connects to an onion address, such as `onion-server`'s          |
+| Example                                                                                                  | What it does                                                              |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [`fetch.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/fetch.ts)               | Fetches a web page over plain HTTP with `underneath/net`                  |
+| [`fetch-https.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/fetch-https.ts)   | Fetches a web page over HTTPS with `fetch`                                |
+| [`echo-server.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/echo-server.ts)   | An echo server on loopback, which the session reports                     |
+| [`onion-server.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/onion-server.ts) | An echo server on an onion address that stays the same each run           |
+| [`onion-client.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/onion-client.ts) | Connects to an onion address, such as `onion-server`'s                    |
+| [`hardened.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/hardened.ts)         | Fetches a page with every level of protection, through Node's own `fetch` |
 
 From a clone of the repository, build the package and its addon as
 [CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/main/CONTRIBUTING.md#building)
@@ -196,6 +220,7 @@ says, then run one with `node examples/fetch.ts example.com`, on Node.js
 - The guide:
   [getting started](https://github.com/veiledproject/underneath-node/blob/main/docs/getting-started.md),
   [the three levels of protection](https://github.com/veiledproject/underneath-node/blob/main/docs/protection.md),
+  [hardening an application](https://github.com/veiledproject/underneath-node/blob/main/docs/hardening.md),
   [sessions](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md),
   [onion services](https://github.com/veiledproject/underneath-node/blob/main/docs/onion-services.md),
   [moving code over](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md)

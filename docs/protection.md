@@ -3,13 +3,14 @@
 Installing or importing the package changes nothing in Node.js. What goes
 through Tor is what the application sends through the package, and the
 application chooses how far that reaches, at three levels. Each says
-exactly what it covers.
+exactly what it covers. [Hardening an application](hardening.md) takes
+them step by step, with the session's gate, in one entry point.
 
-| Level        | What goes through Tor                                   | How           |
-| ------------ | ------------------------------------------------------- | ------------- |
-| The library  | what uses the package's modules                         | imports       |
-| The defaults | also plain `fetch()`, and `http.get` with no agent      | one call      |
-| The lock     | the package's traffic; Node's own networking is refused | a launch flag |
+| Level        | What goes through Tor                                           | How           |
+| ------------ | --------------------------------------------------------------- | ------------- |
+| The library  | what uses the package's modules                                 | imports       |
+| The defaults | also plain `fetch()`, `WebSocket`, and `http.get` with no agent | one call      |
+| The lock     | the package's traffic; Node's own networking is refused         | a launch flag |
 
 ## The library, by default
 
@@ -41,8 +42,9 @@ reached.
 `useForDefaults()` sets Node's own defaults to go through a session:
 
 - `http.globalAgent` and `https.globalAgent`;
-- the global dispatchers that Node's `fetch()` and undici read, as
-  undici's `setGlobalDispatcher` sets them.
+- the global dispatcher that Node's `fetch()` reads, under the keys that
+  Node.js 22, 24 and 26 read it from, which undici's
+  `setGlobalDispatcher` sets as well.
 
 ```ts
 import { restoreDefaults, useForDefaults } from 'underneath';
@@ -62,8 +64,8 @@ and `http.get`, `https.get`, `http.request` and `https.request` called
 without an agent of their own. So do libraries that build on them, such
 as those that call the global `fetch`, and the undici package's own
 `request` and `fetch`, which read the same global dispatcher. These are
-settings that Node.js and undici provide for this purpose, not patches,
-and each covers its scope completely.
+settings that Node.js provides for this purpose, not patches, and each
+covers its scope completely.
 
 What the switch does not cover:
 

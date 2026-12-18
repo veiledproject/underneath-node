@@ -81,7 +81,8 @@ describe("the reference's front page", () => {
     assert.equal(pages.get('README.md'), '../../docs/README.md');
     assert.equal(pages.get('errors.md'), '../../docs/errors.md');
     assert.equal(pages.get('frameworks.md'), '../../docs/frameworks.md');
-    assert.equal(pages.size, 10);
+    assert.equal(pages.get('hardening.md'), '../../docs/hardening.md');
+    assert.equal(pages.size, 11);
   });
 
   it('turns links to the guide on GitHub into local ones, fragments kept', () => {

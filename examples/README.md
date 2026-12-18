@@ -16,7 +16,12 @@ in either language serves the same onion address on one machine.
 | [`onion-client.ts`](onion-client.ts) | Connects to an onion address, sends a line and prints the echo.                                                          | `onion_client`   |
 
 Rust's `blocking_fetch` and `blocking_echo_server` have no counterpart:
-Node.js does not block.
+Node.js does not block. One example is of Node.js alone, since what it
+shows concerns Node's own networking:
+
+| Example                      | What it does                                                                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`hardened.ts`](hardened.ts) | Fetches a web page with every level of protection: a strict session that keeps nothing, Node's own `fetch` routed through it with `useForDefaults()`, `watch()`, and the lock if asked. |
 
 Build the package and its native addon first, as
 [CONTRIBUTING.md](../CONTRIBUTING.md#building) says, then run an example
