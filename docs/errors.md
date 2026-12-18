@@ -5,7 +5,8 @@ the `code`, never on the message. Where Node.js would set them, an error
 also has `errno`, `syscall`, `hostname`, `address` or `port`; the
 `address` of a Unix socket or a named pipe is its path, and a system
 error's `errno` is the number Node.js gives it on that system, as
-`util.getSystemErrorMap()` lists it:
+`util.getSystemErrorMap()` lists it; the errors of a `Resolver`'s
+queries have none, as Node's do not:
 
 ```text
 Error: connect ECONNREFUSED example.com:80

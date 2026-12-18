@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import nodeDgram from 'node:dgram';
 import { getEventListeners, once } from 'node:events';
 import { describe, it } from 'node:test';
+import { getSystemErrorMap } from 'node:util';
 
 import dgram, { createSocket, type RemoteInfo, Socket, type SocketEventMap } from '../src/dgram.ts';
 import { type ExposureEvent, isNetworkLocked, type Session } from '../src/index.ts';
@@ -56,12 +57,12 @@ function events(socket: Udp): string[] {
 
 /** The fields of an error that every way must give alike. */
 function errorOf(error: unknown): Record<string, unknown> {
-  const { name, code, syscall, address, port, message, exposure } = error as Record<
+  const { name, code, errno, syscall, address, port, message, exposure } = error as Record<
     string,
     unknown
   >;
   return Object.fromEntries(
-    Object.entries({ name, code, syscall, address, port, message, exposure }).filter(
+    Object.entries({ name, code, errno, syscall, address, port, message, exposure }).filter(
       ([, value]) => value !== undefined,
     ),
   );
@@ -383,6 +384,11 @@ describe('underneath/dgram', () => {
   it('fails in Node’s form for misuse, the same through both sessions', async () => {
     const seen = await bothWays(misuse);
     const data = seen.data as Record<string, unknown>[];
+    // A system error has the number Node.js gives its code.
+    assert.equal(
+      data[0]?.['errno'],
+      [...getSystemErrorMap()].find(([, [name]]) => name === 'EBADF')?.[0],
+    );
     assert.deepEqual(
       data.map((error) => (typeof error === 'object' ? error['code'] : error)),
       [

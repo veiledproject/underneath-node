@@ -28,6 +28,7 @@ import { EventEmitter } from 'node:events';
 import type { NativeAddress, NativeDatagram, NativeUdpSocket } from './binding.ts';
 import {
   codedError,
+  errnoOf,
   type ErrorContext,
   fromNative,
   invalidArgType,
@@ -1022,16 +1023,21 @@ export class Socket extends EventEmitter {
     if (this.#native === undefined) {
       // Node's own error, word for word: libuv on Windows says ENOTSOCK
       // for a socket that is not yet bound, and EBADF elsewhere.
-      const cause =
+      const [errorCode, said] =
         process.platform === 'win32'
-          ? 'ENOTSOCK (socket operation on non-socket)'
-          : 'EBADF (bad file descriptor)';
+          ? ['ENOTSOCK', 'socket operation on non-socket']
+          : ['EBADF', 'bad file descriptor'];
       const error = codedError(
         'ERR_SOCKET_BUFFER_SIZE',
-        `Could not get or set buffer size: ${syscall} returned ${cause}`,
+        `Could not get or set buffer size: ${syscall} returned ${errorCode} (${said})`,
         { syscall },
       );
       error.name = 'SystemError';
+      // As Node's SystemError gives it: the number of the system's error.
+      const errno = errnoOf(errorCode);
+      if (errno !== undefined) {
+        error.errno = errno;
+      }
       throw error;
     }
   }

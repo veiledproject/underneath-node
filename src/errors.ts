@@ -31,11 +31,21 @@ export interface UnderneathError extends Error {
   exposure?: string;
 }
 
+/** A system error's code, such as `ECONNREFUSED`, as against the package's `ERR_` codes. */
+const SYSTEM = /^E(?!RR_)[A-Z0-9_]+$/;
+
+/** The calls of Node's resolver, whose errors carry no `errno`. */
+const RESOLVER = /^(?:query|getHostByAddr$)/;
+
 // The number of each system error by its code, from Node's own table.
 let numbers: Map<string, number> | undefined;
 
-/** Returns the number Node.js gives a system error of `code`, if it is one. */
-function errnoOf(code: string): number | undefined {
+/**
+ * Returns the number Node.js gives a system error of `code`, if it is one.
+ *
+ * @internal
+ */
+export function errnoOf(code: string): number | undefined {
   numbers ??= new Map([...getSystemErrorMap()].map(([errno, [name]]) => [name, errno]));
   // Node's lookups report getaddrinfo's EAI_NONAME as ENOTFOUND, with its number.
   return numbers.get(code === 'ENOTFOUND' ? 'EAI_NONAME' : code);
@@ -67,6 +77,13 @@ export function codedError(
   context: ErrorContext = {},
 ): UnderneathError {
   const error = new Error(message) as UnderneathError;
+  // A system error has the number Node.js gives its code, except one of
+  // the resolver's, whose errors Node.js gives without one.
+  const errno =
+    SYSTEM.test(code) && !RESOLVER.test(context.syscall ?? '') ? errnoOf(code) : undefined;
+  if (errno !== undefined) {
+    error.errno = errno;
+  }
   error.code = code;
   for (const [field, value] of Object.entries(context)) {
     if (value !== undefined) {
@@ -130,10 +147,6 @@ export function fromNative(failure: unknown, context: ErrorContext = {}): Undern
   const error = codedError(code, message, context);
   if (exposure !== undefined) {
     error.exposure = exposure;
-  }
-  const errno = code.startsWith('ERR_') ? undefined : errnoOf(code);
-  if (errno !== undefined) {
-    error.errno = errno;
   }
   return error;
 }

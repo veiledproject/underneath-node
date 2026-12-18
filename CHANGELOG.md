@@ -20,7 +20,8 @@ longer use undici. It takes what Underneath 0.2.0 and 0.2.1 add.
   lookup through Tor takes a circuit of its own.
 - An error with a system code, such as `ECONNREFUSED`, has the `errno`
   Node.js gives it on that system; `ENOTFOUND` has getaddrinfo's
-  `EAI_NONAME`, as Node's lookups give it.
+  `EAI_NONAME`, as Node's lookups give it. The resolver's errors have
+  none, as Node's do not.
 - `TestSession` takes `hosts` and `clientKeys`, as a session does.
 - `session.with({ clientKey })`: a scope whose connections to one onion
   service use a client key that the Tor client holds only while they are

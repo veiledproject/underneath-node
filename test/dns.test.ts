@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as nodeDns from 'node:dns';
 import * as nodeDnsPromises from 'node:dns/promises';
 import { after, before, describe, it } from 'node:test';
+import { getSystemErrorMap } from 'node:util';
 
 import dns, { lookup, promises, Resolver } from '../src/dns.ts';
 import dnsPromises from '../src/dns-promises.ts';
@@ -58,10 +59,18 @@ describe('underneath/dns', () => {
   it('fails with ENOTFOUND in Node’s form for a family the name lacks', async () => {
     await assert.rejects(promises.lookup('four.test', { session, family: 6 }), {
       code: 'ENOTFOUND',
+      // getaddrinfo's EAI_NONAME, as Node's lookups give it.
+      errno: [...getSystemErrorMap()].find(([, [name]]) => name === 'EAI_NONAME')?.[0],
       syscall: 'getaddrinfo',
       hostname: 'four.test',
       message: 'getaddrinfo ENOTFOUND four.test',
     });
+    // The resolver's errors carry no errno, as Node's do not.
+    const resolved = await new promises.Resolver({ session })
+      .resolve6('four.test')
+      .catch((error: unknown) => error as NodeJS.ErrnoException);
+    assert.equal((resolved as NodeJS.ErrnoException).code, 'ENODATA');
+    assert.equal((resolved as NodeJS.ErrnoException).errno, undefined);
   });
 
   it('calls back as dns.lookup does: one address, or all of them', async () => {

@@ -1473,6 +1473,7 @@ export interface UnderneathError extends Error {
     path?: string;
     exposure?: string;
 }
+export declare function errnoOf(code: string): number | undefined;
 export interface ErrorContext {
     syscall?: string;
     hostname?: string;
