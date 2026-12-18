@@ -230,11 +230,11 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run docs
-      - run: tar -C dist/api -czf "reference-$GITHUB_REF_NAME.tar.gz" .
+      - run: tar -C dist/api -czf "underneath-node-api-reference-$GITHUB_REF_NAME.tar.gz" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reference
-          path: reference-*.tar.gz
+          path: underneath-node-api-reference-*.tar.gz
           if-no-files-found: error
 
   # Every package as npm will receive it, packed and checked before anything
@@ -369,7 +369,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$(cat title.txt)" \
-            --notes-file notes.md "reference-$GITHUB_REF_NAME.tar.gz"
+            --notes-file notes.md "underneath-node-api-reference-$GITHUB_REF_NAME.tar.gz"
 
   # Rebuilds underneath.dev, which takes the API reference from the assets
   # of this repository's releases, so the release and its reference are
