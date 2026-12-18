@@ -301,8 +301,18 @@ describe('the test session’s handle', () => {
       circuitAddresses: false,
       unpublished: false,
     });
-    await shown.reachable();
-    await shown.reachable();
+    const reached = (): Promise<void> =>
+      new Promise((resolve, reject) => {
+        shown.reachable((failure) => {
+          if (failure === null) {
+            resolve();
+          } else {
+            reject(failure);
+          }
+        });
+      });
+    await reached();
+    await reached();
     await turn();
     assert.equal(events.filter((event) => event.kind === 'reachable').length, 1);
     session.route('x', undefined);

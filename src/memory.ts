@@ -628,9 +628,20 @@ export class MemoryListener implements NativeListener {
     });
   }
 
-  /** Waits until an onion address is published; resolves at once for any other. */
-  reachable(): Promise<void> {
-    return this.#published();
+  /** Tells `sink` once an onion address is published, and at once for any other. */
+  reachable(sink: NativeCallback<undefined>): void {
+    this.#published().then(
+      () => {
+        if (!this.#closed) {
+          sink(null, undefined);
+        }
+      },
+      (failure: unknown) => {
+        if (!this.#closed) {
+          sink(failure instanceof Error ? failure : new Error(String(failure)), undefined);
+        }
+      },
+    );
   }
 
   /** Stops listening; connections not yet accepted are closed. */

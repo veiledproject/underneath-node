@@ -20,6 +20,16 @@ use crate::stream::NativeStream;
 type ConnectionSink =
     ThreadsafeFunction<NativeStream, Unknown<'static>, NativeStream, napi::Status, true, false>;
 
+/// Where a listener says, once, that its onion address is published, or
+/// what failed. Like the connection sink, it follows the listener's `ref`
+/// and `unref`, so a wait for publication, which goes on while publishing
+/// fails, keeps the event loop alive only while the listener is referenced.
+type ReachedSink = ThreadsafeFunction<(), Unknown<'static>, (), napi::Status, true, false>;
+
+/// The sink of a wait for publication, until it is told or the listener
+/// stops.
+type Reached = Arc<Mutex<Option<Arc<Mutex<ReachedSink>>>>>;
+
 /// The most accepted streams on their way to JavaScript at once. Accepting
 /// waits while this many are, so a slow event loop leaves clients in the
 /// system's backlog, or the core's, rather than in a queue of the addon's.
@@ -125,6 +135,8 @@ pub struct NativeListener {
     acceptor: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Woken when the listener closes, which ends a wait for reachability.
     closing: Arc<Notify>,
+    /// The sink of the wait for reachability, while it waits.
+    reached: Reached,
     /// The share of the onion address, for a listener on one.
     lease: Mutex<Option<OnionLease>>,
 }
@@ -141,6 +153,7 @@ impl NativeListener {
             sink: Mutex::new(None),
             acceptor: Mutex::new(None),
             closing: Arc::new(Notify::new()),
+            reached: Arc::default(),
             lease: Mutex::new(None),
         }
     }
@@ -444,47 +457,69 @@ impl NativeListener {
         *lock(&self.acceptor) = Some(task);
     }
 
-    /// Waits until the onion address is published on the Tor network;
-    /// returns at once for any other listener, and once the listener
-    /// closes.
+    /// Tells `sink`, once, when the onion address is published on the Tor
+    /// network, or what failed; at once for any other listener, and
+    /// nothing once the listener closes.
     ///
     /// A failure to publish is not the end, since the Tor client keeps
     /// trying: the core reports it at once each time it is asked, so this
-    /// waits a moment between asking.
+    /// waits a moment between asking. The sink follows the listener's
+    /// `ref` and `unref`.
     #[napi]
-    pub async fn reachable(&self) -> napi::Result<()> {
-        // Registered before the listener is looked at, so a close in
-        // between still ends the wait.
-        let closed = self.closing.notified();
-        tokio::pin!(closed);
-        closed.as_mut().enable();
+    pub fn reachable(&self, sink: ReachedSink) {
+        let sink = Arc::new(Mutex::new(sink));
         let Some(listening) = lock(&self.listening).clone() else {
-            return Ok(());
+            return;
         };
-        let Listening::Tcp(listener) = listening.as_ref() else {
-            return Ok(());
+        let onion = self.address.family == "onion";
+        let Listening::Tcp(_) = listening.as_ref() else {
+            lock(&sink).call(Ok(()), ThreadsafeFunctionCallMode::NonBlocking);
+            return;
         };
-        if self.address.family != "onion" {
-            return Ok(());
+        if !onion {
+            lock(&sink).call(Ok(()), ThreadsafeFunctionCallMode::NonBlocking);
+            return;
         }
-        loop {
-            let reached = tokio::select! {
-                reached = listener.reachable() => reached,
-                () = closed.as_mut() => return Ok(()),
-            };
-            match reached {
-                Err(error)
-                    if underneath::Error::of(&error).map(underneath::Error::kind)
-                        == Some(underneath::ErrorKind::NotPublished) =>
-                {
-                    tokio::select! {
-                        () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
-                        () = closed.as_mut() => return Ok(()),
-                    }
-                }
-                reached => return reached.map_err(|e| failure(&e)),
+        *lock(&self.reached) = Some(Arc::clone(&sink));
+        let reached = Arc::clone(&self.reached);
+        let closing = Arc::clone(&self.closing);
+        napi::bindgen_prelude::spawn(async move {
+            let closed = closing.notified();
+            tokio::pin!(closed);
+            // Registered before the slot is looked at, so a close in
+            // between still ends the wait: `stop` empties the slot, then
+            // wakes the waiters.
+            closed.as_mut().enable();
+            if lock(&reached).is_none() {
+                return;
             }
-        }
+            let Listening::Tcp(listener) = listening.as_ref() else {
+                return;
+            };
+            let outcome = loop {
+                let attempt = tokio::select! {
+                    attempt = listener.reachable() => attempt,
+                    () = closed.as_mut() => return,
+                };
+                match attempt {
+                    Err(error)
+                        if underneath::Error::of(&error).map(underneath::Error::kind)
+                            == Some(underneath::ErrorKind::NotPublished) =>
+                    {
+                        tokio::select! {
+                            () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+                            () = closed.as_mut() => return,
+                        }
+                    }
+                    attempt => break attempt.map_err(|e| failure(&e)),
+                }
+            };
+            // The listener held `listening` only while it waited.
+            drop(listening);
+            if let Some(sink) = lock(&reached).take() {
+                lock(&sink).call(outcome, ThreadsafeFunctionCallMode::NonBlocking);
+            }
+        });
     }
 
     /// Stops listening, and resolves once what listened is closed, so the
@@ -510,6 +545,9 @@ impl NativeListener {
         if let Some(sink) = lock(&self.sink).as_ref() {
             lock(sink).refer(&env)?;
         }
+        if let Some(sink) = lock(&self.reached).as_ref() {
+            lock(sink).refer(&env)?;
+        }
         Ok(())
     }
 
@@ -521,6 +559,9 @@ impl NativeListener {
     )]
     pub fn unref(&self, env: Env) -> napi::Result<()> {
         if let Some(sink) = lock(&self.sink).as_ref() {
+            lock(sink).unref(&env)?;
+        }
+        if let Some(sink) = lock(&self.reached).as_ref() {
             lock(sink).unref(&env)?;
         }
         Ok(())
@@ -537,6 +578,7 @@ impl NativeListener {
             task.abort();
         }
         lock(&self.sink).take();
+        lock(&self.reached).take();
         self.closing.notify_waiters();
         lock(&self.lease).take();
         let Some(listening) = lock(&self.listening).take() else {

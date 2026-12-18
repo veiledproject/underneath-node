@@ -5,6 +5,7 @@ import type { NativeCallback, NativeDatagram, NativeEvent, NativeStream } from '
 
 declare global {
   type ConnectionSink = NativeCallback<NativeStream>;
+  type ReachedSink = NativeCallback<undefined>;
   type EventSink = (event: NativeEvent) => void;
   type DataSink = NativeCallback<Buffer | null>;
   type DatagramSink = NativeCallback<NativeDatagram>;

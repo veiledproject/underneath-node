@@ -1212,14 +1212,7 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
           this.#accept(stream);
         }
       });
-      if (!this.#referenced) {
-        native.unref();
-      }
-      // The listener waits on through each failure to publish, which the
-      // session reports as `'unreachable'`, until the address is published
-      // or the listener closes.
-      const published = options.onion?.publish !== false ? native.reachable() : Promise.resolve();
-      published.then(() => {
+      const listening = (): void => {
         if (!current()) {
           return;
         }
@@ -1229,7 +1222,25 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
         // `'listening'` listener is the application's, not a failure to
         // listen.
         process.nextTick(() => this.emit('listening'));
-      }, failed);
+      };
+      // The listener waits on through each failure to publish, which the
+      // session reports as `'unreachable'`, until the address is published
+      // or the listener closes. The wait follows the server's `ref()` and
+      // `unref()`, set just after it starts.
+      if (options.onion?.publish !== false) {
+        native.reachable((failure) => {
+          if (failure === null) {
+            listening();
+          } else {
+            failed(failure);
+          }
+        });
+      } else {
+        listening();
+      }
+      if (!this.#referenced) {
+        native.unref();
+      }
     }, failed);
     return this;
   }
@@ -1413,10 +1424,10 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
   }
 
   /**
-   * Lets the process exit while the server listens. Until `'listening'`,
-   * binding keeps the event loop alive until it settles, and so, on an onion
-   * address, does the wait for the address to be published, which goes on
-   * while publishing fails.
+   * Lets the process exit while the server listens, or waits for its onion
+   * address to be published. Binding itself keeps the event loop alive
+   * until it settles, as it may first wait for the session to join the Tor
+   * network, which ends or fails.
    */
   unref(): this {
     this.#referenced = false;

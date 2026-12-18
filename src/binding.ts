@@ -167,7 +167,7 @@ export interface NativeStream {
 export interface NativeListener {
   readonly address: NativeListenerAddress;
   start(sink: NativeCallback<NativeStream>): void;
-  reachable(): Promise<void>;
+  reachable(sink: NativeCallback<undefined>): void;
   close(): Promise<void>;
   ref(): void;
   unref(): void;
