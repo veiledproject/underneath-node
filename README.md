@@ -134,9 +134,9 @@ None is forced, and each says exactly what it covers.
    defaults, `http.globalAgent`, `https.globalAgent` and the global
    dispatcher of `fetch()` and `WebSocket`, to go through Tor, at run
    time and without patching anything. Dependencies that use them follow,
-   with no change of their own. Code that passes an agent of its own keeps
-   it, and `net`, `tls` and `dns` are not touched. `restoreDefaults()`
-   undoes it.
+   with no change of their own. Code that passes an agent or a dispatcher
+   of its own keeps it, and `net`, `tls` and `dns` are not touched.
+   `restoreDefaults()` undoes it.
 
    ```ts
    import { useForDefaults } from 'underneath';
@@ -153,8 +153,8 @@ None is forced, and each says exactly what it covers.
    `--allow-addons` admits every native addon, not only this one, and the
    lock does not reach child processes or workers given their own flags.
 
-`watch()` reports each connection Node.js still opens itself, while code
-moves over. [Hardening an application](https://github.com/veiledproject/underneath-node/blob/main/docs/hardening.md)
+`watch()` reports the connections Node.js still opens itself, as far as
+Node.js announces them, while code moves over. [Hardening an application](https://github.com/veiledproject/underneath-node/blob/main/docs/hardening.md)
 takes every step in order, and
 [`examples/hardened.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/hardened.ts)
 puts them in one program.
@@ -198,8 +198,9 @@ gives the rules for each number.
 ## Examples
 
 Small programs in
-[`examples`](https://github.com/veiledproject/underneath-node/tree/main/examples),
-each the counterpart of an example of Underneath for Rust:
+[`examples`](https://github.com/veiledproject/underneath-node/tree/main/examples).
+The first five are each the counterpart of an example of Underneath for
+Rust; `hardened.ts` is of Node.js alone:
 
 | Example                                                                                                  | What it does                                                              |
 | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |

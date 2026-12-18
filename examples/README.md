@@ -1,11 +1,12 @@
 # Examples
 
-Small programs that use the package as an application does. Each is the
-counterpart of an example of Underneath for Rust, with the same name in
-kebab case, doing the same thing in Node's own way, so the two can be
-read side by side. All of them keep their state under one application
-name, `underneath-examples`, shared with the Rust examples: `onion-server`
-in either language serves the same onion address on one machine.
+Small programs that use the package as an application does. Those in
+the first table are each the counterpart of an example of Underneath for
+Rust, with the same name in kebab case, doing the same thing in Node's
+own way, so the two can be read side by side. All of them use one
+application name, `underneath-examples`, shared with the Rust examples,
+and those that keep state keep it under that name: `onion-server` in
+either language serves the same onion address on one machine.
 
 | Example                              | What it does                                                                                                             | Rust counterpart |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ---------------- |
@@ -19,9 +20,9 @@ Rust's `blocking_fetch` and `blocking_echo_server` have no counterpart:
 Node.js does not block. One example is of Node.js alone, since what it
 shows concerns Node's own networking:
 
-| Example                      | What it does                                                                                                                                                                            |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`hardened.ts`](hardened.ts) | Fetches a web page with every level of protection: a strict session that keeps nothing, Node's own `fetch` routed through it with `useForDefaults()`, `watch()`, and the lock if asked. |
+| Example                      | What it does                                                                                                                                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`hardened.ts`](hardened.ts) | Fetches a web page with every level of protection: a strict session that keeps nothing between runs, Node's own `fetch` routed through it with `useForDefaults()`, `watch()`, and the lock if asked. |
 
 Build the package and its native addon first, as
 [CONTRIBUTING.md](../CONTRIBUTING.md#building) says, then run an example
