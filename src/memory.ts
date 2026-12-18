@@ -1375,7 +1375,8 @@ export class MemorySession implements NativeSession {
     this.#strict = options.strict;
     this.#refuse = new Set(options.refuse);
     this.#noHostsFile = options.noHostsFile;
-    this.#world.name = options.name.toLowerCase();
+    // Folded as the core folds it, ASCII letters alone.
+    this.#world.name = options.name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
     for (const key of clientKeys) {
       this.addClientKey(key);
     }

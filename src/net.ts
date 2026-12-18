@@ -1220,8 +1220,13 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
         this.#listening = true;
         // As `node:net` does, on the next tick: an exception in a
         // `'listening'` listener is the application's, not a failure to
-        // listen.
-        process.nextTick(() => this.emit('listening'));
+        // listen. A close in between keeps it from being emitted, as
+        // `node:net` checks its handle.
+        process.nextTick(() => {
+          if (current()) {
+            this.emit('listening');
+          }
+        });
       };
       // The listener waits on through each failure to publish, which the
       // session reports as `'unreachable'`, until the address is published

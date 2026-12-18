@@ -137,6 +137,9 @@ pub struct NativeListener {
     closing: Arc<Notify>,
     /// The sink of the wait for reachability, while it waits.
     reached: Reached,
+    /// The task of that wait, which `close` waits for, since it holds what
+    /// listens while it runs.
+    reaching: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The share of the onion address, for a listener on one.
     lease: Mutex<Option<OnionLease>>,
 }
@@ -154,6 +157,7 @@ impl NativeListener {
             acceptor: Mutex::new(None),
             closing: Arc::new(Notify::new()),
             reached: Arc::default(),
+            reaching: Mutex::new(None),
             lease: Mutex::new(None),
         }
     }
@@ -483,7 +487,7 @@ impl NativeListener {
         *lock(&self.reached) = Some(Arc::clone(&sink));
         let reached = Arc::clone(&self.reached);
         let closing = Arc::clone(&self.closing);
-        napi::bindgen_prelude::spawn(async move {
+        let task = napi::bindgen_prelude::spawn(async move {
             let closed = closing.notified();
             tokio::pin!(closed);
             // Registered before the slot is looked at, so a close in
@@ -520,6 +524,7 @@ impl NativeListener {
                 lock(&sink).call(outcome, ThreadsafeFunctionCallMode::NonBlocking);
             }
         });
+        *lock(&self.reaching) = Some(task);
     }
 
     /// Stops listening, and resolves once what listened is closed, so the
@@ -531,6 +536,11 @@ impl NativeListener {
         if let Some(task) = self.stop() {
             // The task held what listens until it ended: aborting it only
             // asks it to end.
+            let _ = task.await;
+        }
+        // So does a wait for reachability, which `stop` woke.
+        let reaching = lock(&self.reaching).take();
+        if let Some(task) = reaching {
             let _ = task.await;
         }
     }

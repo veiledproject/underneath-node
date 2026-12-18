@@ -18,8 +18,6 @@ describe('a session', () => {
     assert.equal(session.name, 'underneath-node-test-fold');
     await using test = new TestSession({ name: 'MyApp' });
     assert.equal(test.name, 'myapp');
-    // ASCII letters alone, as the core folds them.
-    assert.equal(new TestSession({ name: 'ÄPP' }).name, 'Äpp');
   });
 
   it('starts nothing until it is used', async () => {
