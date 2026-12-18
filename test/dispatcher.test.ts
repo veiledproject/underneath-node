@@ -542,14 +542,20 @@ describe('Dispatcher', () => {
     });
 
     it('fails with undici’s codes for timeouts and a response too large', async () => {
-      const dispatcher = make({ headersTimeout: 50, bodyTimeout: 50 });
+      // The headers of /slow-headers come after 400 ms, past a timeout of
+      // 50 ms however fast the machine.
+      const impatient = make({ headersTimeout: 50 });
       await assert.rejects(
-        dispatcher.request({ origin: plain(), path: '/slow-headers', method: 'GET' }),
+        impatient.request({ origin: plain(), path: '/slow-headers', method: 'GET' }),
         { code: 'UND_ERR_HEADERS_TIMEOUT' },
       );
-      const stalled = await dispatcher.request({ origin: plain(), path: '/stall', method: 'GET' });
+      await impatient.destroy();
+      // The body of /stall stops after its first chunk. The headers may take
+      // a while on a slow machine, so only the body is timed tightly.
+      const waiting = make({ bodyTimeout: 200 });
+      const stalled = await waiting.request({ origin: plain(), path: '/stall', method: 'GET' });
       await assert.rejects(stalled.body.text(), { code: 'UND_ERR_BODY_TIMEOUT' });
-      await dispatcher.destroy();
+      await waiting.destroy();
       const limited = make({ maxResponseSize: 1024 });
       await assert.rejects(limited.request({ origin: plain(), path: '/big', method: 'GET' }), {
         code: 'UND_ERR_RES_EXCEEDED_MAX_SIZE',

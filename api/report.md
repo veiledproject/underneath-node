@@ -974,7 +974,6 @@ export declare function writeBody(out: Writable, body: DispatchBody): Promise<vo
 ```ts
 import type { Duplex } from "node:stream";
 import type { ConnectionOptions } from "node:tls";
-import { abortedError } from "./dispatch-handler.ts";
 import { type Prepared } from "./dispatch-request.ts";
 import type { Session } from "./session.ts";
 export interface EngineOptions {
@@ -1023,7 +1022,7 @@ export declare class Engine implements Watcher {
     close(): Promise<void>;
     destroy(error: Error | null): Promise<void>;
 }
-export { abortedError };
+export {};
 ```
 
 ## dns-promises
