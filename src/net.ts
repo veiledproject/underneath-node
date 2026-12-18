@@ -1595,7 +1595,7 @@ function accountsOf(admit: unknown): string[] {
     if (typeof sid !== 'string') {
       throw invalidArgType(`options.admit[${String(index)}]`, 'of type string', sid);
     }
-    if (sid.length > 187 || !/^S-1-\d+(-\d+){1,15}$/.test(sid)) {
+    if (!isSid(sid)) {
       throw invalidArgValue(
         `options.admit[${String(index)}]`,
         sid,
@@ -1604,6 +1604,30 @@ function accountsOf(admit: unknown): string[] {
     }
     return sid;
   });
+}
+
+/**
+ * Whether `text` is a SID in its canonical form, as Windows and the addon
+ * read one: `S-1-`, an identifier authority of at most 48 bits, and one to
+ * fifteen subauthorities of at most 32 bits each, every number in decimal
+ * without leading zeros, 187 characters at most.
+ */
+function isSid(text: string): boolean {
+  if (text.length > 187) {
+    return false;
+  }
+  const [s, revision, authority, ...subauthorities] = text.split('-');
+  // Fifteen digits at most, as the addon reads them, which a number holds exactly.
+  const number = (part: string | undefined, most: number): boolean =>
+    part !== undefined && /^(0|[1-9]\d{0,14})$/.test(part) && Number(part) <= most;
+  return (
+    s === 'S' &&
+    revision === '1' &&
+    number(authority, 2 ** 48 - 1) &&
+    subauthorities.length >= 1 &&
+    subauthorities.length <= 15 &&
+    subauthorities.every((part) => number(part, 2 ** 32 - 1))
+  );
 }
 
 /** Returns the bytes of each client public key, or throws for a list that cannot be admitted. */

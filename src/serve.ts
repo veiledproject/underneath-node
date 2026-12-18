@@ -52,21 +52,26 @@ export type ServedListenOptions = { [K in keyof ListenOptions]?: ListenOptions[K
  */
 export type Served<T> = Omit<T, 'listen'> & OnionControls & ServedListen;
 
-// The keys of Node's `ListenOptions`, and this package's `onion`. Any other
-// is a mistake, such as a misspelt `onion`, which would otherwise listen on
+// The keys of this package's `ListenOptions`, which the compiler holds to
+// the type, and those of Node's own that it does not name. Any other is a
+// mistake, such as a misspelt `onion`, which would otherwise listen on
 // `localhost` without a word.
+const OWN_KEYS = {
+  port: true,
+  host: true,
+  path: true,
+  admit: true,
+  backlog: true,
+  signal: true,
+  onion: true,
+} as const satisfies Record<keyof ListenOptions, true>;
 const LISTEN_KEYS = new Set([
-  'port',
-  'host',
-  'path',
-  'backlog',
+  ...Object.keys(OWN_KEYS),
   'exclusive',
   'readableAll',
   'writableAll',
   'ipv6Only',
   'reusePort',
-  'signal',
-  'onion',
 ]);
 
 /** Throws for an options object of `listen()` with a key it does not take. */
