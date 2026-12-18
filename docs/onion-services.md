@@ -285,14 +285,21 @@ On the service's side:
   the new clients can read, is published within a minute. An address
   that admits any client can be limited to named ones this way, but not
   opened again to any: for that, close every server on the address and
-  listen again without `clientAuth`.
+  listen again without `clientAuth`, on a key that carries no clients. A
+  key that `readKey()` read with an `authorized_clients` folder admits
+  those clients again; an empty `clientAuth` fails with
+  `ERR_OUT_OF_RANGE`.
 - The descriptor lists one entry for each client the address admits,
-  which anyone who fetches it can count, though not read. The entries are
-  padded with entries for keys nobody holds, which look the same as a
-  real client's, to the next multiple of 16; `clientPadding: n` lists at
-  least `n`, up to `onion.MAX_CLIENTS`, so the descriptor does not show
-  how many clients there are. It stays while `setClientAuth()` replaces
-  the clients, and every server on one address must ask for the same.
+  which anyone who fetches it can count, though not read. By default the
+  entries are padded with entries for keys nobody holds, which look the
+  same as a real client's, to the next multiple of 16, so the descriptor
+  shows only roughly how many clients there are. `clientPadding: n`, from
+  0 to `onion.MAX_CLIENTS`, replaces that rounding: the descriptor lists
+  `n` entries, or one for each client where there are more, so `0` lists
+  the clients alone. Choose `n` at least as large as the clients may grow
+  for their number to stay hidden. It stays while `setClientAuth()`
+  replaces the clients, and every server on one address must ask for the
+  same. An address that admits any client lists no entries.
 - A `ClientPublicKey` is not a secret. Its text, `descriptor:x25519:…`,
   is what a client hands the operator: `ClientPublicKey.from(text)` reads
   it, and `String(key)` writes it. `onion.readClientPublicKeys(dir)` reads
@@ -307,12 +314,15 @@ On the client's side:
 - `session.with({ clientKey: key })` makes a scope whose connections to
   that service use the key, and no other connections. The Tor client
   holds the key only while such a connection is being made, and lets go
-  of it once the last of them has been made, so no key outlives the
-  connections it is for and there is nothing to remove later. The client
-  holds one key a service: while the session or another scope uses
-  another key for the same service, a connection fails with
-  `ERR_UNDERNEATH_ONION_KEY_IN_USE`, and `addClientKey()` fails with it
-  while a scope holds another key for the service.
+  of it once the last of them has been made, so there is nothing to
+  remove later. The scope keeps its own copy of the key, for its later
+  connections and its scopes, until it is closed and no longer
+  referenced; and as after `removeClientKey()`, the client may keep the
+  service's descriptor, which it read with the key, until the descriptor
+  expires. The client holds one key per service: while the session or
+  another scope uses another key for the same service, a connection
+  fails with `ERR_UNDERNEATH_ONION_KEY_IN_USE`, and `addClientKey()`
+  fails with it while a scope holds another key for the service.
 - `key.export()` and `onion.importClientKey(address, secret)` move a
   `ClientKey` to and from the application's own store.
   `importClientKey` clears the bytes it is given as soon as it takes
@@ -323,7 +333,7 @@ On the client's side:
 - A connection fails with `ERR_UNDERNEATH_ONION_NEEDS_KEY` if the service
   requires a key and the session has none for it, and with
   `ERR_UNDERNEATH_ONION_WRONG_KEY` if the service does not accept it.
-  A session holds at most 1024 client keys, one a service; a key for
+  A session holds at most 1024 client keys, one per service; a key for
   another service after that fails with `ERR_UNDERNEATH_INVALID_CONFIG`.
 
 The clients an address admits decide who can find it, not who may use
