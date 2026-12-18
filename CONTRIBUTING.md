@@ -36,8 +36,9 @@ npm run build          # the TypeScript, into dist
 npm run check   # needs Node.js 26
 ```
 
-This runs every check in the order CI does, and a change is not done until
-it passes:
+This runs every check, and a change is not done until it passes. CI runs
+the same checks: the tests in each platform's job, of the package built
+for that platform, and the others once, as `npm run check:static`:
 
 | Step                          | What it does                                                                      |
 | ----------------------------- | --------------------------------------------------------------------------------- |
@@ -63,9 +64,8 @@ network permission, as an application locked with
 where the permission model covers the network.
 
 The addon is checked with `cargo fmt`, `cargo clippy -- -D warnings`,
-`cargo deny` and `cargo test` in `native/`. CI runs these after
-`npm run check` and `npm run test:locked`, with a search for `unsafe` in
-the addon's Rust files.
+`cargo deny` and `cargo test` in `native/`. CI runs these in a job of
+their own, with a search for `unsafe` in the addon's Rust files.
 
 ## The coverage of the core's interface
 
