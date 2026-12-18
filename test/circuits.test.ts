@@ -39,6 +39,25 @@ describe('a fresh scope', () => {
     await server[Symbol.asyncDispose]();
   });
 
+  it('shares no circuit with a scope of a key, whatever the key holds', async () => {
+    const key = onion.generateKey();
+    await using session = new TestSession();
+    const server = createServer({ session }, (socket) => {
+      socket.resume().end(socket.remoteAddress);
+    });
+    server.listen({ port: 80, onion: { key, clientAddresses: 'circuit' } });
+    await once(server, 'listening');
+    const circuitOf = (scope: Session): Promise<string> =>
+      readAll(connect({ host: key.address, port: 80, session: scope }));
+
+    const fresh = await circuitOf(session.with({ fresh: true }));
+    assert.notEqual(await circuitOf(session.with({ isolation: '\u0000fresh 1' })), fresh);
+    assert.notEqual(await circuitOf(session.with({ isolation: '["fresh","1",0]' })), fresh);
+    // An empty key is a key, not the session's own circuits for the host.
+    assert.notEqual(await circuitOf(session.with({ isolation: '' })), await circuitOf(session));
+    await server[Symbol.asyncDispose]();
+  });
+
   it('is a scope of a real session, which connects as any other', async () => {
     const session = testSession();
     try {

@@ -1252,15 +1252,20 @@ class World {
   /** Returns the address a server sees for a circuit no other connection shares. */
   freshCircuit(): string {
     this.fresh += 1;
-    // No isolation key holds a NUL byte at its start, so none shares this.
-    return this.circuit(`\u0000fresh ${String(this.fresh)}`);
+    return this.circuit('fresh', String(this.fresh));
   }
 
-  /** Returns the address a server sees for a client's circuit of `isolation`, which renewal changes. */
-  circuit(isolation: string): string {
+  /**
+   * Returns the address a server sees for a client's circuit, which renewal
+   * changes: of an isolation key the application gave (`key`), of the host
+   * a handle with none connects to (`host`), or of one fresh connection.
+   * As in the core, no key of one kind equals one of another, whatever the
+   * application's key holds.
+   */
+  circuit(kind: 'fresh' | 'key' | 'host', value: string): string {
     const digest = createHash('sha256')
       .update(this.seed)
-      .update(`${isolation}\u0000${String(this.generation)}`)
+      .update(JSON.stringify([kind, value, this.generation]))
       .digest('hex');
     return `100::${(digest.slice(0, 16).match(/.{4}/g) ?? []).join(':')}`;
   }
@@ -1288,8 +1293,9 @@ export class MemorySession implements NativeSession {
   #closed = false;
   // The addresses this handle's lookups give: 4, 6, or either.
   #family: number | undefined;
-  // The circuits this handle's connections through Tor share.
-  #isolation = '';
+  // The isolation key this handle's connections through Tor share; without
+  // one, connections to each host share theirs.
+  #isolation: string | undefined;
   // Whether each connection through Tor takes a circuit of its own.
   #fresh = false;
   // The client key this handle's connections to its service use: the
@@ -2004,7 +2010,7 @@ export class MemorySession implements NativeSession {
     handle.#family = scope.family ?? this.#family;
     // `fresh` and `isolation` replace each other, as in the addon.
     handle.#fresh = scope.fresh || (scope.isolation === undefined && this.#fresh);
-    handle.#isolation = scope.fresh ? '' : (scope.isolation ?? this.#isolation);
+    handle.#isolation = scope.fresh ? undefined : (scope.isolation ?? this.#isolation);
     handle.#clientKey =
       clientKey === undefined || clientKey === null
         ? this.#clientKey
@@ -2503,7 +2509,11 @@ export class MemorySession implements NativeSession {
     } else if ('listener' in destination.to && destination.to.listener.circuits) {
       server = {
         peer: {
-          address: this.#fresh ? this.#world.freshCircuit() : this.#world.circuit(this.#isolation),
+          address: this.#fresh
+            ? this.#world.freshCircuit()
+            : this.#isolation === undefined
+              ? this.#world.circuit('host', destination.to.listener.address.address)
+              : this.#world.circuit('key', this.#isolation),
           family: 'IPv6',
           port: 0,
         },
