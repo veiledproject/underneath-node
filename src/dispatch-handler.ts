@@ -224,7 +224,16 @@ export function isLater(handler: object): boolean {
     typeof later.onResponseStart === 'function' ||
     typeof later.onResponseData === 'function' ||
     typeof later.onResponseEnd === 'function' ||
-    typeof later.onResponseError === 'function'
+    typeof later.onResponseError === 'function' ||
+    typeof later.onRequestUpgrade === 'function'
+  );
+}
+
+/** Whether `handler`, of either form, takes a connection handed over. @internal */
+export function takesUpgrade(handler: object): boolean {
+  return (
+    typeof (handler as DispatchHandler).onRequestUpgrade === 'function' ||
+    typeof (handler as LegacyDispatchHandler).onUpgrade === 'function'
   );
 }
 
@@ -265,6 +274,17 @@ export function adapt(handler: object, controller: DispatchController): Sink {
     }
   };
   const context = {};
+  // A connection handed over to a handler with nowhere to take it is
+  // closed, and the handler fails, rather than the connection staying open
+  // with no owner.
+  const unclaimed = (socket: Duplex, fail: (error: Error) => void): boolean => {
+    if (takesUpgrade(handler)) {
+      return false;
+    }
+    socket.destroy();
+    fail(dispatchError('InvalidArgumentError', 'UND_ERR_INVALID_ARG', 'invalid onUpgrade method'));
+    return true;
+  };
   if (isLater(handler)) {
     const later = handler as DispatchHandler;
     return {
@@ -300,6 +320,13 @@ export function adapt(handler: object, controller: DispatchController): Sink {
         finish(() => later.onResponseError?.(controller, error));
       },
       upgrade(status, raw, socket) {
+        if (
+          unclaimed(socket, (error) => {
+            this.error(error);
+          })
+        ) {
+          return;
+        }
         finish(() => {
           controller.rawHeaders = buffersOf(raw);
           later.onRequestUpgrade?.(controller, status, headersOf(raw), socket);
@@ -347,6 +374,13 @@ export function adapt(handler: object, controller: DispatchController): Sink {
       finish(() => earlier.onError?.(error));
     },
     upgrade(status, raw, socket) {
+      if (
+        unclaimed(socket, (error) => {
+          this.error(error);
+        })
+      ) {
+        return;
+      }
       finish(() => earlier.onUpgrade?.(status, buffersOf(raw), socket));
     },
   };

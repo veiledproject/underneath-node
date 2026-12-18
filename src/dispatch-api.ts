@@ -12,7 +12,13 @@
 import type { EventEmitter } from 'node:events';
 import { Duplex, PassThrough, Readable, type Writable } from 'node:stream';
 
-import { dispatchError, headersOf, type HeaderRecord } from './dispatch-handler.ts';
+import {
+  type DispatchController,
+  dispatchError,
+  type DispatchHandler,
+  headersOf,
+  type HeaderRecord,
+} from './dispatch-handler.ts';
 import type { DispatchBody, DispatchHeaders, DispatchOptions } from './dispatch-request.ts';
 
 /** Something that dispatches, as the calls here need it. @internal */
@@ -240,6 +246,7 @@ export class BodyReadable extends Readable {
   readonly #abort: (reason: Error) => void;
   readonly #contentType: string;
   #used = false;
+  #web: ReadableStream<Uint8Array> | undefined;
 
   /** @internal */
   constructor(options: {
@@ -280,10 +287,13 @@ export class BodyReadable extends Readable {
     return this.#used || this.readableDidRead;
   }
 
-  /** The body as a web `ReadableStream`, which then holds it. */
+  /**
+   * The body as a web `ReadableStream`, the same one each time. It reads
+   * nothing until it is read itself, and the body is used once it is.
+   */
   get body(): ReadableStream<Uint8Array> {
-    this.#used = true;
-    return Readable.toWeb(this) as ReadableStream<Uint8Array>;
+    this.#web ??= ReadableStream.from(this) as ReadableStream<Uint8Array>;
+    return this.#web;
   }
 
   /** Reads the whole body as text, in UTF-8. */
@@ -358,7 +368,7 @@ export class BodyReadable extends Readable {
   }
 
   async #consume(): Promise<Buffer> {
-    if (this.bodyUsed) {
+    if (this.bodyUsed || this.#web?.locked === true) {
       throw new TypeError('Body is unusable: Body has already been read');
     }
     this.#used = true;
@@ -367,6 +377,134 @@ export class BodyReadable extends Readable {
       chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
     }
     return Buffer.concat(chunks);
+  }
+}
+
+/**
+ * Calls `done` once `out` has finished, or with its error once it fails or
+ * closes before it has finished, as undici's `stream()` watches its
+ * writable: a writable destroyed without an error fails the call with
+ * `ERR_STREAM_PREMATURE_CLOSE`.
+ */
+function whenWritten(out: Writable, done: (error?: Error) => void): void {
+  let called = false;
+  const call = (error?: Error): void => {
+    if (!called) {
+      called = true;
+      out.off('close', closed);
+      out.off('error', call);
+      out.off('finish', finish);
+      done(error);
+    }
+  };
+  const finish = (): void => {
+    call();
+  };
+  const closed = (): void => {
+    if (out.errored !== null) {
+      call(out.errored);
+    } else if (out.writableFinished) {
+      call();
+    } else {
+      const error = new Error('Premature close') as Error & { code: string };
+      error.code = 'ERR_STREAM_PREMATURE_CLOSE';
+      call(error);
+    }
+  };
+  out.on('close', closed);
+  out.on('error', call);
+  out.on('finish', finish);
+  if (out.closed) {
+    process.nextTick(closed);
+  } else if (out.writableFinished) {
+    process.nextTick(finish);
+  }
+}
+
+/**
+ * The value `opaque` gives back: `null` where none was given, as in undici's
+ * calls, and any value given as it is.
+ */
+function opaqueOf<TOpaque>(opaque: TOpaque | undefined): TOpaque {
+  return (opaque ?? null) as TOpaque;
+}
+
+/**
+ * Checks what every call checks before it dispatches anything, as undici's
+ * calls do: the options, the method, and the signal, whose reason is thrown
+ * if it has aborted already, so that nothing is sent.
+ */
+function checkCall(options: unknown, connectRefused: boolean): void {
+  if (options === null || typeof options !== 'object') {
+    throw invalid('invalid opts');
+  }
+  const { method, onInfo, signal } = options as DispatchRequestOptions<unknown>;
+  if (connectRefused && method === 'CONNECT') {
+    throw invalid('invalid method');
+  }
+  const info: unknown = onInfo;
+  if (info !== undefined && info !== null && typeof info !== 'function') {
+    throw invalid('invalid onInfo callback');
+  }
+  if (signal !== undefined && signal !== null) {
+    if (
+      typeof (signal as EventEmitter).on !== 'function' &&
+      typeof (signal as AbortSignal).addEventListener !== 'function'
+    ) {
+      throw invalid('signal must be an EventEmitter or EventTarget');
+    }
+    const web = signal as Partial<AbortSignal>;
+    if (web.aborted === true) {
+      throw web.reason instanceof Error ? web.reason : requestAborted();
+    }
+  }
+}
+
+/** The headers of a response as a call gives them: by name, or for `'raw'` as a list. */
+function headersFor(
+  controller: DispatchController,
+  headers: HeaderRecord,
+  form: 'raw' | null | undefined,
+): HeaderRecord {
+  if (form !== 'raw') {
+    return headers;
+  }
+  const raw =
+    controller.rawHeaders ??
+    Object.entries(headers).flatMap(([name, value]) =>
+      (Array.isArray(value) ? value : [value]).flatMap((item) => [
+        Buffer.from(name),
+        Buffer.from(item),
+      ]),
+    );
+  return headersFrom(raw, 'raw');
+}
+
+/**
+ * The start of a call's request: it keeps the controller and the context
+ * the handler is given, and aborts at once a request whose signal aborted
+ * before it started.
+ */
+class Started {
+  controller: DispatchController | undefined;
+  context: object = {};
+  reason: Error | undefined;
+
+  /** The request started; returns `false` if it was aborted before. */
+  start(controller: DispatchController, context: object | undefined): boolean {
+    this.context = context ?? {};
+    if (this.reason !== undefined) {
+      controller.abort(this.reason);
+      return false;
+    }
+    this.controller = controller;
+    return true;
+  }
+
+  /** Aborts the request now, or as soon as it starts. */
+  abort(reason: Error): void {
+    this.reason ??= reason;
+    this.controller?.abort(reason);
   }
 }
 
@@ -384,26 +522,17 @@ export function request<TOpaque>(
   return settle(
     () =>
       new Promise<DispatchResponseData<TOpaque>>((resolve, reject) => {
-        const given: unknown = options;
-        if (given === null || typeof given !== 'object') {
-          throw invalid('invalid opts');
-        }
-        if (options.method === 'CONNECT') {
-          throw invalid('invalid method');
-        }
-        if (options.onInfo !== undefined && typeof options.onInfo !== 'function') {
-          throw invalid('invalid onInfo callback');
-        }
+        checkCall(options, true);
         let body: BodyReadable | undefined;
-        let abortRequest: ((reason?: Error) => void) | undefined;
-        let reason: Error | undefined;
+        const started = new Started();
         const trailers: Record<string, string> = {};
         const stop = onAbort(options.signal, (error) => {
-          reason = error;
-          if (abortRequest !== undefined) {
-            abortRequest(error);
+          if (body === undefined) {
+            started.abort(error);
+            reject(error);
+          } else {
+            body.destroy(error);
           }
-          body?.destroy(error);
         });
         const {
           signal: _signal,
@@ -413,47 +542,48 @@ export function request<TOpaque>(
           highWaterMark,
           ...dispatched
         } = options;
-        dispatcher.dispatch(dispatched, {
-          onConnect(abort: (reason?: Error) => void) {
-            abortRequest = abort;
-            if (reason !== undefined) {
-              abort(reason);
-            }
+        const handler: DispatchHandler = {
+          onRequestStart(controller, context) {
+            started.start(controller, context);
           },
-          onHeaders(statusCode: number, raw: Buffer[], resume: () => void, statusText: string) {
-            const headers = headersFrom(raw, responseHeaders);
+          onResponseStart(controller, statusCode, headers, statusText) {
+            const given = headersFor(controller, headers, responseHeaders);
             if (statusCode < 200) {
-              onInfo?.({ statusCode, headers });
-              return true;
+              onInfo?.({ statusCode, headers: given });
+              return;
             }
-            const parsed = headersOf(raw.map((item) => item.toString('latin1')));
-            const type = parsed['content-type'];
+            const type = headers['content-type'];
             body = new BodyReadable({
-              resume,
-              abort: (error) => abortRequest?.(error),
+              resume: () => {
+                controller.resume();
+              },
+              abort: (error) => {
+                controller.abort(error);
+              },
               contentType: Array.isArray(type) ? (type[0] ?? '') : (type ?? ''),
               highWaterMark,
             });
+            body.once('close', stop);
             resolve({
               statusCode,
-              statusText,
-              headers,
+              statusText: statusText ?? '',
+              headers: given,
               trailers,
-              opaque: opaque as TOpaque,
+              opaque: opaqueOf(opaque),
               body,
-              context: {},
+              context: started.context,
             });
-            return true;
           },
-          onData(chunk: Buffer) {
-            return body?.push(chunk) ?? true;
+          onResponseData(controller, chunk) {
+            if (body?.push(chunk) === false) {
+              controller.pause();
+            }
           },
-          onComplete(raw: Buffer[] | null) {
-            stop();
-            trailersInto(trailers, raw);
+          onResponseEnd(controller) {
+            trailersInto(trailers, controller.rawTrailers ?? null);
             body?.push(null);
           },
-          onError(error: Error) {
+          onResponseError(_controller, error) {
             stop();
             if (body === undefined) {
               reject(error);
@@ -461,7 +591,8 @@ export function request<TOpaque>(
               body.destroy(error);
             }
           },
-        });
+        };
+        dispatcher.dispatch(dispatched, handler);
       }),
     callback,
   );
@@ -485,22 +616,23 @@ export function stream<TOpaque>(
         if (typeof factory !== 'function') {
           throw invalid('invalid factory');
         }
+        checkCall(options, true);
         let out: Writable | undefined;
-        let abortRequest: ((reason?: Error) => void) | undefined;
         let failed = false;
+        const started = new Started();
         const trailers: Record<string, string> = {};
         const fail = (error: Error): void => {
           if (!failed) {
             failed = true;
             stop();
-            out?.destroy(error);
+            started.abort(error);
+            if (out !== undefined && !out.destroyed) {
+              out.destroy(error);
+            }
             reject(error);
           }
         };
-        const stop = onAbort(options.signal, (error) => {
-          abortRequest?.(error);
-          fail(error);
-        });
+        const stop = onAbort(options.signal, fail);
         const {
           signal: _signal,
           opaque,
@@ -509,60 +641,73 @@ export function stream<TOpaque>(
           highWaterMark: _hwm,
           ...dispatched
         } = options;
-        dispatcher.dispatch(dispatched, {
-          onConnect(abort: (reason?: Error) => void) {
-            abortRequest = abort;
+        const handler: DispatchHandler = {
+          onRequestStart(controller, context) {
+            started.start(controller, context);
           },
-          onHeaders(statusCode: number, raw: Buffer[], resume: () => void) {
-            const headers = headersFrom(raw, responseHeaders);
+          onResponseStart(controller, statusCode, headers) {
+            if (failed) {
+              return;
+            }
+            const given = headersFor(controller, headers, responseHeaders);
             if (statusCode < 200) {
-              onInfo?.({ statusCode, headers });
-              return true;
+              onInfo?.({ statusCode, headers: given });
+              return;
             }
+            let made: unknown;
             try {
-              out = factory({ statusCode, headers, opaque: opaque as TOpaque, context: {} });
+              made = factory({
+                statusCode,
+                headers: given,
+                opaque: opaqueOf(opaque),
+                context: started.context,
+              });
             } catch (thrown) {
-              const error = thrown instanceof Error ? thrown : new Error(String(thrown));
-              abortRequest?.(error);
-              fail(error);
-              return false;
+              fail(thrown instanceof Error ? thrown : new Error(String(thrown)));
+              return;
             }
-            const made: unknown = out;
             if (
               made === null ||
               typeof made !== 'object' ||
               typeof (made as Writable).write !== 'function' ||
-              typeof (made as Writable).end !== 'function'
+              typeof (made as Writable).end !== 'function' ||
+              typeof (made as Writable).on !== 'function'
             ) {
-              const error = invalid('expected a Writable from the factory');
-              abortRequest?.(error);
-              fail(error);
-              return false;
+              fail(invalid('expected a Writable from the factory'));
+              return;
             }
-            out.on('drain', resume);
-            out.on('error', (error: Error) => {
-              abortRequest?.(error);
-              fail(error);
+            const writable = made as Writable;
+            out = writable;
+            writable.on('drain', () => {
+              controller.resume();
             });
-            out.once('finish', () => {
-              if (!failed) {
-                stop();
-                resolve({ opaque: opaque as TOpaque, trailers });
+            whenWritten(writable, (error) => {
+              if (error === undefined) {
+                if (!failed) {
+                  stop();
+                  resolve({ opaque: opaqueOf(opaque), trailers });
+                }
+              } else {
+                fail(error);
               }
             });
-            return true;
           },
-          onData(chunk: Buffer) {
-            return out?.write(chunk) ?? true;
+          onResponseData(controller, chunk) {
+            if (!failed && out?.write(chunk) === false) {
+              controller.pause();
+            }
           },
-          onComplete(raw: Buffer[] | null) {
-            trailersInto(trailers, raw);
-            out?.end();
+          onResponseEnd(controller) {
+            trailersInto(trailers, controller.rawTrailers ?? null);
+            if (!failed) {
+              out?.end();
+            }
           },
-          onError(error: Error) {
+          onResponseError(_controller, error) {
             fail(error);
           },
-        });
+        };
+        dispatcher.dispatch(dispatched, handler);
       }),
     callback,
   );
@@ -583,9 +728,17 @@ export function pipeline<TOpaque>(
   if (typeof handler !== 'function') {
     throw invalid('invalid handler');
   }
+  try {
+    checkCall(options, true);
+  } catch (failure) {
+    // As undici's: the call returns a duplex that fails at once.
+    return new PassThrough().destroy(
+      failure instanceof Error ? failure : new Error(String(failure)),
+    );
+  }
   const requestBody = new PassThrough({ objectMode: options.objectMode === true });
   let output: Readable | undefined;
-  let abortRequest: ((reason?: Error) => void) | undefined;
+  const started = new Started();
   let response: BodyReadable | undefined;
   const duplex: Duplex = new Duplex({
     objectMode: options.objectMode === true,
@@ -611,7 +764,7 @@ export function pipeline<TOpaque>(
       response?.destroy();
       output?.destroy();
       if (!duplex.readableEnded) {
-        abortRequest?.(error ?? requestAborted());
+        started.abort(error ?? requestAborted());
       }
       done(error);
     },
@@ -631,69 +784,75 @@ export function pipeline<TOpaque>(
   } = options;
   const body: DispatchBody =
     options.method === 'GET' || options.method === 'HEAD' ? null : requestBody;
-  dispatcher.dispatch(
-    { ...dispatched, body },
-    {
-      onConnect(abort: (reason?: Error) => void) {
-        abortRequest = abort;
-      },
-      onHeaders(statusCode: number, raw: Buffer[], resume: () => void) {
-        const headers = headersFrom(raw, responseHeaders);
-        if (statusCode < 200) {
-          onInfo?.({ statusCode, headers });
-          return true;
-        }
-        response = new BodyReadable({
-          resume,
-          abort: (error) => abortRequest?.(error),
-          contentType: '',
-          highWaterMark,
-        });
-        try {
-          output = handler({
-            statusCode,
-            headers,
-            opaque: opaque as TOpaque,
-            body: response,
-            context: {},
-          });
-        } catch (thrown) {
-          duplex.destroy(thrown instanceof Error ? thrown : new Error(String(thrown)));
-          return false;
-        }
-        const made: unknown = output;
-        if (
-          made === null ||
-          typeof made !== 'object' ||
-          typeof (made as Readable).on !== 'function'
-        ) {
-          duplex.destroy(invalid('expected a Readable from the handler'));
-          return false;
-        }
-        output.on('data', (chunk: unknown) => {
-          if (!duplex.push(chunk)) {
-            output?.pause();
-          }
-        });
-        output.once('end', () => {
-          duplex.push(null);
-        });
-        output.once('error', (error: Error) => {
-          duplex.destroy(error);
-        });
-        return true;
-      },
-      onData(chunk: Buffer) {
-        return response?.push(chunk) ?? true;
-      },
-      onComplete() {
-        response?.push(null);
-      },
-      onError(error: Error) {
-        duplex.destroy(error);
-      },
+  const piped: DispatchHandler = {
+    onRequestStart(controller, context) {
+      started.start(controller, context);
     },
-  );
+    onResponseStart(controller, statusCode, headers) {
+      if (duplex.destroyed) {
+        return;
+      }
+      const given = headersFor(controller, headers, responseHeaders);
+      if (statusCode < 200) {
+        onInfo?.({ statusCode, headers: given });
+        return;
+      }
+      response = new BodyReadable({
+        resume: () => {
+          controller.resume();
+        },
+        abort: (error) => {
+          controller.abort(error);
+        },
+        contentType: '',
+        highWaterMark,
+      });
+      try {
+        output = handler({
+          statusCode,
+          headers: given,
+          opaque: opaqueOf(opaque),
+          body: response,
+          context: started.context,
+        });
+      } catch (thrown) {
+        duplex.destroy(thrown instanceof Error ? thrown : new Error(String(thrown)));
+        return;
+      }
+      const made: unknown = output;
+      if (
+        made === null ||
+        typeof made !== 'object' ||
+        typeof (made as Readable).on !== 'function'
+      ) {
+        duplex.destroy(invalid('expected a Readable from the handler'));
+        return;
+      }
+      output.on('data', (chunk: unknown) => {
+        if (!duplex.push(chunk)) {
+          output?.pause();
+        }
+      });
+      output.once('end', () => {
+        duplex.push(null);
+      });
+      output.once('error', (error: Error) => {
+        duplex.destroy(error);
+      });
+    },
+    onResponseData(controller, chunk) {
+      if (response?.push(chunk) === false) {
+        controller.pause();
+      }
+    },
+    onResponseEnd() {
+      response?.push(null);
+    },
+    onResponseError(_controller, error) {
+      duplex.destroy(error);
+    },
+  };
+  dispatcher.dispatch({ ...dispatched, body }, piped);
   return duplex;
 }
 
@@ -711,9 +870,10 @@ export function upgrade(
   return settle(
     () =>
       new Promise<DispatchUpgradeData>((resolve, reject) => {
-        let abortRequest: ((reason?: Error) => void) | undefined;
+        checkCall(options, false);
+        const started = new Started();
         const stop = onAbort(options.signal, (error) => {
-          abortRequest?.(error);
+          started.abort(error);
           reject(error);
         });
         const {
@@ -724,33 +884,33 @@ export function upgrade(
           method,
           ...dispatched
         } = options;
+        const handler: DispatchHandler = {
+          onRequestStart(controller, context) {
+            started.start(controller, context);
+          },
+          onResponseStart(controller) {
+            controller.abort(dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad upgrade'));
+          },
+          onRequestUpgrade(controller, _statusCode, headers, socket) {
+            stop();
+            resolve({
+              headers: headersFor(controller, headers, responseHeaders),
+              socket,
+              opaque: opaqueOf(opaque),
+            });
+          },
+          onResponseEnd() {
+            stop();
+            reject(dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad upgrade'));
+          },
+          onResponseError(_controller, error) {
+            stop();
+            reject(error);
+          },
+        };
         dispatcher.dispatch(
           { ...dispatched, method: method ?? 'GET', upgrade: protocol ?? 'Websocket' },
-          {
-            onConnect(abort: (reason?: Error) => void) {
-              abortRequest = abort;
-            },
-            onHeaders() {
-              const error = dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad upgrade');
-              abortRequest?.(error);
-              return false;
-            },
-            onUpgrade(_statusCode: number, raw: Buffer[], socket: Duplex) {
-              stop();
-              resolve({ headers: headersFrom(raw, responseHeaders), socket, opaque });
-            },
-            onData() {
-              return true;
-            },
-            onComplete() {
-              stop();
-              reject(dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad upgrade'));
-            },
-            onError(error: Error) {
-              stop();
-              reject(error);
-            },
-          },
+          handler,
         );
       }),
     callback,
@@ -771,50 +931,44 @@ export function connect<TOpaque>(
   return settle(
     () =>
       new Promise<DispatchConnectData<TOpaque>>((resolve, reject) => {
-        let abortRequest: ((reason?: Error) => void) | undefined;
+        checkCall(options, false);
+        const started = new Started();
         const stop = onAbort(options.signal, (error) => {
-          abortRequest?.(error);
+          started.abort(error);
           reject(error);
         });
         const { signal: _signal, responseHeaders, opaque, ...dispatched } = options;
-        dispatcher.dispatch(
-          { ...dispatched, method: 'CONNECT' },
-          {
-            onConnect(abort: (reason?: Error) => void) {
-              abortRequest = abort;
-            },
-            onHeaders() {
-              const error = dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad connect');
-              abortRequest?.(error);
-              return false;
-            },
-            onUpgrade(statusCode: number, raw: Buffer[], socket: Duplex) {
-              stop();
-              if (statusCode !== 200) {
-                socket.destroy();
-                reject(dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad connect'));
-                return;
-              }
-              resolve({
-                statusCode,
-                headers: headersFrom(raw, responseHeaders),
-                socket,
-                opaque: opaque as TOpaque,
-              });
-            },
-            onData() {
-              return true;
-            },
-            onComplete() {
-              stop();
-              reject(dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad connect'));
-            },
-            onError(error: Error) {
-              stop();
-              reject(error);
-            },
+        const handler: DispatchHandler = {
+          onRequestStart(controller, context) {
+            started.start(controller, context);
           },
-        );
+          onResponseStart(controller) {
+            controller.abort(dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad connect'));
+          },
+          onRequestUpgrade(controller, statusCode, headers, socket) {
+            stop();
+            if (statusCode !== 200) {
+              socket.destroy();
+              reject(dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad connect'));
+              return;
+            }
+            resolve({
+              statusCode,
+              headers: headersFor(controller, headers, responseHeaders),
+              socket,
+              opaque: opaqueOf(opaque),
+            });
+          },
+          onResponseEnd() {
+            stop();
+            reject(dispatchError('SocketError', 'UND_ERR_SOCKET', 'bad connect'));
+          },
+          onResponseError(_controller, error) {
+            stop();
+            reject(error);
+          },
+        };
+        dispatcher.dispatch({ ...dispatched, method: 'CONNECT' }, handler);
       }),
     callback,
   );
