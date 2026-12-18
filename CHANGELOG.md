@@ -105,6 +105,21 @@ longer use undici. It takes what Underneath 0.2.0 and 0.2.1 add.
   end it.
 - A server's TLS connection whose handshake failed kept the connection
   under it open.
+- HTTP/2 in the clear could end the process with an assertion inside
+  Node.js: a server of `underneath/http2`, or a client of
+  `http2.connect()` or of the dispatcher with `h2Options.useH2c`, whose
+  peer sent a frame that needs an answer, such as a `PING`, and ended its
+  side at once.
+- Once `useForDefaults({ session })` had set Node's global agents, a
+  request of Node's own with `agent: false` went through the default
+  session, not `session`.
+- The servers of `underneath/http` and `underneath/https` closed the
+  connection of a client error before Node's answer to it had left, so a
+  client, such as one that speaks TLS to a plain server, saw the
+  connection reset rather than the answer. The servers also took no
+  `highWaterMark` for their connections.
+- A kept HTTP/1.1 connection handed back twice for one request on
+  Node.js 22 could be given to two waiting requests.
 
 ## [0.1.0] - 2026-12-17
 

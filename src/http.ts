@@ -113,12 +113,27 @@ export class Agent extends nodeHttp.Agent {
 
 const agents = new WeakMap<Session, Agent>();
 
+/**
+ * Returns the class of the agents of `session`: Node's `request` makes one
+ * with `new globalAgent.constructor()` for a request with `agent: false`,
+ * which, once `useForDefaults()` has set the global agent, has to connect
+ * through the same session, not the default one.
+ */
+function agentClassOf(session: Session): typeof Agent {
+  return class SessionAgent extends Agent {
+    constructor(options: AgentOptions = {}) {
+      super(options.session === undefined ? { ...options, session } : options);
+    }
+  };
+}
+
 /** Returns the agent of `session` that `request` and `get` use by default. */
 export function agentFor(session: Session): Agent {
   let agent = agents.get(session);
   if (agent === undefined) {
     // As Node's own global agent: idle sockets are closed after 5 s.
-    agent = new Agent({ session, keepAlive: true, timeout: 5000 });
+    const SessionAgent = agentClassOf(session);
+    agent = new SessionAgent({ keepAlive: true, timeout: 5000 });
     agents.set(session, agent);
   }
   return agent;

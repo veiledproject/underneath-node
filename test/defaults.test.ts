@@ -172,6 +172,18 @@ describe('the defaults switch', () => {
     assert.equal((req as unknown as { agent: unknown }).agent, own);
     own.destroy();
   });
+
+  it('sends Node’s own http.get with agent: false through the same session', async () => {
+    // Node.js makes the agent of such a request as `new globalAgent.constructor()`.
+    useForDefaults({ session });
+    const req = nodeHttp.get(`http://127.0.0.1:${String(port)}/unpooled`, { agent: false });
+    const [response] = (await once(req, 'response')) as [nodeHttp.IncomingMessage];
+    response.resume();
+    await once(response, 'end');
+    assert.equal((req as unknown as { agent: { session: unknown } }).agent.session, session);
+    const tls = new (nodeHttps.globalAgent.constructor as new () => { session: unknown })();
+    assert.equal(tls.session, session);
+  });
 });
 
 describe('the lock', () => {

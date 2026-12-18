@@ -118,8 +118,8 @@ export function withAgent(
  * The second hand-back would destroy a connection already free, or take
  * one that a new request now uses. A connection is handed back once its
  * request is destroyed, or with no request when it replaces a closed one;
- * so one already free, or one carrying a request still under way, is
- * handed back twice.
+ * so one already free, one carrying a request still under way, or one
+ * handed back before for the same request, is handed back twice.
  *
  * @internal
  */
@@ -132,5 +132,20 @@ export function handedBackTwice(
   if (message?.destroyed === false) {
     return true;
   }
-  return agent.freeSockets[agent.getName(options)]?.includes(socket) === true;
+  if (agent.freeSockets[agent.getName(options)]?.includes(socket) === true) {
+    return true;
+  }
+  // Handed back already for the same request: the agent gave it to a
+  // request that waited, which takes it on the next tick, so it is neither
+  // free nor carrying a request under way yet.
+  if (typeof socket === 'object' && socket !== null && message !== undefined && message !== null) {
+    if (handedFor.get(socket) === message) {
+      return true;
+    }
+    handedFor.set(socket, message);
+  }
+  return false;
 }
+
+/** The request each connection was last handed back for. */
+const handedFor = new WeakMap<object, object>();

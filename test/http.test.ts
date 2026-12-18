@@ -683,6 +683,20 @@ it('drops a second hand-back of a kept connection, which Node’s client can mak
     assert.equal(destroyed, false);
     // A connection whose request is still under way.
     assert.equal(agent.emit('free', { _httpMessage: { destroyed: false } }, options), false);
+    // A connection handed back for a request, which the agent gives to a
+    // request that waits, and then handed back again for the same request.
+    const taken: unknown[] = [];
+    const waiting = (): object => ({
+      onSocket: (socket: unknown) => {
+        taken.push(socket);
+      },
+    });
+    (agent.requests as Record<string, unknown[]>)[agent.getName(options)] = [waiting(), waiting()];
+    const handed = { _httpMessage: { destroyed: true }, writable: true, destroy: () => undefined };
+    assert.equal(agent.emit('free', handed, options), true);
+    assert.equal(agent.emit('free', handed, options), false);
+    assert.deepEqual(taken, [handed]);
+    Reflect.deleteProperty(agent.requests, agent.getName(options));
     (agent.freeSockets as Record<string, unknown[]>)[agent.getName(options)] = [];
     agent.destroy();
   }
