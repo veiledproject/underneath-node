@@ -37,21 +37,21 @@ Every option has a default. An option of the wrong type or value throws
 What only the Tor client can check, such as the syntax of a bridge line
 or a name in `hosts`, fails on first use.
 
-| Option        | What it does                                                                                        | Default                 |
-| ------------- | --------------------------------------------------------------------------------------------------- | ----------------------- |
-| `name`        | The application's name, which keeps its state apart from other applications'.                       | `'default'`             |
-| `persist`     | What is kept between runs: `true`, `'freshGuards'` or `false`. See [State](#state-between-runs).    | `true`                  |
-| `strict`      | Refuses every exposure. See [The gate](#the-gate).                                                  | `false`                 |
-| `refuse`      | The exposures to refuse.                                                                            | none                    |
-| `requireLock` | Refuses to start unless Node's permission model locks Node's own networking.                        | `false`                 |
-| `hostsFile`   | The hosts file to read in place of the system's, or `false` to read none.                           | the system's            |
-| `bridges`     | Bridge lines, as Tor writes them, for a network that blocks Tor.                                    | none                    |
-| `transports`  | The pluggable transports the bridges need: `{ path, protocols, args }`.                             | none                    |
-| `stateDir`    | The folder the state and its onion keys are kept in, a full path.                                   | the user's cache folder |
-| `workDir`     | The folder, a full path that exists, that the session's working folder is made in.                  | chosen by the session   |
-| `identity`    | The identity the state and its onion keys are sealed for, 16 bytes to 1 KiB.                        | detected                |
-| `clientKeys`  | Keys for onion services that require client authorization. See [Onion services](onion-services.md). | none                    |
-| `hosts`       | Addresses for names, as a hosts file gives them. See [Names given in code](#names-given-in-code).   | none                    |
+| Option        | What it does                                                                                                                                                                         | Default                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| `name`        | The application's name, which keeps its state apart from other applications'.                                                                                                        | `'default'`             |
+| `persist`     | What is kept between runs: `true`, `'freshGuards'` or `false`. See [State](#state-between-runs).                                                                                     | `true`                  |
+| `strict`      | Refuses every exposure. See [The gate](#the-gate).                                                                                                                                   | `false`                 |
+| `refuse`      | The exposures to refuse.                                                                                                                                                             | none                    |
+| `requireLock` | Refuses to start unless Node's permission model locks Node's own networking.                                                                                                         | `false`                 |
+| `hostsFile`   | The hosts file to read in place of the system's, or `false` to read none.                                                                                                            | the system's            |
+| `bridges`     | Bridge lines, as Tor writes them, for a network that blocks Tor.                                                                                                                     | none                    |
+| `transports`  | The pluggable transports the bridges need: `{ path, protocols, args }`.                                                                                                              | none                    |
+| `stateDir`    | The folder the state and its onion keys are kept in, a full path.                                                                                                                    | the user's cache folder |
+| `workDir`     | The folder, a full path that exists, that the session's working folder is made in.                                                                                                   | chosen by the session   |
+| `identity`    | The identity the state and its onion keys are sealed for, 16 bytes to 1 KiB.                                                                                                         | detected                |
+| `clientKeys`  | Keys for onion services that require client authorization. One a service: two different keys for one service throw `ERR_INVALID_ARG_VALUE`. See [Onion services](onion-services.md). | none                    |
+| `hosts`       | Addresses for names, as a hosts file gives them. See [Names given in code](#names-given-in-code).                                                                                    | none                    |
 
 The name is used as the name of the state's folder, so it must be a plain
 file name on every system: letters, digits, `-`, `_` and `.`, at most 64

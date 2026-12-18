@@ -81,8 +81,9 @@ the port, `ECONNRESET` once the circuit has closed,
 `ERR_UNDERNEATH_UNSUPPORTED` beside a direct connection or one to an
 onion service, `ERR_UNDERNEATH_INVALID_ADDRESS` for an address of this
 machine or its network, `ENOTCONN` if `beside` has not connected, and
-`EPIPE` once it is destroyed. `beside` with a `host` that is not an IP
-address, or with `path`, throws `ERR_INVALID_ARG_VALUE`.
+`EPIPE` once it or `beside` is destroyed while it is being made. `beside`
+with a `host` that is not an IP address, an address with a zone such as
+`fe80::1%eth0`, or with `path`, throws `ERR_INVALID_ARG_VALUE`.
 
 ```ts
 import { connect } from 'underneath/net';
@@ -119,7 +120,9 @@ such as `'S-1-5-21-3623811015-3361044348-30300820-1013'`, which
 `whoami /user` prints. Only they, the pipe's owner (the account the
 process runs as) and the system may then open the pipe, and no one
 logged on over the network; a client of another account is disconnected
-before `'connection'`. An admitted account cannot make instances of the
+before `'connection'`, and the server goes on accepting. Any other failure
+to accept a client comes as the server's `'error'`, and the server goes
+on accepting too. An admitted account cannot make instances of the
 pipe, so it cannot take the pipe's name. Accounts are named by SID
 alone, never by name: finding a domain account by its name can ask a
 domain controller over the network, outside Tor. A socket the server

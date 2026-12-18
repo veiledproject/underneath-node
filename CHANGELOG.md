@@ -58,6 +58,12 @@ longer use undici. It takes what Underneath 0.2.0 adds.
   `ERR_UNDERNEATH_INVALID_CONFIG`. A scope's `exit.ports` takes at most
   64 ports. A session takes at most 256 bridges and 16 transports, each
   program with at most 64 arguments.
+- Two different keys for one onion service in the session's `clientKeys`
+  throw `ERR_INVALID_ARG_VALUE`, where the last of them was taken.
+- The test session holds client keys, onion addresses and the address
+  book as a real session does: a scope's key against the session's, with
+  `ERR_UNDERNEATH_ONION_KEY_IN_USE`, the limits above, and names matched
+  by their case and a final dot alone.
 - `Dispatcher` is a dispatcher of the package's own, no longer an
   instance of undici's `Agent`, nor declared as one. It takes the same
   options under the same names and defaults, offers the same calls
