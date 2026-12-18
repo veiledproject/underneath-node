@@ -28,12 +28,19 @@ export function testSession(options: SessionOptions = {}): Session {
  * it. A client that closes once it has its answer may reset the
  * connection while the server still writes, as it may with Node's own
  * sockets; the server goes on, as a server should, rather than end the
- * process with an uncaught error.
+ * process with an uncaught error. Any other error still fails the test.
  */
 export function resetsAllowed<T extends NodeJS.EventEmitter>(socket: T): T {
-  socket.on('error', () => undefined);
+  socket.on('error', (error: NodeJS.ErrnoException) => {
+    if (!CLOSES.has(error.code ?? '')) {
+      throw error;
+    }
+  });
   return socket;
 }
+
+/** The codes of a connection its client closed first. */
+const CLOSES = new Set(['ECONNRESET', 'EPIPE', 'ECONNABORTED']);
 
 /** Starts a server on a loopback port that echoes what it reads. */
 export async function echoServer(session: Session): Promise<{ server: Server; port: number }> {
