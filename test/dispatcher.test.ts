@@ -257,9 +257,17 @@ describe('Dispatcher', () => {
       async () => {
         const dispatcher = make();
         const before = tlsConnections;
+        // What the dispatcher opened, beside what the server accepted, so
+        // that a failure says which side counted another connection.
+        const opened: string[] = [];
+        dispatcher.on('connect', (origin: URL) => opened.push(origin.origin));
         assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
         assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
-        assert.equal(tlsConnections - before, 1);
+        assert.equal(
+          tlsConnections - before,
+          1,
+          `the server accepted ${String(tlsConnections - before)}; the dispatcher opened ${JSON.stringify(opened)}`,
+        );
         await dispatcher.close();
       },
     );
