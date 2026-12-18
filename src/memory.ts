@@ -2079,33 +2079,42 @@ export class MemorySession implements NativeSession {
     return handle;
   }
 
-  /** Gives `addresses` for `name`, as the core's address book does. */
+  /** Gives `addresses` for `name`, as the core's address book does, with its checks in its order and its words. */
   setHost(name: string, addresses: string[]): void {
     this.#check();
-    const key = bookKey(name);
-    if (isIP(name) !== 0 || isLocalhost(key) || isOnion(key) || !isHostName(key)) {
-      throw failure(
-        'ERR_UNDERNEATH_INVALID_CONFIG',
-        `the address book cannot hold ${JSON.stringify(name)}: no connection would look it up there`,
-      );
-    }
     for (const address of addresses) {
       if (isIP(address) === 0) {
         throw failure('ERR_INVALID_ARG_VALUE', `${JSON.stringify(address)} is not an IP address`);
       }
     }
+    const refuse = (why: string): never => {
+      throw failure('ERR_UNDERNEATH_INVALID_CONFIG', `the configuration cannot be used: ${why}`);
+    };
+    const key = bookKey(name);
+    if (Buffer.byteLength(name) > 254) {
+      refuse('the address book is given what is no host name');
+    }
     // The core's limits: 64 addresses a name, and 4096 names.
     if (addresses.length > MOST_ADDRESSES) {
-      throw failure(
-        'ERR_UNDERNEATH_INVALID_CONFIG',
-        `the address book holds at most ${String(MOST_ADDRESSES)} addresses a name`,
+      refuse(
+        `the address book is given more than ${String(MOST_ADDRESSES)} addresses for one name`,
       );
     }
+    // An address with a zone, which Node.js takes, is no address to the core.
+    if (isIP(name) !== 0 && !name.includes('%')) {
+      refuse('the address book is given an address for a name, which is never looked up');
+    }
+    if (!isHostName(name)) {
+      refuse('the address book is given what is no host name');
+    }
+    if (isOnion(key)) {
+      refuse('the address book is given an onion address, which is reached by its name alone');
+    }
+    if (isLocalhost(key)) {
+      refuse('the address book is given `localhost`, which is always loopback');
+    }
     if (!this.#world.book.has(key) && this.#world.book.size >= MOST_NAMES) {
-      throw failure(
-        'ERR_UNDERNEATH_INVALID_CONFIG',
-        `the address book holds at most ${String(MOST_NAMES)} names`,
-      );
+      refuse(`the address book holds ${String(MOST_NAMES)} names, the most it holds`);
     }
     this.#world.book.set(key, addresses.map(hostKey));
   }

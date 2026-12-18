@@ -358,6 +358,52 @@ describe('the differential tests', () => {
     assert.equal(test.started, false);
   });
 
+  /** Gives the address book what it takes and what it refuses, recording each answer. */
+  function addressBookThrough(session: Session): unknown[] {
+    const onion = 'aeaqcaibaeaqcaibaeaqcaibaeaqcaibaeaqcaibaeaqcaibaea37ead.onion';
+    const many = Array.from({ length: 65 }, (_, at) => `10.0.0.${String(at)}`);
+    const results: unknown[] = [];
+    for (const [name, addresses] of [
+      ['book.test', ['10.0.0.1']],
+      [onion, ['10.0.0.1']],
+      [`www.${onion}`, ['10.0.0.1']],
+      ['demo.onion', ['10.0.0.1']],
+      ['10.0.0.1', ['10.0.0.2']],
+      ['[::1]', ['10.0.0.2']],
+      ['LOCALHOST.', ['10.0.0.2']],
+      ['app.localhost', ['10.0.0.2']],
+      ['bad..name', ['10.0.0.1']],
+      ['book.test:80', ['10.0.0.1']],
+      ['a'.repeat(255), ['10.0.0.1']],
+      ['bad..name', many],
+    ] as const) {
+      try {
+        session.setHost(name, [...addresses]);
+        results.push('taken');
+      } catch (error) {
+        results.push(errorOf(error));
+      }
+    }
+    try {
+      for (let at = 0; at < 4096; at += 1) {
+        session.setHost(`name-${String(at)}.test`, ['10.0.0.1']);
+      }
+      results.push('taken');
+    } catch (error) {
+      results.push(errorOf(error));
+    }
+    return results;
+  }
+
+  it('the address book: the same names taken and refused, with the same errors', async () => {
+    const realSession = testSession();
+    const real = addressBookThrough(realSession);
+    await realSession.close();
+    await using test = new TestSession();
+    assert.deepEqual(addressBookThrough(test), real);
+    assert.equal(real[0], 'taken');
+  });
+
   /** Connects, listens and looks up through `session`, which refuses loopback. */
   async function refusalsThrough(session: Session): Promise<unknown> {
     const settled = sessionEvents(session);
