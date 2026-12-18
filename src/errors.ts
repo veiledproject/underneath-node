@@ -5,12 +5,18 @@
  * @packageDocumentation
  */
 
-import { inspect } from 'node:util';
+import { getSystemErrorMap, inspect } from 'node:util';
 
 /** An error of this package, in the form Node.js gives its own. */
 export interface UnderneathError extends Error {
   /** Node's own code where the failure is one Node.js knows, such as `ECONNREFUSED`; otherwise one of the package's, such as `ERR_UNDERNEATH_REFUSED`. */
   code: string;
+  /**
+   * For a system error, its number, as Node.js gives it: libuv's, which
+   * differs between systems, such as `-61` for `ECONNREFUSED` on macOS, and
+   * `EAI_NONAME`'s for `ENOTFOUND`.
+   */
+  errno?: number;
   /** The call that failed, as Node.js names it, such as `connect` or `getaddrinfo`. */
   syscall?: string;
   /** The name that was looked up. */
@@ -23,6 +29,16 @@ export interface UnderneathError extends Error {
   path?: string;
   /** For `ERR_UNDERNEATH_REFUSED`: what the gate refused, such as `loopback`. */
   exposure?: string;
+}
+
+// The number of each system error by its code, from Node's own table.
+let numbers: Map<string, number> | undefined;
+
+/** Returns the number Node.js gives a system error of `code`, if it is one. */
+function errnoOf(code: string): number | undefined {
+  numbers ??= new Map([...getSystemErrorMap()].map(([errno, [name]]) => [name, errno]));
+  // Node's lookups report getaddrinfo's EAI_NONAME as ENOTFOUND, with its number.
+  return numbers.get(code === 'ENOTFOUND' ? 'EAI_NONAME' : code);
 }
 
 /** What a failed call concerned, which the error then carries. */
@@ -114,6 +130,10 @@ export function fromNative(failure: unknown, context: ErrorContext = {}): Undern
   const error = codedError(code, message, context);
   if (exposure !== undefined) {
     error.exposure = exposure;
+  }
+  const errno = code.startsWith('ERR_') ? undefined : errnoOf(code);
+  if (errno !== undefined) {
+    error.errno = errno;
   }
   return error;
 }

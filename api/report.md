@@ -552,7 +552,7 @@ export interface NativeStream {
 export interface NativeListener {
     readonly address: NativeListenerAddress;
     start(sink: NativeCallback<NativeStream>): void;
-    reachable(): Promise<void>;
+    reachable(sink: NativeCallback<undefined>): void;
     close(): Promise<void>;
     ref(): void;
     unref(): void;
@@ -1465,6 +1465,7 @@ export default dns;
 ```ts
 export interface UnderneathError extends Error {
     code: string;
+    errno?: number;
     syscall?: string;
     hostname?: string;
     address?: string;
@@ -1922,7 +1923,7 @@ export declare class MemoryListener implements NativeListener {
     constructor(address: NativeListenerAddress, circuits: boolean, published: () => Promise<void>, gone: () => void);
     start(sink: NativeCallback<NativeStream>): void;
     offer(end: MemoryStream): boolean;
-    reachable(): Promise<void>;
+    reachable(sink: NativeCallback<undefined>): void;
     close(): Promise<void>;
     ref(): void;
     unref(): void;

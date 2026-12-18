@@ -2,12 +2,14 @@
 
 Errors are `Error`s with a `code`, as Node's own are, and code branches on
 the `code`, never on the message. Where Node.js would set them, an error
-also has `syscall`, `hostname`, `address` or `port`; the `address` of a
-Unix socket or a named pipe is its path:
+also has `errno`, `syscall`, `hostname`, `address` or `port`; the
+`address` of a Unix socket or a named pipe is its path, and a system
+error's `errno` is the number Node.js gives it on that system, as
+`util.getSystemErrorMap()` lists it:
 
 ```text
 Error: connect ECONNREFUSED example.com:80
-  code: 'ECONNREFUSED', syscall: 'connect', address: 'example.com', port: 80
+  errno: -61, code: 'ECONNREFUSED', syscall: 'connect', address: 'example.com', port: 80
 ```
 
 Where the failure is one Node.js knows, the code is Node's own, so code

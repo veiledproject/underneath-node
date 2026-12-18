@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { getSystemErrorMap } from 'node:util';
 
 import type { ExposureEvent, Session } from '../src/index.ts';
 import net, { connect, createConnection, createServer, Server, Socket } from '../src/net.ts';
@@ -206,6 +207,11 @@ describe('underneath/net', () => {
       NodeJS.ErrnoException & { hostname?: string; address?: string; port?: number },
     ];
     assert.equal(error.code, 'ENOTFOUND');
+    // As Node's lookups give it: getaddrinfo's EAI_NONAME.
+    assert.equal(
+      error.errno,
+      [...getSystemErrorMap()].find(([, [name]]) => name === 'EAI_NONAME')?.[0],
+    );
     assert.equal(error.syscall, 'getaddrinfo');
     assert.equal(error.hostname, 'missing.example.com');
     assert.equal(error.message, 'getaddrinfo ENOTFOUND missing.example.com');

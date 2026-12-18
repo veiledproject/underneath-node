@@ -67,14 +67,20 @@ function ordered(names: string[]): string[] {
 
 /** The fields of an error that a way must give alike. */
 function errorOf(error: unknown): Record<string, unknown> {
-  const { code, syscall, address, port, message, exposure, hostname, path } = error as Record<
-    string,
-    unknown
-  >;
+  const { code, errno, syscall, address, port, message, exposure, hostname, path } =
+    error as Record<string, unknown>;
   return Object.fromEntries(
-    Object.entries({ code, syscall, address, port, message, exposure, hostname, path }).filter(
-      ([, value]) => value !== undefined,
-    ),
+    Object.entries({
+      code,
+      errno,
+      syscall,
+      address,
+      port,
+      message,
+      exposure,
+      hostname,
+      path,
+    }).filter(([, value]) => value !== undefined),
   );
 }
 
