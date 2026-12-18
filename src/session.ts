@@ -157,7 +157,9 @@ export interface ScopeOptions {
    * different peers. It is slower: each connection waits for a circuit to be
    * built for it. Two circuits may still pass through the same relays. It
    * replaces the `isolation` of the scope it is made from, and
-   * cannot be set together with `isolation`. Default: `false`.
+   * cannot be set together with `isolation`. A connection opened with
+   * `beside` goes on the circuit of the socket it names, as it asks.
+   * Default: `false`.
    */
   fresh?: boolean;
   /**
@@ -165,8 +167,11 @@ export interface ScopeOptions {
    * which the scope's connections to that service use, and no other
    * connections. The Tor client holds it only while such a connection is
    * being made, and lets go of it once the last of them has been made,
-   * whether or not it worked: no key outlives the connections it is for,
-   * and there is nothing to remove later. It replaces the `clientKey` of the
+   * whether or not it worked, so there is nothing to remove later. The
+   * scope keeps its own copy of the key, for its later connections and its
+   * scopes, until it is closed and no longer referenced, and the client may
+   * keep the service's descriptor, read with the key, until it expires. It
+   * replaces the `clientKey` of the
    * scope it is made from. The client holds one key for a service at a
    * time: while another key for the same service is in use, given with
    * `session.addClientKey()` or by another scope, a connection fails with
@@ -206,13 +211,15 @@ export interface ScopeOptions {
     keep?: boolean;
     /**
      * Uses the exit relay that a `keep` or `ports` connection to the same
-     * address kept, where it can.
+     * address kept, where it can. It applies to connections by address.
      */
     share?: boolean;
     /**
      * Picks an exit relay that also allows these ports, kept for `share`,
      * for a protocol that opens more connections to a server on ports it
-     * learns later, such as FTP's.
+     * learns later, such as FTP's. It applies to connections by address; a
+     * connection by name takes its own path. At most 64 different ports, or
+     * `ERR_INVALID_ARG_VALUE`.
      */
     ports?: readonly number[];
   };

@@ -65,10 +65,11 @@ export class Agent extends nodeHttps.Agent {
   }
 
   /**
-   * Emits an event of the agent, as `http.Agent` does, but drops a second
-   * hand-back of the same connection, which Node's HTTP client makes in a
-   * race that this package's connections open (see `handedBackTwice`).
+   * Emits an event of the agent, as `http.Agent` does, but drops a
+   * `'free'` event for a connection already handed back, which Node's HTTP
+   * client can emit twice over this package's connections.
    */
+  // See `handedBackTwice` for the race.
   override emit(event: string | symbol, ...args: unknown[]): boolean {
     if (event === 'free' && handedBackTwice(this, args[0], args[1] as object | undefined)) {
       return false;

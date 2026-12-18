@@ -888,9 +888,12 @@ export interface ListenOptions {
      */
     clientAuth?: readonly ClientPublicKey[];
     /**
-     * Lists at least this many clients, 0 to `onion.MAX_CLIENTS`, in the
-     * address's descriptor while it admits named clients, so the descriptor
-     * does not show how many it admits. Anyone who fetches a descriptor can
+     * Lists this many entries, 0 to `onion.MAX_CLIENTS`, in the address's
+     * descriptor while it admits named clients, or one for each client where
+     * there are more, in place of the rounding to the next multiple of 16;
+     * `0` lists the clients alone. Choose it at least as large as the
+     * clients may grow, so the descriptor does not show how many it admits.
+     * Anyone who fetches a descriptor can
      * count its entries, though not read them; the entries past the real
      * clients are made for keys nobody holds, and look the same as a real
      * client's. It stays while `server.setClientAuth()` replaces the
