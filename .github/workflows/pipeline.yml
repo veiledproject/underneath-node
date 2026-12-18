@@ -20,6 +20,10 @@ on:
         description: commit, release or build
         type: string
         required: true
+      tag:
+        description: in a release, the version released, such as v0.2.0
+        type: string
+        default: ''
 
 permissions:
   contents: read # to check out the repository
@@ -458,7 +462,9 @@ jobs:
       - run: npm run add-platforms
       - name: The manifest as the release publishes it
         if: inputs.kind == 'release'
-        run: node scripts/release-check.ts --final "$GITHUB_REF_NAME"
+        run: node scripts/release-check.ts --final "$TAG"
+        env:
+          TAG: ${{ inputs.tag }}
       - name: Pack the root package
         run: |
           npm pack --ignore-scripts --pack-destination packs
