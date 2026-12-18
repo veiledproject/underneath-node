@@ -65,12 +65,19 @@ longer use undici. It takes what Underneath 0.2.0 adds.
   `ERR_UNDERNEATH_ONION_KEY_IN_USE`, the limits above, and names matched
   by their case and a final dot alone.
 - `Dispatcher` is a dispatcher of the package's own, no longer an
-  instance of undici's `Agent`, nor declared as one. It takes the same
+  instance of undici's `Agent`, nor declared as one. It takes undici's
   options under the same names and defaults, offers the same calls
   (`dispatch`, `request`, `stream`, `pipeline`, `upgrade`, `connect`,
   `compose`, `close`, `destroy`), the same events and `stats`, and fails
   with the same error codes. Code that checks `instanceof Agent` against
   undici, or types the dispatcher as undici's `Agent`, needs a change.
+  Its declarations are its own, and refuse some code typed for undici's:
+  `connect.session`, `h2Options.settings`, `webSocket` options other than
+  `maxPayloadSize`, a handler's `onRequestSent` and `onBodySent`, and a
+  callback that reads `data` without checking `error` first. The guide's
+  section on `Dispatcher` lists where it behaves differently from
+  undici's `Agent`, such as one HTTP/1.1 request at a time on each
+  connection.
 - Node's own `fetch` on Node.js 22 and 24 gets HTTP/2 through the
   dispatcher, where the server's TLS chooses it, as on Node.js 26.
 

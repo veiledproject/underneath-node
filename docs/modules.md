@@ -350,8 +350,8 @@ connections go through a session, and it speaks HTTP/1.1 and HTTP/2, as
 the server's TLS chooses by ALPN, with Node's own HTTP clients over each
 connection. It serves any code that takes a dispatcher: Node's own
 `fetch` and `WebSocket`, and undici's `request`, `stream` and `fetch`. It
-also offers the calls of undici's `Agent` itself, so code written for one
-keeps working:
+also offers the calls of undici's `Agent` itself, so most code written for
+one works with it unchanged; the differences are listed below:
 
 ```ts
 import { Dispatcher } from 'underneath';
@@ -368,14 +368,17 @@ await dispatcher.close();
 
 Beside `request`, it has `stream`, `pipeline`, `upgrade`, `connect`,
 `compose` for interceptors, `close`, `destroy`, the events `connect`,
-`disconnect` and `connectionError`, and `stats`. A request's body may be
-a string, bytes, a stream, an iterable, a `FormData` or a `Blob`. Errors
-carry the codes undici gives, such as `UND_ERR_HEADERS_TIMEOUT`, so code
-that checks them keeps working.
+`disconnect`, `connectionError` and `drain`, and `stats`. A request's body
+may be a string, bytes, a stream, an iterable, a `FormData`, undici's
+included, or a `Blob`. Errors carry the codes undici gives, such as
+`UND_ERR_HEADERS_TIMEOUT`, so code that checks them keeps working; the
+[errors page](errors.md#the-dispatchers-codes) lists them.
 
 Its options are those of undici's `Agent`, under the same names and with
 the same defaults, with `session`, and `connect` for the TLS options, such
-as `ca` or `rejectUnauthorized`. `allowH2`, on by default, lets the
+as `ca` or `rejectUnauthorized`. `connections`, `maxRequestsPerClient`,
+`pipelining: 0` and a request's `reset` hold for HTTP/2 connections as for
+HTTP/1.1 ones. `allowH2`, on by default, lets the
 server's TLS choose HTTP/2, and `h2Options: { useH2c: true }` speaks HTTP/2
 in the clear to `http:` origins. The connections themselves are always the
 session's: `connectTimeout`, 10 seconds by default, bounds each one
@@ -385,6 +388,29 @@ first request does not time out while the client joins the Tor network.
 gate. undici's `factory`, whose pools would connect around the session,
 is refused, and `localAddress` and `autoSelectFamily`, which concern
 connections the session makes, are taken and not used.
+
+Where it differs from undici's `Agent`:
+
+- Each HTTP/1.1 connection carries one request at a time: a `pipelining`
+  above 1 is taken as 1.
+- An upgrade and a `CONNECT` take a connection of their own, over
+  HTTP/1.1. `h2Options.useH2c` speaks HTTP/2 in the clear only while
+  `allowH2` is on, as it is by default.
+- `clientTtl`, `keepAliveMaxTimeout`, `keepAliveTimeoutThreshold`,
+  `webSocket`, `eventSource` and `useMilo` are taken and not used, and
+  `h2Options.settings` is not taken. A server's keep-alive hint is
+  honoured as Node's own agents honour it.
+- A TLS session in `connect.session` is dropped: the dispatcher keeps the
+  sessions it resumes itself, `maxCachedSessions` of them.
+- A handler's `onRequestSent` and `onBodySent` are not called.
+- With `responseHeaders: 'raw'`, a call gives the headers as a list,
+  `[name, value, …]`, while the declarations name the object form, as
+  undici's own do.
+- The calls' callbacks are declared as `(error, data?)`: `data` is absent
+  when `error` is set, so TypeScript asks for a check of it.
+- TLS sends the request's `servername` if it gives one, else the name of
+  its `host` header without the port, else the origin's host; it sends no
+  name for an IP address.
 
 The declarations of Node's global `fetch` and of undici, from
 `@types/node` and the undici package, name undici's own class, so

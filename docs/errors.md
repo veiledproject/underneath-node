@@ -71,6 +71,30 @@ started, so joining the Tor network does not use it up; give a
 [`Dispatcher`](modules.md) a longer `connectTimeout`
 for slow destinations.
 
+## The dispatcher's codes
+
+`Dispatcher`, and so the package's `fetch`, fails with the codes undici
+gives. A handler receives the error in `onResponseError` or `onError`;
+`request()`, `stream()`, `upgrade()` and `connect()` reject with it, or
+pass it to their callback; `pipeline()` destroys its stream with it; and
+`fetch` rejects with a `TypeError` whose `cause` is the error.
+
+| Code                                  | What happened                                                                                                                           |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `UND_ERR_INVALID_ARG`                 | A request or an option the dispatcher refuses, such as a header it manages itself or a `CONNECT` given to `request()`. Nothing is sent. |
+| `UND_ERR_NOT_SUPPORTED`               | Something the dispatcher does not do, such as an `expect` header (use `expectContinue`) or `body.formData()`.                           |
+| `UND_ERR_CONNECT_TIMEOUT`             | The connection took longer than `connectTimeout`.                                                                                       |
+| `UND_ERR_HEADERS_TIMEOUT`             | The response's headers took longer than `headersTimeout`.                                                                               |
+| `UND_ERR_BODY_TIMEOUT`                | The response's body paused for longer than `bodyTimeout`.                                                                               |
+| `UND_ERR_HEADERS_OVERFLOW`            | The response's head is larger than `maxHeaderSize`.                                                                                     |
+| `UND_ERR_RES_EXCEEDED_MAX_SIZE`       | The response's body is larger than `maxResponseSize`.                                                                                   |
+| `UND_ERR_REQ_CONTENT_LENGTH_MISMATCH` | The request's body is longer or shorter than its `content-length`, with `strictContentLength` on, as it is by default.                  |
+| `UND_ERR_MAX_ORIGINS_REACHED`         | The dispatcher serves `maxOrigins` origins already.                                                                                     |
+| `UND_ERR_ABORTED`                     | The request was aborted without a reason of its own; a signal's reason is given as it is.                                               |
+| `UND_ERR_SOCKET`                      | The connection closed before the response ended.                                                                                        |
+| `UND_ERR_CLOSED`                      | The dispatcher is closing.                                                                                                              |
+| `UND_ERR_DESTROYED`                   | The dispatcher was destroyed, or has closed.                                                                                            |
+
 ## Node's codes
 
 These are the codes of Node's own modules, used with the same meaning.
