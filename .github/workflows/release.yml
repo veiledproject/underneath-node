@@ -19,13 +19,15 @@ on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   # A rehearsal, run by hand from main: every step up to publishing, the
-  # proof included, for a version already released, and nothing that
-  # publishes or changes anything outside the run. The environments of
-  # publishing take only tags besides.
+  # proof included, of main's latest commit, and nothing that publishes or
+  # changes anything outside the run. The tag it names must be the version
+  # main's package.json holds, with its changelog entry dated, as for a
+  # release; the tag itself need not exist. The environments of publishing
+  # take only tags besides.
   workflow_dispatch:
     inputs:
       tag:
-        description: the released version whose packs to check, such as v0.1.0
+        description: the version main holds, as its tag would name it, such as v0.2.0
         type: string
         required: true
       rebuild:
