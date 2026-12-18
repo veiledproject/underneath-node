@@ -128,6 +128,46 @@ describe('underneath/dns', () => {
         code: 'ERR_INVALID_ARG_VALUE',
       },
     );
+    // Each query and reverse, in both forms, as node:dns checks them
+    // before it looks anything up.
+    const name = 42 as unknown as string;
+    const callback = (): void => undefined;
+    const resolver = new Resolver({ session });
+    const promised = new promises.Resolver({ session });
+    for (const call of [
+      () => {
+        resolver.resolve4(name, callback);
+      },
+      () => {
+        resolver.resolve6(name, callback);
+      },
+      () => {
+        resolver.resolve(name, 'A', callback);
+      },
+      () => {
+        resolver.resolveMx(name, callback);
+      },
+      () => {
+        resolver.reverse(name, callback);
+      },
+      () => {
+        dns.lookupService(name, 80, callback);
+      },
+      () => promised.resolve4(name),
+      () => promised.resolve6(name),
+      () => promised.resolve(name),
+      () => promised.resolveTxt(name),
+      () => promised.reverse(name),
+      () => promises.lookupService(name, 80),
+    ]) {
+      assert.throws(call, { code: 'ERR_INVALID_ARG_TYPE' });
+    }
+    assert.throws(
+      () => {
+        resolver.resolve('four.test', 'BOGUS' as 'A', callback);
+      },
+      { code: 'ERR_INVALID_ARG_VALUE' },
+    );
   });
 
   it('resolves A and AAAA records, with a time to live of 0 when asked', async () => {
@@ -148,7 +188,7 @@ describe('underneath/dns', () => {
       code: 'ENOTIMP',
       syscall: 'queryTxt',
     });
-    await assert.rejects(resolver.resolve('four.test', 'BOGUS' as 'A'), {
+    assert.throws(() => resolver.resolve('four.test', 'BOGUS' as 'A'), {
       code: 'ERR_INVALID_ARG_VALUE',
     });
     const called = await new Promise<NodeJS.ErrnoException | null>((resolve) => {

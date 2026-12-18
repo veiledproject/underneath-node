@@ -397,12 +397,14 @@ export class Resolver {
     }
   }
 
-  async #addresses(
-    hostname: string,
-    family: 4 | 6,
-    ttl: boolean,
-  ): Promise<string[] | RecordWithTtl[]> {
+  // The arguments are checked before any promise exists, so one that
+  // cannot be used throws, as it does in `node:dns`.
+  #addresses(hostname: string, family: 4 | 6, ttl: boolean): Promise<string[] | RecordWithTtl[]> {
     checkHostname(hostname);
+    return this.#found(hostname, family, ttl);
+  }
+
+  async #found(hostname: string, family: 4 | 6, ttl: boolean): Promise<string[] | RecordWithTtl[]> {
     const syscall = family === 4 ? 'queryA' : 'queryAaaa';
     const found = (
       await this.#run(addressesOf(this.#session ?? defaultSession, hostname, syscall))
@@ -416,30 +418,18 @@ export class Resolver {
   }
 
   /** Returns `hostname`'s IPv4 addresses, looked up through Tor. */
-  async resolve4(
-    hostname: string,
-    options: ResolveOptions & { ttl: true },
-  ): Promise<RecordWithTtl[]>;
-  async resolve4(hostname: string, options?: ResolveOptions & { ttl?: false }): Promise<string[]>;
-  async resolve4(hostname: string, options: ResolveOptions): Promise<string[] | RecordWithTtl[]>;
-  async resolve4(
-    hostname: string,
-    options: ResolveOptions = {},
-  ): Promise<string[] | RecordWithTtl[]> {
+  resolve4(hostname: string, options: ResolveOptions & { ttl: true }): Promise<RecordWithTtl[]>;
+  resolve4(hostname: string, options?: ResolveOptions & { ttl?: false }): Promise<string[]>;
+  resolve4(hostname: string, options: ResolveOptions): Promise<string[] | RecordWithTtl[]>;
+  resolve4(hostname: string, options: ResolveOptions = {}): Promise<string[] | RecordWithTtl[]> {
     return this.#addresses(hostname, 4, options.ttl === true);
   }
 
   /** Returns `hostname`'s IPv6 addresses, looked up through Tor. */
-  async resolve6(
-    hostname: string,
-    options: ResolveOptions & { ttl: true },
-  ): Promise<RecordWithTtl[]>;
-  async resolve6(hostname: string, options?: ResolveOptions & { ttl?: false }): Promise<string[]>;
-  async resolve6(hostname: string, options: ResolveOptions): Promise<string[] | RecordWithTtl[]>;
-  async resolve6(
-    hostname: string,
-    options: ResolveOptions = {},
-  ): Promise<string[] | RecordWithTtl[]> {
+  resolve6(hostname: string, options: ResolveOptions & { ttl: true }): Promise<RecordWithTtl[]>;
+  resolve6(hostname: string, options?: ResolveOptions & { ttl?: false }): Promise<string[]>;
+  resolve6(hostname: string, options: ResolveOptions): Promise<string[] | RecordWithTtl[]>;
+  resolve6(hostname: string, options: ResolveOptions = {}): Promise<string[] | RecordWithTtl[]> {
     return this.#addresses(hostname, 6, options.ttl === true);
   }
 
@@ -447,20 +437,17 @@ export class Resolver {
    * Returns `hostname`'s records of type `rrtype`. `A` and `AAAA` are looked
    * up through Tor; every other type fails with `ENOTIMP`.
    */
-  async resolve(
-    hostname: string,
-    rrtype?: 'A' | 'AAAA' | 'CNAME' | 'NS' | 'PTR',
-  ): Promise<string[]>;
-  async resolve(hostname: string, rrtype: 'ANY'): Promise<nodeDns.AnyRecord[]>;
-  async resolve(hostname: string, rrtype: 'CAA'): Promise<nodeDns.CaaRecord[]>;
-  async resolve(hostname: string, rrtype: 'MX'): Promise<nodeDns.MxRecord[]>;
-  async resolve(hostname: string, rrtype: 'NAPTR'): Promise<nodeDns.NaptrRecord[]>;
-  async resolve(hostname: string, rrtype: 'SOA'): Promise<nodeDns.SoaRecord>;
-  async resolve(hostname: string, rrtype: 'SRV'): Promise<nodeDns.SrvRecord[]>;
-  async resolve(hostname: string, rrtype: 'TLSA'): Promise<nodeDns.TlsaRecord[]>;
-  async resolve(hostname: string, rrtype: 'TXT'): Promise<string[][]>;
-  async resolve(hostname: string, rrtype: RecordType): Promise<AnyRecords>;
-  async resolve(hostname: string, rrtype: RecordType = 'A'): Promise<AnyRecords> {
+  resolve(hostname: string, rrtype?: 'A' | 'AAAA' | 'CNAME' | 'NS' | 'PTR'): Promise<string[]>;
+  resolve(hostname: string, rrtype: 'ANY'): Promise<nodeDns.AnyRecord[]>;
+  resolve(hostname: string, rrtype: 'CAA'): Promise<nodeDns.CaaRecord[]>;
+  resolve(hostname: string, rrtype: 'MX'): Promise<nodeDns.MxRecord[]>;
+  resolve(hostname: string, rrtype: 'NAPTR'): Promise<nodeDns.NaptrRecord[]>;
+  resolve(hostname: string, rrtype: 'SOA'): Promise<nodeDns.SoaRecord>;
+  resolve(hostname: string, rrtype: 'SRV'): Promise<nodeDns.SrvRecord[]>;
+  resolve(hostname: string, rrtype: 'TLSA'): Promise<nodeDns.TlsaRecord[]>;
+  resolve(hostname: string, rrtype: 'TXT'): Promise<string[][]>;
+  resolve(hostname: string, rrtype: RecordType): Promise<AnyRecords>;
+  resolve(hostname: string, rrtype: RecordType = 'A'): Promise<AnyRecords> {
     checkHostname(hostname);
     if (!RECORD_TYPES.includes(rrtype)) {
       throw invalidArgValue('rrtype', rrtype, 'is invalid');
@@ -471,62 +458,61 @@ export class Resolver {
     if (rrtype === 'AAAA') {
       return this.resolve6(hostname);
     }
-    const syscall = `query${rrtype.charAt(0)}${rrtype.slice(1).toLowerCase()}`;
-    throw notImplemented(syscall, hostname);
+    return this.#unsupported(`query${rrtype.charAt(0)}${rrtype.slice(1).toLowerCase()}`, hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveAny(hostname: string): Promise<never> {
+  resolveAny(hostname: string): Promise<never> {
     return this.#unsupported('queryAny', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveCaa(hostname: string): Promise<never> {
+  resolveCaa(hostname: string): Promise<never> {
     return this.#unsupported('queryCaa', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveCname(hostname: string): Promise<never> {
+  resolveCname(hostname: string): Promise<never> {
     return this.#unsupported('queryCname', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveMx(hostname: string): Promise<never> {
+  resolveMx(hostname: string): Promise<never> {
     return this.#unsupported('queryMx', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveNaptr(hostname: string): Promise<never> {
+  resolveNaptr(hostname: string): Promise<never> {
     return this.#unsupported('queryNaptr', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveNs(hostname: string): Promise<never> {
+  resolveNs(hostname: string): Promise<never> {
     return this.#unsupported('queryNs', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolvePtr(hostname: string): Promise<never> {
+  resolvePtr(hostname: string): Promise<never> {
     return this.#unsupported('queryPtr', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveSoa(hostname: string): Promise<never> {
+  resolveSoa(hostname: string): Promise<never> {
     return this.#unsupported('querySoa', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveSrv(hostname: string): Promise<never> {
+  resolveSrv(hostname: string): Promise<never> {
     return this.#unsupported('querySrv', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveTlsa(hostname: string): Promise<never> {
+  resolveTlsa(hostname: string): Promise<never> {
     return this.#unsupported('queryTlsa', hostname);
   }
 
   /** Fails with `ENOTIMP`: Tor looks up addresses alone. */
-  async resolveTxt(hostname: string): Promise<never> {
+  resolveTxt(hostname: string): Promise<never> {
     return this.#unsupported('queryTxt', hostname);
   }
 
@@ -537,10 +523,14 @@ export class Resolver {
    * never sent to an exit relay, and fails with `ENOTFOUND` if the hosts
    * file does not name it.
    */
-  async reverse(ip: string): Promise<string[]> {
+  reverse(ip: string): Promise<string[]> {
     if (typeof ip !== 'string') {
       throw invalidArgType('ip', 'of type string', ip);
     }
+    return this.#reverse(ip);
+  }
+
+  async #reverse(ip: string): Promise<string[]> {
     if (isIP(ip) === 0) {
       throw codedError('EINVAL', `getHostByAddr EINVAL ${ip}`, {
         syscall: 'getHostByAddr',
@@ -554,10 +544,9 @@ export class Resolver {
     }
   }
 
-  async #unsupported(syscall: string, hostname: string): Promise<never> {
+  #unsupported(syscall: string, hostname: string): Promise<never> {
     checkHostname(hostname);
-    await Promise.resolve();
-    throw notImplemented(syscall, hostname);
+    return Promise.reject(notImplemented(syscall, hostname));
   }
 }
 
@@ -601,12 +590,11 @@ export const resolveTxt: Resolver['resolveTxt'] = resolver.resolveTxt.bind(resol
 export const reverse: Resolver['reverse'] = resolver.reverse.bind(resolver);
 
 /** Fails with `ENOTIMP`: Tor cannot look up the service of an address and port. */
-export async function lookupService(address: string, port: number): Promise<never> {
+export function lookupService(address: string, port: number): Promise<never> {
   if (typeof address !== 'string') {
     throw invalidArgType('address', 'of type string', address);
   }
-  await Promise.resolve();
-  throw notImplemented('getnameinfo', `${address}:${String(port)}`);
+  return Promise.reject(notImplemented('getnameinfo', `${address}:${String(port)}`));
 }
 
 // The codes of lookup errors, the same as Node's. A lookup here fails with
