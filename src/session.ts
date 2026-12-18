@@ -326,7 +326,7 @@ export interface SessionEventMap {
  * the other.
  */
 export interface SessionInterface extends EventEmitter {
-  /** The application's name the session keeps its state under. */
+  /** The application's name the session keeps its state under, folded to lower case. */
   readonly name: string;
   /** Whether the session has connected to the Tor network and not closed since. */
   readonly started: boolean;
@@ -534,7 +534,11 @@ function letGo(session: Session): void {
  * ```
  */
 export class Session extends EventEmitter implements SessionInterface {
-  /** The application's name the session keeps its state under. */
+  /**
+   * The application's name the session keeps its state under, folded to
+   * lower case as the session folds it: `new Session({ name: 'MyApp' })`
+   * is the session `'myapp'`.
+   */
   readonly name: string;
   #options: SessionOptions;
   #native: NativeSession | undefined;
@@ -552,7 +556,9 @@ export class Session extends EventEmitter implements SessionInterface {
   constructor(options: SessionOptions = {}) {
     super();
     checkOptions(options);
-    this.name = options.name ?? 'default';
+    // Folded as the core folds it, ASCII letters alone, so two sessions of
+    // one application have one name.
+    this.name = (options.name ?? 'default').replace(/[A-Z]/g, (letter) => letter.toLowerCase());
     this.#options = snapshot(options);
     natives.set(this, () => this.#open());
   }

@@ -9,9 +9,19 @@ import { defaultSession, onion, Session } from '../src/index.ts';
 import { MemorySession } from '../src/memory.ts';
 import { connect } from '../src/net.ts';
 import { openWith } from '../src/session.ts';
+import { TestSession } from '../src/testing.ts';
 import { echoServer, hostsFile, testSession, until } from './support.ts';
 
 describe('a session', () => {
+  it('folds its name to lower case, as it keeps its state under it', async () => {
+    await using session = testSession({ name: 'Underneath-Node-Test-Fold' });
+    assert.equal(session.name, 'underneath-node-test-fold');
+    await using test = new TestSession({ name: 'MyApp' });
+    assert.equal(test.name, 'myapp');
+    // ASCII letters alone, as the core folds them.
+    assert.equal(new TestSession({ name: 'ÄPP' }).name, 'Äpp');
+  });
+
   it('starts nothing until it is used', async () => {
     const session = testSession();
     assert.equal(session.started, false);
