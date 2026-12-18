@@ -15,7 +15,7 @@ import tls from '../src/tls.ts';
 import { defaultSession, Dispatcher, type Session } from '../src/index.ts';
 import { connect as connectSocket, createServer as createNetServer } from '../src/net.ts';
 import { selfSigned } from './certificate.ts';
-import { testSession, until } from './support.ts';
+import { resetsAllowed, testSession, until } from './support.ts';
 
 async function body(response: nodeHttp.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -536,7 +536,9 @@ describe('Node’s own servers behind a listener of the session', () => {
   it('send the answer to a client error before they close the connection', async () => {
     const server = createServer({ session }, (_req, res) => res.end());
     const port = await listening(server);
-    const socket = connectSocket({ port, host: '127.0.0.1', session });
+    // Either end may see the other's close as a reset, as with Node's own
+    // sockets.
+    const socket = resetsAllowed(connectSocket({ port, host: '127.0.0.1', session }));
     socket.end('not HTTP\r\n\r\n');
     let text = '';
     socket.setEncoding('utf8');
@@ -546,9 +548,9 @@ describe('Node’s own servers behind a listener of the session', () => {
     assert.equal(text, 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
     // A listener of the application's answers instead, as in Node.js.
     server.on('clientError', (_error, raw) => {
-      raw.end('HTTP/1.1 418 I’m a Teapot\r\n\r\n');
+      resetsAllowed(raw).end('HTTP/1.1 418 I’m a Teapot\r\n\r\n');
     });
-    const again = connectSocket({ port, host: '127.0.0.1', session });
+    const again = resetsAllowed(connectSocket({ port, host: '127.0.0.1', session }));
     again.end('not HTTP\r\n\r\n');
     let other = '';
     again.setEncoding('utf8');
