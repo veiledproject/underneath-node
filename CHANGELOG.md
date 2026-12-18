@@ -46,7 +46,10 @@ longer use undici.
   `underneath/https` or `fetch`, could wait forever for its response.
   The socket completed the empty write with which Node's HTTP client ends
   a request later than it counted it written, and a response that ended
-  between the two made the client hand the connection back twice.
+  between the two made the client hand the connection back twice. Over
+  TLS the same race remained: the agents of `underneath/http` and
+  `underneath/https` now drop a second hand-back of a connection, which
+  had destroyed a kept connection, or taken one a new request used.
 - A TLS connection could lose the end of what it was sending when the
   other end had already ended its side: a server's last answer, or a
   client's, arrived empty. The connection under TLS now waits for TLS to
