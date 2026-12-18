@@ -18,8 +18,8 @@ and the development tools need a recent Node.js.
 You need Node.js 26, npm, the Rust toolchain that
 `rust-toolchain.toml` names, which `rustup` installs by itself, and a C
 compiler and linker for the platform, for the C code the addon's
-dependencies build, SQLite among them: Xcode's command line tools on macOS, `gcc` or
-`clang` on Linux, and Visual Studio's C++ build tools on Windows. The
+dependencies build, SQLite and liblzma among them: Xcode's command line
+tools on macOS, `gcc` or `clang` on Linux, and Visual Studio's C++ build tools on Windows. The
 checks of the addon also need `cargo-deny` (`cargo install --locked
 cargo-deny`).
 
@@ -173,7 +173,7 @@ connect, bind and send, and the proof is as strong as that:
 - The reader follows every thread and process (`strace -f`), keeps the
   descriptors of each process apart, and fails on what it cannot read.
   Unix sockets the program binds or listens on are not checked, since
-  the network cannot reach them. Node.js's own calls at startup are
+  the network cannot reach them. Node's own calls at startup are
   allowed by removing their first occurrence in each record, not by
   comparing with a separate run.
 - The folders inspected are the scenario's home, cache and temporary

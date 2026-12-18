@@ -24,7 +24,9 @@ run. The key is sealed into the session's state, as the state is: for
 this user on this machine, or for the session's `identity` wherever it
 runs. A session keeps up to 64 keys, each under a label of its own;
 another fails with `EDQUOT`. A session with `persist: false`, which keeps
-nothing, fails with `ERR_UNDERNEATH_UNSUPPORTED`.
+nothing, fails with `ERR_UNDERNEATH_UNSUPPORTED`. Apart from the keys it
+keeps, a session listens on at most 1024 onion addresses; another fails
+with `ERR_UNDERNEATH_INVALID_CONFIG`.
 
 - Only the secret is kept, not the clients the address admits or its
   defences: give those again on each `listen()`.
@@ -309,7 +311,8 @@ On the client's side:
   connections it is for and there is nothing to remove later. The client
   holds one key a service: while the session or another scope uses
   another key for the same service, a connection fails with
-  `ERR_UNDERNEATH_ONION_KEY_IN_USE`.
+  `ERR_UNDERNEATH_ONION_KEY_IN_USE`, and `addClientKey()` fails with it
+  while a scope holds another key for the service.
 - `key.export()` and `onion.importClientKey(address, secret)` move a
   `ClientKey` to and from the application's own store.
   `importClientKey` clears the bytes it is given as soon as it takes

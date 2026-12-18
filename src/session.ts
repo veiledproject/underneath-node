@@ -147,7 +147,7 @@ export interface ScopeOptions {
    * relay cannot tell from the circuit that the two keys' traffic comes
    * from one client. For an application that acts for several users or
    * accounts at once. Default: each host's own circuit. It replaces the
-   * `fresh` of the session or scope it is made from.
+   * `fresh` of the scope it is made from.
    */
   isolation?: string;
   /**
@@ -156,7 +156,7 @@ export interface ScopeOptions {
    * them can be linked by their circuit, such as connections on behalf of
    * different peers. It is slower: each connection waits for a circuit to be
    * built for it. Two circuits may still pass through the same relays. It
-   * replaces the `isolation` of the session or scope it is made from, and
+   * replaces the `isolation` of the scope it is made from, and
    * cannot be set together with `isolation`. Default: `false`.
    */
   fresh?: boolean;
@@ -170,10 +170,16 @@ export interface ScopeOptions {
    * scope it is made from. The client holds one key for a service at a
    * time: while another key for the same service is in use, given with
    * `session.addClientKey()` or by another scope, a connection fails with
-   * `ERR_UNDERNEATH_ONION_KEY_IN_USE`. The same key is shared.
+   * `ERR_UNDERNEATH_ONION_KEY_IN_USE`. Scopes that hold the same key do
+   * not conflict.
    */
   clientKey?: ClientKey;
-  /** Makes the scope's lookups give only IPv4 (`4`) or IPv6 (`6`) addresses, as `dns.lookup`'s `family` does. */
+  /**
+   * Makes the scope's lookups give only IPv4 (`4`) or IPv6 (`6`) addresses,
+   * as `dns.lookup`'s `family` does, and makes its connections by name
+   * through Tor go to an exit relay that reaches that family and ask it for
+   * that family alone.
+   */
   family?: 4 | 6;
   /** Exposures the scope refuses, beyond those the session refuses. */
   refuse?: readonly Exposure[];
@@ -341,7 +347,7 @@ export interface SessionInterface extends EventEmitter {
   with(options: ScopeOptions): Session;
   /** Gives `addresses` for `name`, as a hosts file would. */
   setHost(name: string, addresses: readonly string[]): void;
-  /** Forgets the addresses given for `name`. */
+  /** Forgets the addresses given for `name`, and returns whether any were given. */
   deleteHost(name: string): boolean;
   /** Adds the key for an onion service that requires client authorization. */
   addClientKey(key: ClientKey): void;
@@ -857,7 +863,9 @@ export class Session extends EventEmitter implements SessionInterface {
    *
    * @throws `ERR_INVALID_ARG_VALUE` for an address that is not one, and
    *   `ERR_UNDERNEATH_INVALID_CONFIG` for a name no connection would look up
-   *   here: not a host name, an address, `localhost`, or an onion address.
+   *   here: not a host name, an address, `localhost`, or an onion address;
+   *   for more than 64 addresses; and for a new name once the session holds
+   *   4096.
    */
   setHost(name: string, addresses: readonly string[]): void {
     if (typeof name !== 'string') {
@@ -898,8 +906,11 @@ export class Session extends EventEmitter implements SessionInterface {
    * next connection to the service. Adding the same key again does
    * nothing.
    *
-   * @throws `ERR_INVALID_ARG_TYPE` for anything but a `ClientKey`, and
-   *   `ERR_UNDERNEATH_CLOSED` once the session is closed.
+   * @throws `ERR_INVALID_ARG_TYPE` for anything but a `ClientKey`;
+   *   `ERR_UNDERNEATH_ONION_KEY_IN_USE` while a scope of `clientKey` holds
+   *   another key for the service; `ERR_UNDERNEATH_INVALID_CONFIG` for a new
+   *   service once the session holds 1024 keys; and `ERR_UNDERNEATH_CLOSED`
+   *   once the session is closed.
    */
   addClientKey(key: ClientKey): void {
     const handle = nativeClientKey(key);

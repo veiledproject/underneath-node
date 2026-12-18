@@ -182,7 +182,7 @@ connections are never pooled across scopes.
 | `isolation` | Keeps the scope's connections through Tor on circuits of their own, which no connection under another key shares.                                                                                                                                                                                                                 |
 | `fresh`     | Gives each of the scope's connections and lookups through Tor a circuit of its own, which nothing else shares. It replaces `isolation`, and is replaced by it, in a scope of the scope.                                                                                                                                           |
 | `clientKey` | A client key for one onion service that requires client authorization, which the scope's connections to that service use, and which the Tor client holds only while they are made.                                                                                                                                                |
-| `family`    | `4` or `6`: its lookups, and connections by a name the session knows, use only addresses of that family.                                                                                                                                                                                                                          |
+| `family`    | `4` or `6`: its lookups give only addresses of that family; a connection by a name the session knows uses only those, and one by name through Tor asks an exit relay that reaches that family for that family alone.                                                                                                              |
 | `refuse`    | Exposures it refuses, beyond the session's.                                                                                                                                                                                                                                                                                       |
 | `strict`    | Refuses every exposure.                                                                                                                                                                                                                                                                                                           |
 | `hostsFile` | `false` reads no hosts file; names given with `hosts` still answer.                                                                                                                                                                                                                                                               |
@@ -446,7 +446,8 @@ does not belong to the user alone.
 ## Bridges
 
 On a network that blocks Tor, the session can reach it through bridges,
-with the pluggable transports they need:
+with the pluggable transports they need: at most 256 bridges and 16
+transports, each program with at most 64 arguments.
 
 ```ts
 import { Session } from 'underneath';

@@ -14,34 +14,6 @@ Built on Underneath 0.2.0.
 The package has no dependencies of its own: `Dispatcher` and `fetch` no
 longer use undici. It takes what Underneath 0.2.0 adds.
 
-### Changed
-
-- `session.deleteHost()` returns whether addresses were given for the
-  name, where it returned `true` for any name.
-- The session's `'ready'` event gives `{ fromKeptState, took }`: whether
-  the session started from what it kept from its last run, and how long
-  the start took, in milliseconds. A listener that takes no arguments is
-  unaffected.
-- An onion address that admits named clients pads the entries of its
-  descriptor to the next multiple of 16, so the descriptor does not show
-  how many clients it admits.
-- A connection by name through a scope of `family` goes to an exit relay
-  that reaches that family, and asks it for that family alone.
-- The session holds at most 64 addresses a name and 4096 names, 1024
-  client keys and 1024 onion keys; more fail with
-  `ERR_UNDERNEATH_INVALID_CONFIG`. A scope's `exit.ports` takes at most
-  64 ports.
-
-- `Dispatcher` is a dispatcher of the package's own, no longer an
-  instance of undici's `Agent`, nor declared as one. It takes the same
-  options under the same names and defaults, offers the same calls
-  (`dispatch`, `request`, `stream`, `pipeline`, `upgrade`, `connect`,
-  `compose`, `close`, `destroy`), the same events and `stats`, and fails
-  with the same error codes. Code that checks `instanceof Agent` against
-  undici, or types the dispatcher as undici's `Agent`, needs a change.
-- Node's own `fetch` on Node.js 22 and 24 gets HTTP/2 through the
-  dispatcher, where the server's TLS chooses it, as on Node.js 26.
-
 ### Added
 
 - `session.with({ fresh: true })`: a scope whose every connection and
@@ -64,6 +36,34 @@ longer use undici. It takes what Underneath 0.2.0 adds.
   types as at run time.
 - The guide's page on hardening an application, and
   `examples/hardened.ts`.
+
+### Changed
+
+- `session.deleteHost()` returns whether addresses were given for the
+  name, where it returned `true` for any name.
+- The session's `'ready'` event gives `{ fromKeptState, took }`: whether
+  the session started from what it kept from its last run, and how long
+  the start took, in milliseconds. A listener that takes no arguments is
+  unaffected.
+- An onion address that admits named clients pads the entries of its
+  descriptor to the next multiple of 16, so the descriptor does not show
+  how many clients it admits.
+- A connection by name through a scope of `family` goes to an exit relay
+  that reaches that family, and asks it for that family alone.
+- The session holds at most 64 addresses a name and 4096 names, 1024
+  client keys and 1024 onion keys; more fail with
+  `ERR_UNDERNEATH_INVALID_CONFIG`. A scope's `exit.ports` takes at most
+  64 ports. A session takes at most 256 bridges and 16 transports, each
+  program with at most 64 arguments.
+- `Dispatcher` is a dispatcher of the package's own, no longer an
+  instance of undici's `Agent`, nor declared as one. It takes the same
+  options under the same names and defaults, offers the same calls
+  (`dispatch`, `request`, `stream`, `pipeline`, `upgrade`, `connect`,
+  `compose`, `close`, `destroy`), the same events and `stats`, and fails
+  with the same error codes. Code that checks `instanceof Agent` against
+  undici, or types the dispatcher as undici's `Agent`, needs a change.
+- Node's own `fetch` on Node.js 22 and 24 gets HTTP/2 through the
+  dispatcher, where the server's TLS chooses it, as on Node.js 26.
 
 ### Fixed
 
