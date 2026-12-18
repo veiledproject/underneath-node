@@ -575,6 +575,33 @@ describe('a test session', () => {
     assert.equal(error.code, 'ERR_UNDERNEATH_CLOSED');
   });
 
+  it('takes hosts and clientKeys as a session does', async () => {
+    const service = onion.generateKey();
+    const admitted = onion.generateClientKey(service.address);
+    await using session = new TestSession({
+      routes: { '192.0.2.7:80': (socket: Socket) => socket.resume().end('by hosts') },
+      hosts: { 'printer.example.com': ['192.0.2.7'] },
+      clientKeys: [admitted],
+    });
+    assert.equal(
+      await readAll(connect({ host: 'printer.example.com', port: 80, session })),
+      'by hosts',
+    );
+    assert.deepEqual(await dns.lookup('printer.example.com', { session, all: true }), [
+      { address: '192.0.2.7', family: 4 },
+    ]);
+    const server = createServer({ session }, (socket) => {
+      socket.resume().end('admitted');
+    });
+    server.listen({ port: 80, onion: { key: service, clientAuth: [admitted.publicKey] } });
+    await once(server, 'listening');
+    assert.equal(await readAll(connect({ host: service.address, port: 80, session })), 'admitted');
+    await server[Symbol.asyncDispose]();
+    assert.throws(() => new TestSession({ hosts: { 'a.example.com': ['nowhere'] } }), {
+      code: 'ERR_INVALID_ARG_VALUE',
+    });
+  });
+
   it('refuses options and routes it cannot use, with Node’s codes', () => {
     assert.throws(() => new TestSession({ routes: { nowhere: () => undefined } }), {
       code: 'ERR_INVALID_ARG_VALUE',

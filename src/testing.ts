@@ -29,6 +29,7 @@ import {
   pathKey,
 } from './memory.ts';
 import type { Server, Socket } from './net.ts';
+import type { ClientKey } from './onion.ts';
 import {
   type Exposure,
   nativeSession,
@@ -94,6 +95,16 @@ export interface TestSessionOptions {
   lookups?: Readonly<Record<string, readonly string[]>>;
   /** How the connection to the Tor network goes. Default: at once, and it succeeds. */
   bootstrap?: BootstrapOptions;
+  /**
+   * Addresses for names, as a session's `hosts` gives them: the address
+   * book, which comes before `lookups`, as `setHost()` does. Default: none.
+   */
+  hosts?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Keys for onion services that require client authorization, as a
+   * session's `clientKeys` gives them, one for each service. Default: none.
+   */
+  clientKeys?: readonly ClientKey[];
 }
 
 let warned = false;
@@ -156,12 +167,16 @@ export class TestSession extends Session implements SessionInterface {
     if (typeof options !== 'object' || (options as unknown) === null) {
       throw invalidArgType('options', 'of type object', options);
     }
-    const { name, strict, refuse, routes, lookups, bootstrap } = options;
+    const { name, strict, refuse, routes, lookups, bootstrap, hosts, clientKeys } = options;
+    // The session checks these as it checks its own, and gives them to the
+    // memory as it gives them to the addon.
     super({
       name: name ?? 'test',
       persist: false,
       ...(strict === undefined ? {} : { strict }),
       ...(refuse === undefined ? {} : { refuse }),
+      ...(hosts === undefined ? {} : { hosts }),
+      ...(clientKeys === undefined ? {} : { clientKeys }),
     });
     const memory = new MemorySession();
     this.#memory = memory;

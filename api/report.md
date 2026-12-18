@@ -2454,6 +2454,7 @@ export {};
 import type { Server as NodeServer } from "node:net";
 import { type Fault } from "./memory.ts";
 import type { Server, Socket } from "./net.ts";
+import type { ClientKey } from "./onion.ts";
 import { type Exposure, Session, type SessionEventMap, type SessionInterface } from "./session.ts";
 export type { Fault };
 export type RouteHandler = ((socket: Socket) => void) | NodeServer | Server;
@@ -2468,6 +2469,8 @@ export interface TestSessionOptions {
     routes?: Readonly<Record<string, RouteHandler>>;
     lookups?: Readonly<Record<string, readonly string[]>>;
     bootstrap?: BootstrapOptions;
+    hosts?: Readonly<Record<string, readonly string[]>>;
+    clientKeys?: readonly ClientKey[];
 }
 export declare class TestSession extends Session implements SessionInterface {
     #private;

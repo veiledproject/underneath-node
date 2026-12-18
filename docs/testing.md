@@ -124,7 +124,9 @@ session has joined the Tor network, without its private addresses, and
 a connection by the name goes through Tor by name, to the route of the
 name or of one of its addresses. `session.setHost()` comes first, as the
 address book does, and `deleteHost()` leaves the entries of `lookups`.
-`localhost` needs no entry.
+`localhost` needs no entry. The `hosts` option fills the address book as
+a session's does, so code that builds its session with `hosts` takes a
+test session built the same way.
 
 ```ts
 import assert from 'node:assert/strict';
@@ -221,7 +223,8 @@ key, as a later run of a real session would.
 `'listening'` fires as it would once the address is published, and the
 session emits `'reachable'`. `clientAddresses: 'circuit'` gives each
 client a circuit address in `100::/64`, and client authorization admits
-and refuses clients as it does through Tor.
+and refuses clients as it does through Tor: the session's `clientKeys`
+option, `addClientKey()` and a scope's `clientKey` give the keys.
 
 ```ts
 import assert from 'node:assert/strict';
