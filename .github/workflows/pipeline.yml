@@ -59,6 +59,9 @@ jobs:
           cargo clippy --release --locked -- --deny warnings
           cargo deny check
           cargo test --locked
+        env:
+          # A warning fails the tests' build too, as it fails clippy.
+          RUSTFLAGS: --deny warnings
       # Every Rust file written for the addon, its build script included;
       # the word in a comment is not code. What napi-rs's macros generate is
       # not in these files.
