@@ -9,8 +9,6 @@ import type { Http2ServerRequest, Http2ServerResponse, ServerHttp2Session } from
 import type { AddressInfo } from 'node:net';
 import { type Duplex, PassThrough, Writable } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
 
 import { FormData as UndiciFormData, interceptors } from 'undici';
 
@@ -708,38 +706,24 @@ describe('Dispatcher, edge cases', () => {
       },
     );
 
-    it(
-      'lets a connection waiting for the session to join be collected once closed',
-      { timeout: 20_000 },
-      async () => {
-        setFlagsFromString('--expose-gc');
-        const gc = runInNewContext('gc') as () => void;
-        const dispatcher = make();
-        // Each in a function of its own, so that no frame of the test
-        // holds the socket.
-        const upgraded = async (): Promise<WeakRef<object>> => {
-          const { socket } = await dispatcher.upgrade({
-            origin: plain(),
-            path: '/upgrade',
-            protocol: 'echo',
-          });
-          socket.destroy();
-          await once(socket, 'close');
-          return new WeakRef(socket);
-        };
-        const refs: WeakRef<object>[] = [];
-        for (let i = 0; i < 3; i += 1) {
-          refs.push(await upgraded());
-        }
-        await dispatcher.close();
-        // A closed socket is released once its handle's last callbacks have
-        // run, which a slow machine, or one under QEMU, takes a while to do.
-        for (let i = 0; i < 150 && refs.some((ref) => ref.deref() !== undefined); i += 1) {
-          await sleep(20);
-          gc();
-        }
-        assert.equal(refs.filter((ref) => ref.deref() !== undefined).length, 0);
-      },
-    );
+    it('forgets a connection waiting for the session to join once it closes', async () => {
+      // A loopback connection of a session that has not joined the Tor
+      // network waits for it to join to start its deadline; the wait is one
+      // listener of the session, which goes with the last connection.
+      assert.equal(session.started, false);
+      const before = session.listenerCount('ready');
+      const dispatcher = make();
+      for (let i = 0; i < 3; i += 1) {
+        const { socket } = await dispatcher.upgrade({
+          origin: plain(),
+          path: '/upgrade',
+          protocol: 'echo',
+        });
+        socket.destroy();
+        await once(socket, 'close');
+      }
+      await dispatcher.close();
+      assert.equal(session.listenerCount('ready'), before);
+    });
   });
 });
