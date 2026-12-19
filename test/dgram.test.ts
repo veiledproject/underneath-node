@@ -4,7 +4,7 @@
 // well. Ports differ from run to run, so they are compared as `PORT`.
 
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import nodeDgram from 'node:dgram';
 import { getEventListeners, once } from 'node:events';
 import { describe, it } from 'node:test';
@@ -89,41 +89,94 @@ interface ChildRun {
 }
 
 /**
+ * Returns the JavaScript stack of `child`, which runs with
+ * `--inspect-port=0`: `SIGUSR1` opens its inspector, and a pause through
+ * it stops even JavaScript that never yields, where a diagnostic report
+ * would wait for the event loop.
+ */
+async function stackOf(child: ChildProcess, stderr: () => string): Promise<string> {
+  child.kill('SIGUSR1');
+  let url: string | undefined;
+  for (let waited = 0; url === undefined && waited < 5_000; waited += 50) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    url = /ws:\/\/\S+/.exec(stderr())?.[0];
+  }
+  if (url === undefined) {
+    return 'no inspector';
+  }
+  const socket = new WebSocket(url);
+  try {
+    return await new Promise<string>((resolve) => {
+      const timer = setTimeout(() => {
+        resolve('no pause');
+      }, 5_000);
+      socket.addEventListener('error', () => {
+        resolve('no inspector connection');
+      });
+      socket.addEventListener('open', () => {
+        socket.send(JSON.stringify({ id: 1, method: 'Debugger.enable' }));
+        socket.send(JSON.stringify({ id: 2, method: 'Debugger.pause' }));
+      });
+      socket.addEventListener('message', (event: { data: unknown }) => {
+        const message = JSON.parse(String(event.data)) as {
+          method?: string;
+          params?: {
+            callFrames: { functionName: string; url: string; location: { lineNumber: number } }[];
+          };
+        };
+        if (message.method === 'Debugger.paused' && message.params !== undefined) {
+          clearTimeout(timer);
+          resolve(
+            message.params.callFrames
+              .slice(0, 40)
+              .map(
+                (frame) =>
+                  `${frame.functionName || '<anonymous>'} ${frame.url}:${String(frame.location.lineNumber + 1)}`,
+              )
+              .join('\n'),
+          );
+        }
+      });
+    });
+  } finally {
+    socket.close();
+  }
+}
+
+/**
  * Runs Node.js with `args`, which writes `bound@` to stderr once its
  * socket is bound, and kills it if it has not ended ten seconds after
- * that, or a minute after it started. The start has a limit of its own
- * because the child imports the TypeScript sources, which a slow runner
- * has taken more than ten seconds to load; the property the test checks
- * starts at the bind. A child that does not end is sampled on macOS
- * before it is killed, so a failure shows where it was. The child runs
- * without `NODE_V8_COVERAGE`, which the parent's coverage sets and which
- * only slows its start.
+ * that, or twenty seconds after it started, well within the file's own
+ * limit. A child that does not end gives its JavaScript stack first, and
+ * is sampled on macOS. The child runs without `NODE_V8_COVERAGE`, which
+ * the parent's coverage sets and which only slows its start.
  */
 async function runChild(args: string[]): Promise<ChildRun> {
   const env = { ...process.env };
   delete env['NODE_V8_COVERAGE'];
-  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
+  const child = spawn(process.execPath, ['--inspect-port=0', ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env,
+  });
   let stdout = '';
   let stderr = '';
   let sampled = '';
-  const stop = (): void => {
+  const stop = async (): Promise<void> => {
+    sampled += `\nJavaScript:\n${await stackOf(child, () => stderr)}`;
     if (process.platform === 'darwin' && child.pid !== undefined) {
       const sample = spawnSync('/usr/bin/sample', [String(child.pid), '1', '-mayDie'], {
         encoding: 'utf8',
         timeout: 15_000,
       });
       // The functions most often at the top of the stack say where the
-      // time goes; the call graph's first lines say how it got there.
+      // time goes.
       const text = sample.stdout + sample.stderr;
-      const graph = text.indexOf('Call graph:');
       const top = text.indexOf('Sort by top of stack');
-      sampled =
-        `\n${text.slice(Math.max(graph, 0)).split('\n').slice(0, 30).join('\n')}` +
-        `\n${top < 0 ? '' : text.slice(top).split('\n').slice(0, 40).join('\n')}`;
+      sampled += `\n${top < 0 ? '' : text.slice(top).split('\n').slice(0, 30).join('\n')}`;
     }
     child.kill('SIGKILL');
   };
-  let timer = setTimeout(stop, 60_000);
+  let timer = setTimeout(() => void stop(), 20_000);
   let bound = false;
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
@@ -131,7 +184,7 @@ async function runChild(args: string[]): Promise<ChildRun> {
     if (!bound && stderr.includes('bound@')) {
       bound = true;
       clearTimeout(timer);
-      timer = setTimeout(stop, 10_000);
+      timer = setTimeout(() => void stop(), 10_000);
     }
   });
   const [status, signal] = (await once(child, 'close')) as [number | null, string | null];
@@ -835,8 +888,7 @@ describe('underneath/dgram', () => {
     'keeps the process running while bound, unless unreferenced',
     {
       skip: locked || (process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1' && 'no child processes'),
-      // Four children of at most seventy seconds each.
-      timeout: 300_000,
+      timeout: 55_000,
     },
     async () => {
       const dgramPath = new URL('../src/dgram.ts', import.meta.url).href;
