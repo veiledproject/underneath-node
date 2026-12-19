@@ -4,7 +4,7 @@
 // well. Ports differ from run to run, so they are compared as `PORT`.
 
 import assert from 'node:assert/strict';
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import nodeDgram from 'node:dgram';
 import { getEventListeners, once } from 'node:events';
 import { describe, it } from 'node:test';
@@ -146,8 +146,9 @@ async function stackOf(child: ChildProcess, stderr: () => string): Promise<strin
 /**
  * Runs Node.js with `args`, which writes `bound@` to stderr once its
  * socket is bound, and kills it if it has not ended ten seconds after
- * that, or twenty seconds after it started, well within the file's own
- * limit. A child that does not end gives its JavaScript stack first, and
+ * that, or twenty seconds after it started. The test runs its children
+ * at once, so the limits and what follows them fit within the file's own
+ * sixty seconds. A child that does not end gives its JavaScript stack first, and
  * is sampled on macOS. The child runs without `NODE_V8_COVERAGE`, which
  * the parent's coverage sets and which only slows its start.
  */
@@ -164,13 +165,17 @@ async function runChild(args: string[]): Promise<ChildRun> {
   const stop = async (): Promise<void> => {
     sampled += `\nJavaScript:\n${await stackOf(child, () => stderr)}`;
     if (process.platform === 'darwin' && child.pid !== undefined) {
-      const sample = spawnSync('/usr/bin/sample', [String(child.pid), '1', '-mayDie'], {
-        encoding: 'utf8',
-        timeout: 15_000,
+      // Asynchronously, so the other children's limits still fire. The
+      // functions most often at the top of the stack say where the time
+      // goes.
+      const sample = spawn('/usr/bin/sample', [String(child.pid), '1', '-mayDie'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 10_000,
       });
-      // The functions most often at the top of the stack say where the
-      // time goes.
-      const text = sample.stdout + sample.stderr;
+      let text = '';
+      sample.stdout.setEncoding('utf8').on('data', (chunk: string) => (text += chunk));
+      sample.stderr.setEncoding('utf8').on('data', (chunk: string) => (text += chunk));
+      await once(sample, 'close');
       const top = text.indexOf('Sort by top of stack');
       sampled += `\n${top < 0 ? '' : text.slice(top).split('\n').slice(0, 30).join('\n')}`;
     }
@@ -894,8 +899,8 @@ describe('underneath/dgram', () => {
       const dgramPath = new URL('../src/dgram.ts', import.meta.url).href;
       const indexPath = new URL('../src/index.ts', import.meta.url).href;
       const testingPath = new URL('../src/testing.ts', import.meta.url).href;
-      for (const kind of ['real', 'test']) {
-        for (const referenced of [true, false]) {
+      const cases = ['real', 'test'].flatMap((kind) =>
+        [true, false].map((referenced) => {
           // Each stage is written to stderr at once, which survives the
           // child being killed, so a child that does not end says how far
           // it came. The package is imported after the first stage.
@@ -928,25 +933,35 @@ describe('underneath/dgram', () => {
             }, 300).unref();
           });
         `;
-          const child = await runChild([
+          return { kind, referenced, script };
+        }),
+      );
+      // At once, so one limit covers them all.
+      const children = await Promise.all(
+        cases.map(({ script }) =>
+          runChild([
             ...process.execArgv.filter((flag) => !flag.startsWith('--test')),
             '--input-type=module',
             '-e',
             script,
-          ]);
-          assert.equal(
-            child.status,
-            0,
-            `${kind}, referenced: ${String(referenced)}: status ${String(child.status)}, ` +
-              `signal ${String(child.signal)}, stdout ${JSON.stringify(child.stdout)}, ` +
-              `stderr ${JSON.stringify(child.stderr)}${child.sampled}`,
-          );
-          assert.equal(
-            child.stdout.trim(),
-            referenced ? 'alive' : '',
-            `${kind}, referenced: ${String(referenced)}`,
-          );
-        }
+          ]),
+        ),
+      );
+      for (const [index, { kind, referenced }] of cases.entries()) {
+        const child = children[index];
+        assert.ok(child !== undefined);
+        assert.equal(
+          child.status,
+          0,
+          `${kind}, referenced: ${String(referenced)}: status ${String(child.status)}, ` +
+            `signal ${String(child.signal)}, stdout ${JSON.stringify(child.stdout)}, ` +
+            `stderr ${JSON.stringify(child.stderr)}${child.sampled}`,
+        );
+        assert.equal(
+          child.stdout.trim(),
+          referenced ? 'alive' : '',
+          `${kind}, referenced: ${String(referenced)}`,
+        );
       }
     },
   );
