@@ -89,19 +89,24 @@ interface ChildRun {
 }
 
 /**
- * Runs Node.js with `args` for at most ten seconds, which four children
- * must fit in with the rest of the file's time. A child that does not end
- * is sampled on macOS before it is killed, so a failure shows where it
- * was.
+ * Runs Node.js with `args`, which writes `bound@` to stderr once its
+ * socket is bound, and kills it if it has not ended ten seconds after
+ * that, or a minute after it started. The start has a limit of its own
+ * because the child imports the TypeScript sources, which a slow runner
+ * has taken more than ten seconds to load; the property the test checks
+ * starts at the bind. A child that does not end is sampled on macOS
+ * before it is killed, so a failure shows where it was. The child runs
+ * without `NODE_V8_COVERAGE`, which the parent's coverage sets and which
+ * only slows its start.
  */
 async function runChild(args: string[]): Promise<ChildRun> {
-  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const env = { ...process.env };
+  delete env['NODE_V8_COVERAGE'];
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
   let stdout = '';
   let stderr = '';
-  child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
-  child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
   let sampled = '';
-  const timer = setTimeout(() => {
+  const stop = (): void => {
     if (process.platform === 'darwin' && child.pid !== undefined) {
       const sample = spawnSync('/usr/bin/sample', [String(child.pid), '1', '-mayDie'], {
         encoding: 'utf8',
@@ -117,7 +122,18 @@ async function runChild(args: string[]): Promise<ChildRun> {
         `\n${top < 0 ? '' : text.slice(top).split('\n').slice(0, 40).join('\n')}`;
     }
     child.kill('SIGKILL');
-  }, 10_000);
+  };
+  let timer = setTimeout(stop, 60_000);
+  let bound = false;
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+    stderr += chunk;
+    if (!bound && stderr.includes('bound@')) {
+      bound = true;
+      clearTimeout(timer);
+      timer = setTimeout(stop, 10_000);
+    }
+  });
   const [status, signal] = (await once(child, 'close')) as [number | null, string | null];
   clearTimeout(timer);
   return { status, signal, stdout, stderr, sampled };
@@ -819,7 +835,8 @@ describe('underneath/dgram', () => {
     'keeps the process running while bound, unless unreferenced',
     {
       skip: locked || (process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1' && 'no child processes'),
-      timeout: 55_000,
+      // Four children of at most seventy seconds each.
+      timeout: 300_000,
     },
     async () => {
       const dgramPath = new URL('../src/dgram.ts', import.meta.url).href;
