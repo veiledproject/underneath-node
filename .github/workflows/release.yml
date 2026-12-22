@@ -301,8 +301,8 @@ jobs:
             --notes-file notes.md "underneath-node-api-docs-$TAG.tar.gz"
 
   # npm serves the release: every package at this version, installed from
-  # the registry as a user installs it, loads its addon. npm can take many
-  # minutes to serve a new package, so the check waits up to half an hour.
+  # the registry as a user installs it, loads its addon. npm can take
+  # half an hour to serve a new version, so the check waits up to 90 minutes.
   installed:
     name: Installs from npm (${{ matrix.runner }})
     needs: publish
@@ -313,7 +313,7 @@ jobs:
       matrix:
         runner: [ubuntu-26.04, ubuntu-26.04-arm, macos-26, windows-2025]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 105
     permissions:
       contents: read # to check out the image of musl
     steps:
@@ -329,7 +329,7 @@ jobs:
         shell: bash
         run: |
           version="${TAG#v}"
-          for attempt in $(seq 1 60); do
+          for attempt in $(seq 1 180); do
             missing=0
             names=$(npm view "underneath@$version" optionalDependencies --json 2>/dev/null |
               node -e 'console.log(Object.keys(JSON.parse(require("fs").readFileSync(0, "utf8") || "{}")).join(" "))') || names=
@@ -346,7 +346,7 @@ jobs:
             echo "npm does not serve every package of $version yet (attempt $attempt)"
             sleep 30
           done
-          echo "npm did not serve every package of $version within half an hour" >&2
+          echo "npm did not serve every package of $version within 90 minutes" >&2
           exit 1
       # Installs from the registry on purpose, as a user would, which is the
       # point of the check.
@@ -394,7 +394,7 @@ jobs:
       ${{ github.event_name == 'push' && !cancelled()
       && needs.github-release.result == 'success' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 105
     # Only release tags may use the environment. It holds the private key
     # of the organisation's app, and nothing else; the app's client ID is a
     # variable of it.
@@ -408,7 +408,7 @@ jobs:
       - name: Wait until npm serves the release as the latest
         run: |
           version="${TAG#v}"
-          for attempt in $(seq 1 60); do
+          for attempt in $(seq 1 180); do
             latest=$(curl --silent --fail --max-time 20 https://registry.npmjs.org/underneath/latest |
               jq --raw-output .version) || latest=
             if [ "$latest" = "$version" ]; then
@@ -418,7 +418,7 @@ jobs:
             echo "npm serves ${latest:-no version} as the latest (attempt $attempt)"
             sleep 30
           done
-          echo "npm did not serve $version as the latest within half an hour" >&2
+          echo "npm did not serve $version as the latest within 90 minutes" >&2
           exit 1
       # A token that lasts an hour, for the site's repository and its
       # workflows alone, revoked when the job ends.
