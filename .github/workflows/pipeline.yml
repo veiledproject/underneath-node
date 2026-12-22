@@ -97,7 +97,7 @@ jobs:
           - {
               platform: darwin-arm64,
               target: aarch64-apple-darwin,
-              runner: macos-26,
+              runner: macos-15,
               build: native,
               test: here,
             }
