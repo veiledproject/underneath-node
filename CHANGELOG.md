@@ -7,7 +7,12 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
-## [Unreleased]
+## [0.2.1] - 2026-12-22
+
+Built on Underneath 0.2.1.
+
+Documentation comes with the package. Its code and interface are those of
+0.2.0.
 
 ### Added
 
@@ -210,5 +215,6 @@ The first release.
   included, with nothing to compile.
 - Node.js 22.19 or later on the 22 line, or 24 or later; the lock needs Node.js 25 or later.
 
+[0.2.1]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.1
 [0.2.0]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.0
 [0.1.0]: https://github.com/veiledproject/underneath-node/releases/tag/v0.1.0

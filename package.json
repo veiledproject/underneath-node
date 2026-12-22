@@ -1,6 +1,6 @@
 {
   "name": "underneath",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Networking for Node.js in which every connection is anonymous by default: net, tls, http, dns and fetch as Node.js has them, with the Tor client built in and nothing else to install.",
   "keywords": [
     "tor",
