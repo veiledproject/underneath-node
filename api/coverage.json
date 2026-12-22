@@ -951,6 +951,10 @@
       "omitted": "a server through node:net sets no TTL, and a listener on an onion address has none.",
       "digest": "b32a9f57206868e8"
     },
+    "net::TcpListener::take_error": {
+      "omitted": "Node.js reports a socket's error as its 'error' event.",
+      "digest": "ebdf373be7717a3c"
+    },
     "net::TcpListener::ttl": {
       "omitted": "a server through node:net sets no TTL, and a listener on an onion address has none.",
       "digest": "8aa7f1a199fba1fd"
@@ -1359,6 +1363,10 @@
       "omitted": "node:net sets no socket up before it connects or listens.",
       "digest": "98e69285664e4a72"
     },
+    "net::UnixSocket::set_permissions": {
+      "omitted": "node:net sets no socket up before it connects or listens.",
+      "digest": "d1ca384c6d908454"
+    },
     "net::UnixStream": {
       "offered": "net.Socket connected to a path",
       "digest": "16f175e964c45d7d"
@@ -1733,7 +1741,7 @@
     },
     "net::unix::pipe::Sender": {
       "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",
-      "digest": "8e7322bcf8f8a9a7"
+      "digest": "8e68f0bcf8f0002c"
     },
     "net::unix::pipe::Sender::from_file": {
       "omitted": "Unix pipes and FIFOs are files, not sockets: node:net has no counterpart, and Node.js code opens them with node:fs.",

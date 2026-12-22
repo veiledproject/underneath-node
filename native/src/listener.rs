@@ -465,10 +465,10 @@ impl NativeListener {
     /// network, or what failed; at once for any other listener, and
     /// nothing once the listener closes.
     ///
-    /// A failure to publish is not the end, since the Tor client keeps
-    /// trying: the core reports it at once each time it is asked, so this
-    /// waits a moment between asking. The sink follows the listener's
-    /// `ref` and `unref`.
+    /// A failure is final: the core tries a failed upload again by itself,
+    /// and reports `NotPublished` only for an address the Tor client has
+    /// given up, which stays so until it is listened on anew. The sink
+    /// follows the listener's `ref` and `unref`.
     #[napi]
     pub fn reachable(&self, sink: ReachedSink) {
         let sink = Arc::new(Mutex::new(sink));
@@ -500,23 +500,9 @@ impl NativeListener {
             let Listening::Tcp(listener) = listening.as_ref() else {
                 return;
             };
-            let outcome = loop {
-                let attempt = tokio::select! {
-                    attempt = listener.reachable() => attempt,
-                    () = closed.as_mut() => return,
-                };
-                match attempt {
-                    Err(error)
-                        if underneath::Error::of(&error).map(underneath::Error::kind)
-                            == Some(underneath::ErrorKind::NotPublished) =>
-                    {
-                        tokio::select! {
-                            () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
-                            () = closed.as_mut() => return,
-                        }
-                    }
-                    attempt => break attempt.map_err(|e| failure(&e)),
-                }
+            let outcome = tokio::select! {
+                outcome = listener.reachable() => outcome.map_err(|e| failure(&e)),
+                () = closed.as_mut() => return,
             };
             // The listener held `listening` only while it waited.
             drop(listening);

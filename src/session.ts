@@ -286,7 +286,11 @@ export interface SessionEventMap {
       address: string;
     },
   ];
-  /** An onion address the session listens on could not be published. */
+  /**
+   * An onion address the session listens on cannot be reached. Before its
+   * first `'reachable'`, the session has given it up, until it is listened
+   * on anew; after it, the session usually keeps trying.
+   */
   unreachable: [
     event: {
       /** The onion address. */

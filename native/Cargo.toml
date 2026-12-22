@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 napi = { version = "3.17", default-features = false, features = ["napi9", "async"] }
 napi-derive = "3"
 tokio = { version = "1", features = ["io-util", "macros", "sync", "time"] }
-underneath = { version = "=0.2.1", default-features = false, features = ["static-sqlite"] }
+underneath = { version = "=0.2.2", default-features = false, features = ["static-sqlite"] }
 # Clears an onion key's secret from the buffers it passes through. The core
 # already depends on it.
 zeroize = { version = "1.9", default-features = false }

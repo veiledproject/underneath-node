@@ -34,12 +34,21 @@ server.on('error', (error) => {
 });
 
 // Making the address reachable takes from seconds to a minute or more,
-// longer on the first run while the session joins the Tor network. If an
-// attempt fails, the session says so and keeps trying.
+// longer on the first run while the session joins the Tor network. An
+// address that is unreachable before it was ever reachable has been given
+// up; later, the session keeps trying.
+let published = false;
 session.on('unreachable', ({ address }) => {
-  console.error(`${address} could not be published yet; still trying`);
+  if (published) {
+    console.error(`${address} cannot be reached for now; still trying`);
+  } else {
+    console.error(`${address} could not be published`);
+    process.exitCode = 1;
+    server.close(() => void session.close());
+  }
 });
 session.on('reachable', () => {
+  published = true;
   console.log(`reachable: node examples/onion-client.ts ${key.address}:${String(PORT)}`);
 });
 

@@ -20,7 +20,7 @@ import {
   useForDefaults,
 } from '../src/index.ts';
 import { connect, createServer, type Server, type Socket } from '../src/net.ts';
-import { openWith } from '../src/session.ts';
+import { nativeSession, openWith } from '../src/session.ts';
 import testing, { TestSession } from '../src/testing.ts';
 import type { NativeEvent, NativeSession } from '../src/binding.ts';
 import { selfSigned } from './certificate.ts';
@@ -573,6 +573,50 @@ describe('a test session', () => {
     const late = connect({ host: 'held.example.com', port: 80, session });
     const [error] = (await once(late, 'error')) as [NodeJS.ErrnoException];
     assert.equal(error.code, 'ERR_UNDERNEATH_CLOSED');
+  });
+
+  it('fails a server whose onion address is given up, which can then listen again', async () => {
+    const key = onion.generateKey();
+    await using session = new TestSession();
+    // The core reports an address given up from `reachable`, and goes on
+    // doing so until nothing listens on it: here, the first listener's.
+    const native = nativeSession(session);
+    const listenOnion = native.listenOnion.bind(native);
+    let listeners = 0;
+    let closed = false;
+    native.listenOnion = async (...args) => {
+      const listener = await listenOnion(...args);
+      listeners += 1;
+      if (listeners === 1) {
+        const close = listener.close.bind(listener);
+        listener.reachable = (sink) => {
+          const error = new Error('ERR_UNDERNEATH_NOT_PUBLISHED\u001fgiven up');
+          setImmediate(() => {
+            sink(error, undefined);
+          });
+        };
+        listener.close = async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          await close();
+          closed = true;
+        };
+      }
+      return listener;
+    };
+    const server = createServer({ session }, (socket) => socket.resume().end('again'));
+    server.on('listening', () => {
+      assert.equal(listeners, 2);
+    });
+    server.listen({ port: 80, onion: { key } });
+    const [error] = (await once(server, 'error')) as [NodeJS.ErrnoException];
+    assert.equal(error.code, 'ERR_UNDERNEATH_NOT_PUBLISHED');
+    assert.equal(closed, true);
+    assert.equal(server.listening, false);
+    server.listen({ port: 80, onion: { key } });
+    await once(server, 'listening');
+    assert.equal(await readAll(connect({ host: key.address, port: 80, session })), 'again');
+    server.close();
+    await once(server, 'close');
   });
 
   it('takes hosts and clientKeys as a session does', async () => {

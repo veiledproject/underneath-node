@@ -79,7 +79,7 @@ arguments.
 | `'connectFailed'`  | `{ to, from? }`           | A direct connection the gate admitted failed.                                                                                                      |
 | `'dropped'`        | `{ from }`                | Something from a public address reached a listener, and was dropped.                                                                               |
 | `'reachable'`      | `{ address }`             | An onion address the session listens on is published.                                                                                              |
-| `'unreachable'`    | `{ address }`             | An onion address the session listens on could not be published.                                                                                    |
+| `'unreachable'`    | `{ address }`             | An onion address the session listens on cannot be reached.                                                                                         |
 | `'stateDiscarded'` |                           | What the session kept from its last run could not be used.                                                                                         |
 | `'stateNotKept'`   |                           | The session was asked to keep its state, but cannot this run.                                                                                      |
 | `'outdated'`       | `{ lacking }`             | The Tor network recommends a newer release of the package.                                                                                         |

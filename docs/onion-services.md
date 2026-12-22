@@ -125,9 +125,20 @@ server.listen({ port: 80, onion: { key } }, () => {
 - `'listening'` fires once the address is published on the Tor network,
   which takes from seconds to several minutes. Hand the address out
   then. The session emits `'reachable'` with the address at the same time.
-- If an attempt to publish the address fails, the session emits
-  `'unreachable'` and the Tor client keeps trying; the server goes on
-  waiting, and fires `'listening'` once the address is published.
+- A failed upload is tried again while the server waits. If the Tor client
+  gives the address up instead, the session emits `'unreachable'`, and
+  the server emits `'error'` with `ERR_UNDERNEATH_NOT_PUBLISHED` and is
+  closed. To try again, close every other server on the address, then call
+  `listen()` again.
+- After `'listening'`, the session emits `'unreachable'` when clients can
+  probably no longer reach the address, and `'reachable'` when they can
+  again. The server goes on listening, and the session usually keeps
+  trying. If the address stays unreachable while the session is online,
+  close every server on it and listen again.
+- A server that listens with `publish: false` and publishes later with
+  `setPublished(true)` learns the outcome from those two events alone. An
+  `'unreachable'` before the first `'reachable'` means that the address
+  was given up.
 - Several servers can listen on one key, each on a port of its own. The
   clients, the defences and the publication belong to the address, not to
   a port: a server on another port of an address already running must

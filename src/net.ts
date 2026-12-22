@@ -883,7 +883,8 @@ export interface ListenOptions {
   /**
    * Listens on an onion address, with its key. `'listening'` fires once the
    * address is published on the Tor network, which takes from seconds to
-   * several minutes.
+   * several minutes. If the Tor client gives the address up, the server
+   * emits `'error'` with `ERR_UNDERNEATH_NOT_PUBLISHED` and is closed.
    */
   onion?: {
     /** The key of the onion address, from `onion.generateKey()` or `onion.readKey()`. */
@@ -1182,12 +1183,25 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
       if (!current()) {
         return;
       }
-      this.#binding = false;
-      void this.#native?.close();
-      this.#native = undefined;
-      this.#stopWatching?.();
-      this.#stopWatching = undefined;
-      this.emit('error', listenFailure(failure, context));
+      const report = (): void => {
+        // Closed meanwhile: `close()` has said all there is to say.
+        if (!current()) {
+          return;
+        }
+        this.#binding = false;
+        this.#native = undefined;
+        this.#stopWatching?.();
+        this.#stopWatching = undefined;
+        this.emit('error', listenFailure(failure, context));
+      };
+      if (this.#native === undefined) {
+        report();
+      } else {
+        // An onion address that was given up stays so while anything
+        // listens on it: what listened is closed before the error is told,
+        // so that a handler that listens again starts the address anew.
+        this.#native.close().then(report, report);
+      }
     };
     this.#bound = binding;
     binding.then((native) => {
@@ -1228,10 +1242,9 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
           }
         });
       };
-      // The listener waits on through each failure to publish, which the
-      // session reports as `'unreachable'`, until the address is published
-      // or the listener closes. The wait follows the server's `ref()` and
-      // `unref()`, set just after it starts.
+      // The listener waits until the address is published, it is given up,
+      // which fails the server, or the listener closes. The wait follows
+      // the server's `ref()` and `unref()`, set just after it starts.
       if (options.onion?.publish !== false) {
         native.reachable((failure) => {
           if (failure === null) {

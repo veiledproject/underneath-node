@@ -7,6 +7,18 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.2] - Unreleased
+
+Built on Underneath 0.2.2.
+
+### Fixed
+
+- A server on an onion address that the Tor client gives up emits
+  `'error'` with `ERR_UNDERNEATH_NOT_PUBLISHED` and is closed. It waited
+  forever, with neither `'listening'` nor `'error'`. The guide says how to
+  try again, and what `'unreachable'` means before and after the address
+  is first published.
+
 ## [0.2.1] - 2026-12-22
 
 Built on Underneath 0.2.1.
@@ -215,6 +227,7 @@ The first release.
   included, with nothing to compile.
 - Node.js 22.19 or later on the 22 line, or 24 or later; the lock needs Node.js 25 or later.
 
+[0.2.2]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.2
 [0.2.1]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.1
 [0.2.0]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.0
 [0.1.0]: https://github.com/veiledproject/underneath-node/releases/tag/v0.1.0
