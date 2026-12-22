@@ -12,9 +12,9 @@ import { request as undiciRequest, stream as undiciStream } from 'undici';
 import { WebSocketServer } from 'ws';
 
 import { restoreDefaults, useForDefaults, watch } from '../src/defaults.ts';
-import { createServer as createHttpServer } from '../src/http.ts';
+import { Agent as HttpAgent, createServer as createHttpServer } from '../src/http.ts';
 import http2 from '../src/http2.ts';
-import https from '../src/https.ts';
+import https, { Agent as HttpsAgent } from '../src/https.ts';
 import {
   BodyReadable,
   Dispatcher,
@@ -227,12 +227,35 @@ describe('Dispatcher', () => {
 
   async function echo(dispatcher: Dispatcher, origin: string): Promise<Echo> {
     const { body } = await dispatcher.request({ origin, path: '/echo', method: 'GET' });
-    const answer = (await body.json()) as Echo;
-    // Node's HTTP client hands a kept connection back in the turn after its
-    // response ended; a request sent sooner opens another. The tests that
-    // count connections let that turn pass.
-    await new Promise((resolve) => setImmediate(resolve));
-    return answer;
+    return (await body.json()) as Echo;
+  }
+
+  /**
+   * Asks as `echo` does, and waits until the connection is back in its
+   * agent's pool. Node's HTTP client hands a kept connection back only once
+   * the response has ended and the request's own write has completed, in
+   * either order, and a request sent sooner opens another connection.
+   */
+  async function echoAndKeep(dispatcher: Dispatcher, origin: string): Promise<Echo> {
+    const agents = (origin.startsWith('https:') ? HttpsAgent : HttpAgent).prototype;
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the agent as `this` below
+    const emit = agents.emit;
+    const kept = new Promise<void>((resolve) => {
+      agents.emit = function (this: HttpAgent, event, ...args) {
+        const heard = emit.call(this, event, ...args);
+        if (event === 'free') {
+          resolve();
+        }
+        return heard;
+      };
+    });
+    try {
+      const answer = await echo(dispatcher, origin);
+      await kept;
+      return answer;
+    } finally {
+      agents.emit = emit;
+    }
   }
 
   describe('the protocol', () => {
@@ -264,7 +287,7 @@ describe('Dispatcher', () => {
         // that a failure says which side counted another connection.
         const opened: string[] = [];
         dispatcher.on('connect', (origin: URL) => opened.push(origin.origin));
-        assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
+        assert.equal((await echoAndKeep(dispatcher, tls())).httpVersion, '1.1');
         const afterFirst = opened.length;
         assert.equal((await echo(dispatcher, tls())).httpVersion, '1.1');
         assert.equal(
@@ -854,9 +877,9 @@ describe('Dispatcher', () => {
       async () => {
         const dispatcher = make({ maxRequestsPerClient: 2 });
         const before = plainConnections;
-        for (let i = 0; i < 3; i += 1) {
-          await echo(dispatcher, plain());
-        }
+        await echoAndKeep(dispatcher, plain());
+        await echo(dispatcher, plain());
+        await echo(dispatcher, plain());
         assert.equal(plainConnections - before, 2);
         await dispatcher.close();
       },
