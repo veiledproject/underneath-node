@@ -385,16 +385,16 @@ jobs:
   # live as soon as the site's deployment ends.
   site:
     name: Rebuild the site
-    # The page reads the latest version from npm as it builds, so it waits
-    # until npm serves the release to every platform, as the installs show:
-    # built at once, it read the version before.
-    needs: [github-release, installed]
+    # It does not wait for the installs from npm, which may have to wait
+    # for a machine of their platform: the site needs only that npm serves
+    # the release.
+    needs: github-release
     # Not in a rehearsal.
     if: >-
       ${{ github.event_name == 'push' && !cancelled()
-      && needs.github-release.result == 'success' && needs.installed.result == 'success' }}
+      && needs.github-release.result == 'success' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 45
     # Only release tags may use the environment. It holds the private key
     # of the organisation's app, and nothing else; the app's client ID is a
     # variable of it.
@@ -403,6 +403,23 @@ jobs:
     env:
       HAS_KEY: ${{ secrets.SITE_APP_PRIVATE_KEY != '' }}
     steps:
+      # The page reads the latest version from npm as it builds: built too
+      # early, it would show the version before.
+      - name: Wait until npm serves the release as the latest
+        run: |
+          version="${TAG#v}"
+          for attempt in $(seq 1 60); do
+            latest=$(curl --silent --fail --max-time 20 https://registry.npmjs.org/underneath/latest |
+              jq --raw-output .version) || latest=
+            if [ "$latest" = "$version" ]; then
+              echo "npm serves underneath $version as the latest"
+              exit 0
+            fi
+            echo "npm serves ${latest:-no version} as the latest (attempt $attempt)"
+            sleep 30
+          done
+          echo "npm did not serve $version as the latest within half an hour" >&2
+          exit 1
       # A token that lasts an hour, for the site's repository and its
       # workflows alone, revoked when the job ends.
       - name: A token for the site
