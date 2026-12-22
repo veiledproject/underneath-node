@@ -1,5 +1,5 @@
 // Doctests: every `@example` in the source, every TypeScript block in the
-// README and the guide, and every program in examples/ is typechecked
+// README, the guide and the skill, and every program in examples/ is typechecked
 // against the built package, then run against an in-memory world, so an example that no longer compiles or runs
 // fails the check, as a broken doctest does in Rust.
 //
@@ -107,9 +107,11 @@ function commentExamples(source: string, text: string): Example[] {
 const fromComments = filesIn(join(root, 'src'), '.ts').flatMap((file) =>
   commentExamples(sourceOf(file), readFileSync(file, 'utf8')),
 );
-const fromGuide = [join(root, 'README.md'), ...filesIn(join(root, 'docs'), '.md')].flatMap((file) =>
-  markdownExamples(sourceOf(file), readFileSync(file, 'utf8')),
-);
+const fromGuide = [
+  join(root, 'README.md'),
+  ...filesIn(join(root, 'docs'), '.md'),
+  ...filesIn(join(root, 'skills'), '.md'),
+].flatMap((file) => markdownExamples(sourceOf(file), readFileSync(file, 'utf8')));
 if (fromComments.length === 0 || fromGuide.length === 0) {
   throw new Error('no examples were found in the source or the guide');
 }

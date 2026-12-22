@@ -7,6 +7,16 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [Unreleased]
+
+### Added
+
+- A skill for coding agents, `skills/underneath/SKILL.md`, in the format
+  of agentskills.io and in the package: how to write and move code so
+  that every connection goes through the package.
+- The guide, `docs/`, and the example programs, `examples/`, are in the
+  package, so the documentation at hand matches the installed version.
+
 ## [0.2.0] - 2026-12-18
 
 Built on Underneath 0.2.1.

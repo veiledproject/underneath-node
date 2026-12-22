@@ -51,6 +51,7 @@ for that platform, and the others once, as `npm run check:static`:
 | `coverage`                    | `api/coverage.json` against the interface the core publishes, if it publishes one |
 | `test`                        | the tests, with coverage                                                          |
 | `doctest`                     | every example typechecked, and run in memory unless it is marked `no-run`         |
+| `skill`                       | the skill's form and links, and that npm packs it, the guide and the examples     |
 | `docs`                        | the API reference, which fails on an export without a doc comment                 |
 | `package:check`               | publint and "Are the types wrong", on the package as npm receives it              |
 | `unused`                      | Knip: unused files, exports and dependencies                                      |

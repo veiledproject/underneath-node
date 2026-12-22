@@ -237,6 +237,11 @@ says, then run one with `node examples/fetch.ts example.com`, on Node.js
   carries it too.
 - [CHANGELOG.md](https://github.com/veiledproject/underneath-node/blob/main/CHANGELOG.md)
   lists what each release changes.
+- **Using a coding agent?** Point it to the
+  [Underneath skill](https://github.com/veiledproject/underneath-node/blob/main/skills/underneath/SKILL.md):
+  what to know to write correct, leak-free code with this package.
+  [Getting started](https://github.com/veiledproject/underneath-node/blob/main/docs/getting-started.md#with-a-coding-agent)
+  says how to make an agent read it.
 
 ## Contributing
 

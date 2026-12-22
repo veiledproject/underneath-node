@@ -49,6 +49,12 @@ package's declarations, is at
 10. [Limitations](limitations.md): what is left out, and where the package
     differs from Node's own modules.
 
+**Using a coding agent?** Point it to the
+[Underneath skill](https://github.com/veiledproject/underneath-node/blob/main/skills/underneath/SKILL.md):
+what to know to write correct, leak-free code with this package.
+[Getting started](getting-started.md#with-a-coding-agent) says how to make an
+agent read it.
+
 Every example in the guide is typechecked as part of the package's
 checks, and run against an in-memory session, with no network, unless
 it needs what memory lacks, such as a folder of keys, the disk or a

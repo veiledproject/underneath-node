@@ -2,6 +2,11 @@
  * Underneath for Node.js: networking in which every connection is anonymous
  * by default.
  *
+ * **Using a coding agent?** Point it to the
+ * [Underneath skill](https://github.com/veiledproject/underneath-node/blob/main/skills/underneath/SKILL.md),
+ * in this package at `skills/underneath/SKILL.md`: what to know to write
+ * correct, leak-free code with this package.
+ *
  * @packageDocumentation
  * @module underneath
  */

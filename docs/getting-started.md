@@ -148,6 +148,20 @@ and an echo server on an onion address with a client for it, each the
 counterpart of an example of Underneath for Rust; and `hardened.ts`,
 which fetches a page with every level of protection.
 
+## With a coding agent
+
+The package holds a skill for coding agents, in the format of
+[agentskills.io](https://agentskills.io): what to know to write correct,
+leak-free code with it. An agent does not find it in `node_modules` by
+itself, and reaches for the global `fetch`, which connects directly. Link
+or copy `node_modules/underneath/skills/underneath` to where your agent
+reads skills, or add this line to the instructions it reads in your
+project:
+
+```text
+Before writing code that uses the network, read node_modules/underneath/skills/underneath/SKILL.md.
+```
+
 ## Next
 
 - [The three levels of protection](protection.md): what goes through Tor,
