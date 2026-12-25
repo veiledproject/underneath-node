@@ -8,12 +8,14 @@
 
 import type { NativeStream } from './binding.ts';
 import type { Socket } from './net.ts';
+import type { Session } from './session.ts';
 
 type Make = (
   native: NativeStream,
   onion: boolean,
   allowHalfOpen: boolean,
   highWaterMark?: number,
+  session?: Session,
 ) => Socket;
 
 let make: Make | undefined;
@@ -25,16 +27,18 @@ export function makeAcceptedWith(given: Make): void {
 
 /**
  * Returns the socket of a connection that a listener on `onion` or not
- * accepted, with the server's `highWaterMark` where it has one.
+ * accepted, with the server's `highWaterMark` where it has one, and its
+ * session if the listener is on an onion address.
  */
 export function accepted(
   native: NativeStream,
   onion: boolean,
   allowHalfOpen: boolean,
   highWaterMark?: number,
+  session?: Session,
 ): Socket {
   if (make === undefined) {
     throw new Error('underneath/net is not loaded');
   }
-  return make(native, onion, allowHalfOpen, highWaterMark);
+  return make(native, onion, allowHalfOpen, highWaterMark, session);
 }

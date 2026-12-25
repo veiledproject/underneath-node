@@ -329,13 +329,7 @@ impl NativeStream {
                             return;
                         }
                     }
-                    // A stream through Tor that its far end closed, rather
-                    // than reset, has ended, as a TCP connection whose
-                    // peer closed it has: Node.js code expects `'end'`.
-                    Err(error)
-                        if underneath::Error::of(&error).map(underneath::Error::kind)
-                            == Some(underneath::ErrorKind::Closed) =>
-                    {
+                    Err(error) if far_end_closed(&error) => {
                         sink.call(Ok(None), ThreadsafeFunctionCallMode::NonBlocking);
                         return;
                     }
@@ -487,6 +481,16 @@ impl NativeStream {
     }
 }
 
+/// Returns whether a failed read means that the far end closed the stream,
+/// which is its end, as a TCP connection's whose peer closed it: Node.js
+/// code expects `'end'`.
+///
+/// The core's `ErrorKind::Closed` does not say so: a stream whose circuit is
+/// gone has it too, and may have lost data, so it must fail.
+fn far_end_closed(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::UnexpectedEof
+}
+
 /// Drops the writing side if the stream is destroyed and no write or
 /// shutdown holds it.
 ///
@@ -516,6 +520,18 @@ impl Drop for NativeStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_close_by_the_far_end_is_an_end() {
+        use std::io::ErrorKind as Io;
+        assert!(far_end_closed(&Io::UnexpectedEof.into()));
+        // A circuit that is gone, as the reader, the relays and a write
+        // tell of it.
+        for lost in [Io::NotConnected, Io::ConnectionAborted, Io::BrokenPipe] {
+            assert!(!far_end_closed(&lost.into()), "{lost:?}");
+        }
+        assert!(!far_end_closed(&Io::ConnectionReset.into()));
+    }
 
     #[test]
     fn a_destroy_while_a_write_holds_the_writing_side_still_drops_it() {

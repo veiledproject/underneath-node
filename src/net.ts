@@ -222,13 +222,13 @@ export class Socket extends Duplex {
   }
 
   static {
-    makeAcceptedWith((native, onion, allowHalfOpen, highWaterMark) => {
+    makeAcceptedWith((native, onion, allowHalfOpen, highWaterMark, session) => {
       const socket = new Socket({
         allowHalfOpen,
         ...(highWaterMark === undefined ? {} : { highWaterMark }),
       });
       socket.#onOnion = onion;
-      socket.#opened(native);
+      socket.#opened(native, session);
       if (onion && !allowHalfOpen) {
         // Tor cannot close one direction of a stream, so the client would
         // never learn of this end, and a server that does not allow
@@ -350,7 +350,12 @@ export class Socket extends Duplex {
           return;
         }
         this.connecting = false;
-        this.#opened(native);
+        this.#opened(
+          native,
+          this.#path === undefined
+            ? ((beside instanceof Socket ? beside.#session : this.#session) ?? defaultSession)
+            : undefined,
+        );
         if (this.#host !== undefined && isIP(this.#host) === 0) {
           // A name was looked up: here, where the connection is direct,
           // with the address reached; through Tor, by the exit relay, so
@@ -418,24 +423,40 @@ export class Socket extends Duplex {
     this.#account = undefined;
   }
 
-  #opened(native: NativeStream): void {
+  /** Ends what is read. */
+  #ended(): void {
+    this.push(null);
+    // As `node:net` does: a socket that nobody reads still emits `'end'`,
+    // and so closes.
+    this.read(0);
+  }
+
+  /** Takes the connection `native`, of `session` where it may be through Tor. */
+  #opened(native: NativeStream, session: Session | undefined): void {
     this.#native = native;
     this.#peer = native.peer;
     this.#account = native.account ?? undefined;
     this.#local = native.local;
     const generation = this.#generation;
+    // A direct connection, which outlives its session, knows its own end's
+    // address; one through Tor does not.
+    const throughTor = native.local === null;
     native.start((failure, chunk) => {
       if (generation !== this.#generation) {
         // A stream this socket had before it closed and connected again.
         return;
       }
       if (failure !== null) {
-        this.destroy(fromNative(failure, { syscall: 'read' }));
+        // Closing the session takes the circuits of its connections away:
+        // the application's own doing, which ends them, where a circuit
+        // lost otherwise fails its connections.
+        if (throughTor && session?.closed === true) {
+          this.#ended();
+        } else {
+          this.destroy(fromNative(failure, { syscall: 'read' }));
+        }
       } else if (chunk === null) {
-        this.push(null);
-        // As `node:net` does: a socket that nobody reads still emits
-        // `'end'`, and so closes.
-        this.read(0);
+        this.#ended();
       } else {
         this.#bytesRead += chunk.length;
         this.#touch();
@@ -1278,7 +1299,13 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
       return;
     }
     const onion = this.#native?.address.family === 'onion';
-    const socket = accepted(native, onion, this.#allowHalfOpen, this.#highWaterMark);
+    const socket = accepted(
+      native,
+      onion,
+      this.#allowHalfOpen,
+      this.#highWaterMark,
+      onion ? (this.#session ?? defaultSession) : undefined,
+    );
     this.#connections.add(socket);
     socket.once('close', () => {
       this.#connections.delete(socket);

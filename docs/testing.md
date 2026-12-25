@@ -168,8 +168,8 @@ A lookup ignores `refused` and `reset`, which wait for the next
 connection.
 
 `session.reconnect()` fails every connection through Tor with
-`ECONNRESET`; in a real session, those the Tor client cuts may fail with
-another code, such as `ERR_UNDERNEATH_FAILED`. After `failNext({ kind: 'torUnreachable' })` the
+`ECONNRESET`, as a real session's fail when the Tor client replaces its
+connections to relays. After `failNext({ kind: 'torUnreachable' })` the
 call itself fails, and the connections go on.
 
 ```ts

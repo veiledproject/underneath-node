@@ -23,7 +23,7 @@ import {
 import { connect, createServer, type Server, type Socket } from '../src/net.ts';
 import { nativeSession, openWith } from '../src/session.ts';
 import testing, { TestSession } from '../src/testing.ts';
-import type { NativeEvent, NativeSession } from '../src/binding.ts';
+import type { NativeEvent, NativeSession, NativeStream } from '../src/binding.ts';
 import { selfSigned } from './certificate.ts';
 import { readAll } from './support.ts';
 
@@ -641,6 +641,67 @@ describe('a test session', () => {
     const late = connect({ host: 'held.example.com', port: 80, session });
     const [error] = (await once(late, 'error')) as [NodeJS.ErrnoException];
     assert.equal(error.code, 'ERR_UNDERNEATH_CLOSED');
+  });
+
+  it('fails a connection whose circuit is lost, and ends it when its own session closed', async () => {
+    for (const closes of [false, true]) {
+      const session = new TestSession({ routes: { 'held.example.com:80': () => undefined } });
+      const native = nativeSession(session);
+      const connectNative = native.connect.bind(native);
+      let read: Parameters<NativeStream['start']>[0] | undefined;
+      native.connect = async (...args) => {
+        const stream = await connectNative(...args);
+        stream.start = (sink) => {
+          read = sink;
+        };
+        return stream;
+      };
+      const socket = connect({ host: 'held.example.com', port: 80, session });
+      await once(socket, 'connect');
+      socket.resume();
+      const seen: string[] = [];
+      socket.on('end', () => seen.push('end'));
+      socket.on('error', (error: NodeJS.ErrnoException) => seen.push(String(error.code)));
+      const closed = new Promise((resolve) => socket.once('close', resolve));
+      if (closes) {
+        await session.close();
+      }
+      // As the addon reports a read of a stream whose circuit is gone, with
+      // no data at all.
+      read?.(
+        new Error('ECONNRESET\u001fthe connection through Tor was closed'),
+        undefined as never,
+      );
+      await closed;
+      assert.deepEqual(seen, [closes ? 'end' : 'ECONNRESET']);
+      await session.close();
+    }
+  });
+
+  it('still fails a direct connection that is reset after its session closed', async () => {
+    const session = new TestSession();
+    const server = createServer({ session }, () => undefined);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const native = nativeSession(session);
+    const connectNative = native.connect.bind(native);
+    let read: Parameters<NativeStream['start']>[0] | undefined;
+    native.connect = async (...args) => {
+      const stream = await connectNative(...args);
+      stream.start = (sink) => {
+        read = sink;
+      };
+      return stream;
+    };
+    const { port } = server.address() as AddressInfo;
+    const socket = connect({ host: '127.0.0.1', port, session });
+    await once(socket, 'connect');
+    await session.close();
+    const failed = once(socket, 'error');
+    read?.(new Error('ECONNRESET\u001freset by its peer'), undefined as never);
+    const [error] = (await failed) as [NodeJS.ErrnoException];
+    assert.equal(error.code, 'ECONNRESET');
+    server.close();
   });
 
   it('fails a server whose onion address is given up, which can then listen again', async () => {

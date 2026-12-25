@@ -7,6 +7,18 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.4] - Unreleased
+
+Built on Underneath 0.2.3.
+
+### Fixed
+
+- A connection whose path through the Tor network is lost fails with
+  `ECONNRESET`, as the guide says. It ended with `'end'`, as if the other
+  side had closed it, so data cut short could pass for complete. The
+  connections `session.reconnect()` replaces fail in the same way. Closing
+  a session still ends its own connections without an error.
+
 ## [0.2.3] - 2026-12-25
 
 Built on Underneath 0.2.3.
@@ -241,6 +253,7 @@ The first release.
   included, with nothing to compile.
 - Node.js 22.19 or later on the 22 line, or 24 or later; the lock needs Node.js 25 or later.
 
+[0.2.4]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.4
 [0.2.3]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.3
 [0.2.2]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.2
 [0.2.1]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.1
