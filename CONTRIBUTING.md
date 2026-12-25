@@ -211,9 +211,10 @@ The first line is `area: what the change does`, in the imperative,
 lowercase after the colon, with no full stop and within about 72
 characters. The body says why, where the first line does not.
 
-The areas are `native`, `loader`, `net`, `dgram`, `tls`, `http`, `dns`,
-`fetch`, `onion`, `session`, `testing`, `docs`, `tests`, `ci` and `deps`. A change to the
-whole package, such as a release, names none: `Release 0.1.0`.
+The areas are `native`, `loader`, `net`, `dgram`, `tls`, `http`, `http2`,
+`dns`, `fetch`, `onion`, `session`, `testing`, `docs`, `tests`, `proof`,
+`ci` and `deps`. A change to the whole package, such as a release, names
+none: `Release 0.1.0`.
 
 ## Versions
 
