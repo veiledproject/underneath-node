@@ -1011,6 +1011,14 @@ impl NativeSession {
         Ok(())
     }
 
+    /// Has the client connect to its relays anew, ending the streams on
+    /// the connections it replaces.
+    #[napi]
+    pub async fn reconnect(&self) -> napi::Result<()> {
+        let session = self.session()?;
+        session.reconnect().await.map_err(|e| failure(&e))
+    }
+
     /// Closes this handle. The last handle of a session closes it, sealing
     /// its state on a thread of its own.
     #[napi]

@@ -178,6 +178,10 @@ function closed(): Error {
   return failure('ERR_UNDERNEATH_CLOSED', 'the session is closed');
 }
 
+function wasReset(): Error {
+  return failure('ECONNRESET', 'the connection through Tor was reset');
+}
+
 function torUnreachable(): Error {
   return failure('ERR_UNDERNEATH_TOR_UNREACHABLE', 'could not reach the Tor network');
 }
@@ -493,6 +497,27 @@ export class MemoryStream implements NativeStream {
     this.#wakeOther();
   }
 
+  /**
+   * Cuts the stream at this end, as when the connection to a relay under it
+   * is closed: an end on Tor fails, and a server out on the network sees
+   * the exit relay end the connection.
+   */
+  cut(): void {
+    if (this.#destroyed) {
+      return;
+    }
+    if (!this.#tor) {
+      this.#in.ended = true;
+      this.#schedule();
+      return;
+    }
+    this.#resetAt = this.#read;
+    this.#writeFailure = wasReset;
+    this.#severed = true;
+    this.#out.wake(true);
+    this.#schedule();
+  }
+
   #wakeOther(): void {
     const other = this.#other;
     if (other !== undefined) {
@@ -550,15 +575,14 @@ export class MemoryStream implements NativeStream {
   }
 
   #reset(sink: NativeCallback<Buffer | null>): void {
-    const reset = (): Error => failure('ECONNRESET', 'the connection through Tor was reset');
     this.#finished = true;
     this.#wanted = 0;
-    this.#writeFailure = reset;
+    this.#writeFailure = wasReset;
     this.#severed = true;
     this.#out.ended = true;
     this.#out.wake(true);
     this.#wakeOther();
-    sink(reset(), null);
+    sink(wasReset(), null);
   }
 }
 
@@ -2032,6 +2056,30 @@ export class MemorySession implements NativeSession {
   /** Does nothing: there are no circuits to set aside. */
   networkChanged(): void {
     this.#check();
+  }
+
+  /**
+   * Fails every stream through Tor and gives later ones new circuits, as
+   * when the client replaces its connections to relays. If the next fault
+   * is `torUnreachable`, takes it and fails, and the streams go on.
+   */
+  async reconnect(): Promise<void> {
+    this.#check();
+    if (!this.#world.started) {
+      return;
+    }
+    if (this.#world.next[0]?.kind === 'torUnreachable') {
+      this.#world.next.shift();
+      await delay(0);
+      throw torUnreachable();
+    }
+    this.renewCircuits();
+    for (const stream of [...this.#world.streams]) {
+      if (stream.viaTor) {
+        stream.cut();
+      }
+    }
+    await delay(0);
   }
 
   /** Closes the session. */

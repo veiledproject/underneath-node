@@ -167,6 +167,11 @@ of the host and its lookups.
 A lookup ignores `refused` and `reset`, which wait for the next
 connection.
 
+`session.reconnect()` fails every connection through Tor with
+`ECONNRESET`; in a real session, those the Tor client cuts may fail with
+another code, such as `ERR_UNDERNEATH_FAILED`. After `failNext({ kind: 'torUnreachable' })` the
+call itself fails, and the connections go on.
+
 ```ts
 import assert from 'node:assert/strict';
 import { once } from 'node:events';

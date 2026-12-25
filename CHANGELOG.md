@@ -7,6 +7,20 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.3] - Unreleased
+
+Built on Underneath 0.2.3.
+
+### Added
+
+- `session.reconnect()`: the Tor client connects to its relays anew, so
+  its traffic follows a change of the machine's network while the old
+  connections still work. Connections open through Tor fail. A relay that
+  cannot be reached again keeps its connection, and the call fails with
+  `ERR_UNDERNEATH_TOR_UNREACHABLE`. In a test session the call fails the
+  connections through Tor in memory, or fails itself after
+  `failNext({ kind: 'torUnreachable' })`.
+
 ## [0.2.2] - 2026-12-22
 
 Built on Underneath 0.2.2.
@@ -227,6 +241,7 @@ The first release.
   included, with nothing to compile.
 - Node.js 22.19 or later on the 22 line, or 24 or later; the lock needs Node.js 25 or later.
 
+[0.2.3]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.3
 [0.2.2]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.2
 [0.2.1]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.1
 [0.2.0]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.0

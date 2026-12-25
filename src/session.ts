@@ -354,6 +354,8 @@ export interface SessionInterface extends EventEmitter {
   resume(): void;
   /** Tells the session the machine's network changed. */
   networkChanged(): void;
+  /** Has the Tor client connect to its relays anew, ending the connections it replaces. */
+  reconnect(): Promise<void>;
   /** Returns a scope of the session: the same client, with rules of its own. */
   with(options: ScopeOptions): Session;
   /** Gives `addresses` for `name`, as a hosts file would. */
@@ -796,10 +798,41 @@ export class Session extends EventEmitter implements SessionInterface {
 
   /**
    * Tells the session the machine's network changed: circuits a stream has
-   * used are not used again, and the client is woken.
+   * used are not used again, and the client is woken. The Tor client keeps
+   * its connections to relays for as long as they work; `reconnect()`
+   * replaces them.
    */
   networkChanged(): void {
     this.#started()?.networkChanged();
+  }
+
+  /**
+   * Has the Tor client connect to its relays anew, for an application that
+   * wants its traffic to follow a change of the machine's network while the
+   * old connections still work, such as a laptop back on a cable while its
+   * Wi-Fi stays up. The session never does this by itself, and does not
+   * watch the network.
+   *
+   * The client tries a new connection to each relay it is connected to and,
+   * where that succeeds, closes the old one: every connection through Tor
+   * on it fails with an error, those kept alive in an HTTP agent's or a
+   * dispatcher's pool among them. Call this when the application can bear
+   * that. Servers on onion addresses go on listening, and are reached again
+   * once the client has set them up over the new connections. New
+   * connections take new circuits, as after `renewCircuits()`, and the
+   * client is woken. Does nothing before the session has connected.
+   *
+   * @throws `ERR_UNDERNEATH_TOR_UNREACHABLE` if any relay could not be
+   *   reached again: the connections to such relays stay in use, and the
+   *   others are replaced. `ERR_UNDERNEATH_CLOSED` if the session is closed.
+   */
+  async reconnect(): Promise<void> {
+    const native = this.#started();
+    try {
+      await native?.reconnect();
+    } catch (failure) {
+      throw fromNative(failure);
+    }
   }
 
   /**

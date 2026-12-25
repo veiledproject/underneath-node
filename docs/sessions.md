@@ -365,6 +365,36 @@ the same application removes them.
 Nothing needs them: a session that is never told finds out as connections
 fail.
 
+The Tor client keeps a connection to a relay for as long as it works, so
+its traffic may stay on the old network after the machine has a better
+one, such as a laptop back on a cable while its Wi-Fi stays up.
+`reconnect()` moves it: the client tries a new connection to each relay it
+is connected to and, where that succeeds, closes the old one. Every
+connection through Tor on it fails with an error, those an HTTP agent or a
+dispatcher keeps alive among them, and servers on onion addresses are
+reached again once the client has set them up anew. The session does not
+watch the machine's network and never does this by itself: call it when
+the application can bear the cut.
+
+```ts
+import { Session } from 'underneath';
+
+const session = new Session({ name: 'my-app' });
+
+/** Called by the application when the machine's network has changed. */
+async function moved(): Promise<void> {
+  try {
+    await session.reconnect();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ERR_UNDERNEATH_TOR_UNREACHABLE') {
+      throw error;
+    }
+    // A relay could not be reached over the new network: the connection to
+    // it stays in use, and a later call tries again.
+  }
+}
+```
+
 `renewCircuits()` puts the next connections on new paths through the
 Tor network: no circuit a connection has used is used again, except by
 a connection opened `beside` a socket still on it, and the exit

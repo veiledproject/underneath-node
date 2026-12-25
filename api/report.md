@@ -533,6 +533,7 @@ export interface NativeSession {
     suspend(): void;
     resume(): void;
     networkChanged(): void;
+    reconnect(): Promise<void>;
     close(): Promise<void>;
     closeSync(): void;
 }
@@ -1916,6 +1917,7 @@ export declare class MemoryStream implements NativeStream {
     unref(): void;
     resetAfter(bytes: number): void;
     sever(): void;
+    cut(): void;
 }
 export declare class MemoryListener implements NativeListener {
     #private;
@@ -1997,6 +1999,7 @@ export declare class MemorySession implements NativeSession {
     suspend(): void;
     resume(): void;
     networkChanged(): void;
+    reconnect(): Promise<void>;
     close(): Promise<void>;
     closeSync(): void;
     derive(scope: NativeScope, clientKey?: NativeClientKey | null): NativeSession;
@@ -2391,6 +2394,7 @@ export interface SessionInterface extends EventEmitter {
     suspend(): void;
     resume(): void;
     networkChanged(): void;
+    reconnect(): Promise<void>;
     with(options: ScopeOptions): Session;
     setHost(name: string, addresses: readonly string[]): void;
     deleteHost(name: string): boolean;
@@ -2433,6 +2437,7 @@ export declare class Session extends EventEmitter implements SessionInterface {
     suspend(): void;
     resume(): void;
     networkChanged(): void;
+    reconnect(): Promise<void>;
     with(options: ScopeOptions): Session;
     setHost(name: string, addresses: readonly string[]): void;
     deleteHost(name: string): boolean;

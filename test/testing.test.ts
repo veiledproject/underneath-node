@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import nodeHttp from 'node:http';
 import nodeHttp2 from 'node:http2';
 import nodeHttps from 'node:https';
+import type { AddressInfo } from 'node:net';
 import nodeTls from 'node:tls';
 import { describe, it } from 'node:test';
 
@@ -450,6 +451,73 @@ describe('a test session', () => {
     const socket = connect({ host: 'example.com', port: 80, session: failing });
     const [error] = (await once(socket, 'error')) as [NodeJS.ErrnoException];
     assert.equal(error.code, 'ERR_UNDERNEATH_TOR_UNREACHABLE');
+  });
+
+  it('fails connections through Tor when it reconnects, and keeps them when a relay is out of reach', async () => {
+    await using session = new TestSession({
+      routes: { 'echo.example.com:7': (socket) => socket.pipe(socket) },
+    });
+    const direct = createServer({ session }, (socket) => socket.pipe(socket));
+    direct.listen(0, '127.0.0.1');
+    await once(direct, 'listening');
+    const { port } = direct.address() as AddressInfo;
+    const local = connect({ host: '127.0.0.1', port, session });
+    await once(local, 'connect');
+    // Nothing to replace before the session has connected.
+    await session.reconnect();
+    assert.equal(session.started, false);
+
+    const socket = connect({ host: 'echo.example.com', port: 7, session });
+    await once(socket, 'connect');
+    const answers = async (over: typeof socket): Promise<void> => {
+      over.write('still here');
+      const [data] = (await once(over, 'data')) as [Buffer];
+      assert.equal(data.toString(), 'still here');
+    };
+    await answers(socket);
+    session.failNext({ kind: 'torUnreachable' });
+    await assert.rejects(session.reconnect(), { code: 'ERR_UNDERNEATH_TOR_UNREACHABLE' });
+    await answers(socket);
+
+    const failed = once(socket, 'error');
+    const closed = new Promise((resolve) => socket.once('close', resolve));
+    await session.reconnect();
+    const [error] = (await failed) as [NodeJS.ErrnoException];
+    assert.equal(error.code, 'ECONNRESET');
+    await closed;
+    // A direct connection is on no relay, and new ones go through.
+    await answers(local);
+    const next = connect({ host: 'echo.example.com', port: 7, session });
+    await once(next, 'connect');
+    await answers(next);
+    next.destroy();
+    local.destroy();
+    direct.close();
+  });
+
+  it('fails both ends of a connection to an onion server of its own when it reconnects', async () => {
+    await using session = new TestSession();
+    const key = onion.generateKey();
+    const server = createServer({ session });
+    server.listen({ port: 80, onion: { key } });
+    await once(server, 'listening');
+    const accepted = once(server, 'connection');
+    const client = connect({ host: key.address, port: 80, session });
+    await once(client, 'connect');
+    const [served] = (await accepted) as [Socket];
+    client.resume();
+    served.resume();
+    const failures = Promise.all([once(client, 'error'), once(served, 'error')]);
+    await session.reconnect();
+    for (const [error] of await failures) {
+      assert.equal((error as NodeJS.ErrnoException).code, 'ECONNRESET');
+    }
+    // The server goes on listening, and is reached again.
+    assert.equal(server.listening, true);
+    const again = connect({ host: key.address, port: 80, session });
+    await once(again, 'connect');
+    again.destroy();
+    server.close();
   });
 
   it('listens on an onion address with its key, which other code in the session reaches', async () => {

@@ -144,6 +144,7 @@ export interface NativeSession {
   suspend(): void;
   resume(): void;
   networkChanged(): void;
+  reconnect(): Promise<void>;
   close(): Promise<void>;
   closeSync(): void;
 }

@@ -28,6 +28,7 @@
         "session.suspend()",
         "session.resume()",
         "session.networkChanged()",
+        "session.reconnect()",
         "session.renewCircuits()"
       ]
     },
@@ -531,6 +532,10 @@
       "offered": "listen({ onion: { key } }), which gives the key to the session",
       "digest": "97e250e4342a0093"
     },
+    "Session::blocking_reconnect": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "d571f4ad6f977083"
+    },
     "Session::blocking_start": {
       "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
       "digest": "28b6d4f15799c57b"
@@ -570,6 +575,10 @@
     "Session::onion_clients": {
       "omitted": "the application gives the clients an address admits, and keeps them.",
       "digest": "41aae1a72afa477b"
+    },
+    "Session::reconnect": {
+      "offered": "session.reconnect()",
+      "digest": "6b36511d8352ea17"
     },
     "Session::remove_client_key": {
       "offered": "session.removeClientKey()",

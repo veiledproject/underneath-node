@@ -58,6 +58,7 @@ const session = [
   'suspend',
   'resume',
   'networkChanged',
+  'reconnect',
   'close',
   'closeSync',
 ] as const;

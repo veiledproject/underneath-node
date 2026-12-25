@@ -166,6 +166,12 @@ describe('the further options and calls of the core', () => {
     session.suspend();
     session.resume();
     session.networkChanged();
+    await session.reconnect();
+    // Opened, but not connected to the Tor network: still nothing to do.
+    const { server } = await echoServer(session);
+    await session.reconnect();
+    assert.equal(session.started, false);
+    await server[Symbol.asyncDispose]();
     await session.close();
     assert.throws(
       () => {
@@ -173,6 +179,7 @@ describe('the further options and calls of the core', () => {
       },
       { code: 'ERR_UNDERNEATH_CLOSED' },
     );
+    await assert.rejects(session.reconnect(), { code: 'ERR_UNDERNEATH_CLOSED' });
   });
 });
 
