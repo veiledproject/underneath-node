@@ -61,6 +61,11 @@ export const SCENARIOS: readonly Scenario[] = [
     allowed: { connections: ['127.0.0.1:47001'] },
   },
   {
+    name: 'reconnect',
+    what: 'session.reconnect() and session.close(), each with a connection open',
+    allowed: {},
+  },
+  {
     name: 'onion',
     what: 'a server on an onion address, reached from a second session',
     allowed: {},
