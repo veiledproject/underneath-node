@@ -7,6 +7,27 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.6] - 2026-12-26
+
+Built on Underneath 0.2.5.
+
+### Added
+
+- `net.connect({ host, port, early: true })`, and `early` in
+  `tls.connect`: what is written before `'connect'`, or the first message
+  of the TLS handshake, leaves with the request to connect, which saves
+  about one round trip through Tor. What is written to a connection that
+  then fails is lost. In a test session, too, a connection through an exit
+  relay takes such writes before it is made.
+
+### Fixed
+
+- A connection to an onion service that has no answer after twenty seconds
+  is tried again beside the first attempt, up to three attempts in all.
+  One lost answer, most likely just after `session.reconnect()`, could
+  hold the connection, and later ones to the same service, for more than
+  eight minutes.
+
 ## [0.2.5] - 2026-12-26
 
 Built on Underneath 0.2.4.
@@ -263,6 +284,7 @@ The first release.
   included, with nothing to compile.
 - Node.js 22.19 or later on the 22 line, or 24 or later; the lock needs Node.js 25 or later.
 
+[0.2.6]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.6
 [0.2.5]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.5
 [0.2.4]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.4
 [0.2.3]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.3
