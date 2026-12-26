@@ -10,7 +10,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-underneath = { version = "0.2.3", default-features = false, features = ["static-sqlite"] }
+underneath = { version = "0.2.4", default-features = false, features = ["static-sqlite"] }
 
 # A workspace of its own: it is no member of another.
 [workspace]

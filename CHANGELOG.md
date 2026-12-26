@@ -7,6 +7,16 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.5] - 2026-12-26
+
+Built on Underneath 0.2.4.
+
+### Changed
+
+- The addon's crates are at their latest compatible releases, the
+  decompression of the Tor network's directory among them. The package's
+  interface is that of 0.2.4.
+
 ## [0.2.4] - 2026-12-25
 
 Built on Underneath 0.2.3.
@@ -253,6 +263,7 @@ The first release.
   included, with nothing to compile.
 - Node.js 22.19 or later on the 22 line, or 24 or later; the lock needs Node.js 25 or later.
 
+[0.2.5]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.5
 [0.2.4]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.4
 [0.2.3]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.3
 [0.2.2]: https://github.com/veiledproject/underneath-node/releases/tag/v0.2.2
