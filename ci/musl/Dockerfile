@@ -2,8 +2,8 @@
 # the machine's own architecture. Rust's Alpine image of the release
 # rust-toolchain.toml names, and Node.js's, each by its digest, so that a
 # moved tag changes nothing unseen; Dependabot proposes their updates.
-FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS node
-FROM rust:1.100.1-alpine@sha256:b8769b1979dc43609b76fbdedeef1cf9eab05958d18dea18cf8a73e6f50a4ba8
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS node
+FROM rust:1.100.1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32
 # What AWS-LC and SQLite need to build from source, and what Node.js needs
 # to run.
 RUN apk add --no-cache musl-dev make cmake perl linux-headers libstdc++

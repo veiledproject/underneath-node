@@ -53,7 +53,7 @@ jobs:
             ~/.cargo/git/db/
           key: crates-${{ hashFiles('native/Cargo.lock') }}
           restore-keys: crates-
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-deny
       - name: Format, lint, licences and advisories, and the tests of the Rust code
@@ -185,7 +185,7 @@ jobs:
       # Neither has a manifest Dependabot reads; check both at each release.
       ZIG_VERSION: 0.17.1
       ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
-      CARGO_ZIGBUILD_VERSION: 0.25.0
+      CARGO_ZIGBUILD_VERSION: 0.25.1
       # Where the build's output is kept between runs, and where the
       # containers build: the same folder, so one cache serves both.
       CARGO_TARGET_DIR: ${{ github.workspace }}/native/target
