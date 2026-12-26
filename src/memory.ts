@@ -366,6 +366,11 @@ export class MemoryStream implements NativeStream {
     return this.beside(address, port);
   }
 
+  /** Returns at once: the stream was connected when it was made. */
+  async connected(): Promise<void> {
+    await Promise.resolve();
+  }
+
   /** Returns the two ends of a new stream, each with its own addresses. */
   static pair(
     client: { peer: NativeAddress | null; local: NativeAddress | null },
@@ -583,6 +588,97 @@ export class MemoryStream implements NativeStream {
     this.#out.wake(true);
     this.#wakeOther();
     sink(wasReset(), null);
+  }
+}
+
+/**
+ * A stream through an exit relay whose connection is not made yet: what is
+ * written goes with the request to connect, and is lost if that fails.
+ */
+class EarlyStream implements NativeStream {
+  readonly account = null;
+  #making: Promise<NativeStream>;
+  #made: NativeStream | undefined;
+  #settled = false;
+  #destroyed = false;
+  #sent: Buffer[] = [];
+  #queued = 0;
+
+  constructor(making: Promise<NativeStream>) {
+    this.#making = making.then(
+      (made) => {
+        this.#settled = true;
+        if (this.#destroyed) {
+          made.destroy();
+          throw failure('EPIPE', 'broken pipe');
+        }
+        this.#made = made;
+        for (const data of this.#sent.splice(0)) {
+          made.write(data).catch(() => undefined);
+        }
+        return made;
+      },
+      (error: unknown) => {
+        this.#settled = true;
+        this.#sent = [];
+        throw error;
+      },
+    );
+    this.#making.catch(() => undefined);
+  }
+
+  get peer(): NativeAddress | null {
+    return this.#made?.peer ?? null;
+  }
+
+  get local(): NativeAddress | null {
+    return this.#made?.local ?? null;
+  }
+
+  async connected(): Promise<void> {
+    await this.#making;
+  }
+
+  async write(data: Buffer): Promise<void> {
+    if (!this.#settled && !this.#destroyed && this.#queued <= MOST_QUEUED) {
+      this.#sent.push(Buffer.from(data));
+      this.#queued += data.length;
+      return;
+    }
+    const copy = Buffer.from(data);
+    await (await this.#making).write(copy);
+  }
+
+  async shutdown(): Promise<void> {
+    await (await this.#making).shutdown();
+  }
+
+  async connectBeside(address: string, port: number): Promise<NativeStream> {
+    return (await this.#making).connectBeside(address, port);
+  }
+
+  destroy(): void {
+    this.#destroyed = true;
+    this.#sent = [];
+    this.#made?.destroy();
+  }
+
+  // The socket reads and holds the stream only once it is connected.
+
+  start(sink: NativeCallback<Buffer | null>): void {
+    this.#made?.start(sink);
+  }
+
+  want(): void {
+    this.#made?.want();
+  }
+
+  ref(): void {
+    this.#made?.ref();
+  }
+
+  unref(): void {
+    this.#made?.unref();
   }
 }
 
@@ -1511,6 +1607,35 @@ export class MemorySession implements NativeSession {
   /** Connects to `host` and `port`, as the addon does: through Tor, or directly through the gate. */
   async connect(host: string, port: number): Promise<NativeStream> {
     return this.#dial(host, port, false);
+  }
+
+  /**
+   * Connects to `host` and `port` as `connect` does, but returns a stream
+   * through an exit relay before its connection is made, as the addon does.
+   */
+  async connectEarly(host: string, port: number): Promise<NativeStream> {
+    const made = this.#dial(host, port, false);
+    if (!this.#throughExit(host)) {
+      return made;
+    }
+    // A failure is the stream's to report, or that of the start below.
+    made.catch(() => undefined);
+    await this.#tor();
+    return new EarlyStream(made);
+  }
+
+  /** Whether a connection to `host` leaves through an exit relay. */
+  #throughExit(host: string): boolean {
+    const name = this.#hostOf(host);
+    if (isIP(name) !== 0) {
+      return isDestination(name) && zoneOf(name) === undefined;
+    }
+    try {
+      return !isOnion(name) && this.#given(name) === undefined;
+    } catch {
+      // A name that is refused, as the connection is.
+      return false;
+    }
   }
 
   /**

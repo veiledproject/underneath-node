@@ -95,6 +95,9 @@
         "net.connect({ beside })"
       ]
     },
+    "early_connections": {
+      "offered": ["net.connect({ early })", "tls.connect({ early })"]
+    },
     "onion_services": {
       "offered": [
         "onion.generateKey(), importKey(), readKey(), writeKey(), OnionKey.export()",
@@ -980,6 +983,14 @@
       "offered": "net.connect({ host, port, beside })",
       "digest": "630075c8703ca673"
     },
+    "net::TcpStream::connect_early": {
+      "offered": "net.connect({ host, port, early: true })",
+      "digest": "66e7a7e735eac1dd"
+    },
+    "net::TcpStream::connected": {
+      "offered": "the socket's 'connect' and 'error' events",
+      "digest": "78fe4231008b1faa"
+    },
     "net::TcpStream::into_split": {
       "omitted": "Rust splits a stream into halves for its rules of ownership; a Node.js socket is one Duplex, read and written at once.",
       "digest": "586a1beeead3e372"
@@ -1447,6 +1458,14 @@
     "net::blocking::TcpStream::connect_beside": {
       "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
       "digest": "41cec445a48523bb"
+    },
+    "net::blocking::TcpStream::connect_early": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "e1c7df89983ae925"
+    },
+    "net::blocking::TcpStream::connected": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "cdef11193980f412"
     },
     "net::blocking::TcpStream::onion_circuit": {
       "omitted": "Node.js does not block: every call takes a callback or returns a promise.",

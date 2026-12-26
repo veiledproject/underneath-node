@@ -35,6 +35,14 @@ export interface ConnectionOptions extends Omit<
   session?: Session | Buffer;
   /** Destroys the socket when aborted. */
   signal?: AbortSignal;
+  /**
+   * Sends the first message of the handshake with the request to connect,
+   * as `early` of `net.connect` in `underneath/net` does, which saves about
+   * one round trip through Tor. It is safe for any server: nothing the
+   * application writes is sent before the server has answered. Default:
+   * `false`.
+   */
+  early?: boolean;
 }
 
 /**
@@ -91,13 +99,15 @@ export function connect(...args: unknown[]): nodeTls.TLSSocket {
     given = args[0] ?? {};
   }
   const [options, session] = withoutSession(given, true);
-  const rest = options ?? {};
+  const { early, ...rest } = options ?? {};
   const host = rest.host ?? 'localhost';
   const { path } = rest;
   return upgrade(
     () =>
       connectSocket({
-        ...(path === undefined ? { host, port: rest.port ?? 443 } : { path }),
+        ...(path === undefined
+          ? { host, port: rest.port ?? 443, ...(early === undefined ? {} : { early }) }
+          : { path }),
         ...(session === undefined ? {} : { session }),
         ...(rest.signal === undefined ? {} : { signal: rest.signal }),
       }),

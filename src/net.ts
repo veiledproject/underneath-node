@@ -100,6 +100,21 @@ export interface TcpConnectOpts extends CommonConnectOpts {
    * relay allows the ports a protocol will need.
    */
   beside?: Socket;
+  /**
+   * Sends what is written before `'connect'` with the request to connect,
+   * rather than once the connection is made, which saves about one round
+   * trip through Tor where the client speaks first. `'connect'` still
+   * comes once the connection is made, and a connection that fails still
+   * emits `'error'`. What was written to one that fails is lost, though its
+   * callback may have run, and nothing tells how much of it arrived: before
+   * `'connect'`, write only what is safe to send again. Once the exit relay
+   * was asked, the client tries no other address or path, so this suits a
+   * host that answered a moment ago. It has no effect on a connection that
+   * is direct, to an onion service, `beside` another, or of a scope of
+   * `exit: { ports }`, nor on the first one of a scope of
+   * `exit: { keep: true }`. Default: `false`.
+   */
+  early?: boolean;
 }
 
 /** Where a connection to a Unix socket or a Windows named pipe goes. */
@@ -170,6 +185,10 @@ export class Socket extends Duplex {
   #session: Session | undefined;
   #native: NativeStream | undefined;
   #nativeReady: Promise<NativeStream>;
+  // With `early`, the stream before its connection is confirmed: a promise
+  // of it for the writes, and the stream itself for a destroy.
+  #early: Promise<NativeStream> | undefined;
+  #unconfirmed: NativeStream | undefined;
   #resolveNative!: (native: NativeStream) => void;
   #rejectNative!: (failure: Error) => void;
   #wantsData = false;
@@ -286,6 +305,10 @@ export class Socket extends Duplex {
         throw invalidArgValue('options.host', host, 'must be an IP address with options.beside');
       }
     }
+    const early: unknown = (options as { early?: unknown }).early;
+    if (early !== undefined && typeof early !== 'boolean') {
+      throw invalidArgType('options.early', 'of type boolean', early);
+    }
     if (options.timeout !== undefined) {
       this.setTimeout(options.timeout);
     }
@@ -333,7 +356,11 @@ export class Socket extends Duplex {
           }
           connecting = first.connectBeside(host, to);
         } else {
-          connecting = nativeSession(this.#session ?? defaultSession).connect(host, to);
+          const native = nativeSession(this.#session ?? defaultSession);
+          connecting =
+            early === true
+              ? this.#confirmed(native.connectEarly(host, to))
+              : native.connect(host, to);
         }
       }
     } catch (failure) {
@@ -402,6 +429,23 @@ export class Socket extends Duplex {
     return this;
   }
 
+  /**
+   * Lets writes go to the stream of `asked` before its connection is
+   * confirmed, and returns the stream once it is.
+   */
+  async #confirmed(asked: Promise<NativeStream>): Promise<NativeStream> {
+    const generation = this.#generation;
+    this.#early = asked;
+    const native = await asked;
+    if (generation === this.#generation) {
+      this.#unconfirmed = native;
+      await native.connected();
+    }
+    // Otherwise the socket was destroyed meanwhile, and the caller destroys
+    // the stream.
+    return native;
+  }
+
   /** Makes a closed socket new, for `connect()` again. */
   #reset(): void {
     (this as unknown as { _undestroy(): void })._undestroy();
@@ -412,6 +456,8 @@ export class Socket extends Duplex {
       this.#rejectNative = reject;
     });
     this.#nativeReady.catch(() => undefined);
+    this.#early = undefined;
+    this.#unconfirmed = undefined;
     this.#wantsData = false;
     this.#bytesRead = 0;
     this.#bytesWritten = 0;
@@ -510,18 +556,29 @@ export class Socket extends Duplex {
       callback();
       return;
     }
-    this.#nativeReady
-      .then((native) => native.write(chunk))
-      .then(
-        () => {
-          this.#bytesWritten += chunk.length;
-          this.#touch();
-          callback();
-        },
-        (failure: unknown) => {
-          callback(fromNative(failure, { syscall: 'write' }));
-        },
-      );
+    const ready = this.#nativeReady;
+    const written =
+      this.#early === undefined || this.#native !== undefined
+        ? ready.then((native) => native.write(chunk))
+        : this.#early
+            .then((native) => native.write(chunk))
+            // A write that fails because the connection could not be made
+            // may fail first. The failure to connect is the socket's error,
+            // so the write waits for the outcome, and fails with it.
+            .catch(async (failure: unknown) => {
+              await ready;
+              throw failure;
+            });
+    written.then(
+      () => {
+        this.#bytesWritten += chunk.length;
+        this.#touch();
+        callback();
+      },
+      (failure: unknown) => {
+        callback(fromNative(failure, { syscall: 'write' }));
+      },
+    );
   }
 
   /** @internal */
@@ -552,6 +609,7 @@ export class Socket extends Duplex {
     if (this.#signal !== undefined && this.#onAbort !== undefined) {
       this.#signal.removeEventListener('abort', this.#onAbort);
     }
+    this.#unconfirmed?.destroy();
     this.#native?.destroy();
     this.#rejectNative(error ?? codedError('ERR_SOCKET_CLOSED', 'Socket is closed'));
     callback(error);

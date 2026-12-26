@@ -203,7 +203,11 @@ An onion address is never looked up, since it has no IP address, and a
 lookup of one fails. A connection fails with
 `ERR_UNDERNEATH_ONION_NOT_FOUND` if the service is not published or not
 running, and with `ERR_UNDERNEATH_ONION_NO_ANSWER` if it is published but
-does not answer.
+does not answer. If no answer comes within twenty seconds, the Tor client
+asks the service again beside the first attempt, on circuits of its own,
+up to three times in all, and uses the first connection made. The first
+attempt can go on for many minutes, so set a time limit of your own, such
+as `signal: AbortSignal.timeout(120_000)`.
 
 ## Clients' addresses
 

@@ -119,6 +119,7 @@ export interface NativeSession {
   subscribe(sink: (event: NativeEvent) => void): void;
   start(): Promise<void>;
   connect(host: string, port: number): Promise<NativeStream>;
+  connectEarly(host: string, port: number): Promise<NativeStream>;
   connectPath(path: string): Promise<NativeStream>;
   listen(host: string, port: number): Promise<NativeListener>;
   listenOnion(
@@ -162,6 +163,7 @@ export interface NativeStream {
   ref(): void;
   unref(): void;
   connectBeside(address: string, port: number): Promise<NativeStream>;
+  connected(): Promise<void>;
 }
 
 /** A listener of the core, as the addon gives it. */

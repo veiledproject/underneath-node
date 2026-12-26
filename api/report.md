@@ -512,6 +512,7 @@ export interface NativeSession {
     subscribe(sink: (event: NativeEvent) => void): void;
     start(): Promise<void>;
     connect(host: string, port: number): Promise<NativeStream>;
+    connectEarly(host: string, port: number): Promise<NativeStream>;
     connectPath(path: string): Promise<NativeStream>;
     listen(host: string, port: number): Promise<NativeListener>;
     listenOnion(key: NativeOnionKey, port: number, options: NativeOnionOptions): Promise<NativeListener>;
@@ -549,6 +550,7 @@ export interface NativeStream {
     ref(): void;
     unref(): void;
     connectBeside(address: string, port: number): Promise<NativeStream>;
+    connected(): Promise<void>;
 }
 export interface NativeListener {
     readonly address: NativeListenerAddress;
@@ -1895,6 +1897,7 @@ export declare class MemoryStream implements NativeStream {
     beside: ((address: string, port: number) => Promise<NativeStream>) | undefined;
     private constructor();
     connectBeside(address: string, port: number): Promise<NativeStream>;
+    connected(): Promise<void>;
     static pair(client: {
         peer: NativeAddress | null;
         local: NativeAddress | null;
@@ -1985,6 +1988,7 @@ export declare class MemorySession implements NativeSession {
     subscribe(sink: (event: NativeEvent) => void): void;
     start(): Promise<void>;
     connect(host: string, port: number): Promise<NativeStream>;
+    connectEarly(host: string, port: number): Promise<NativeStream>;
     connectPath(path: string): Promise<NativeStream>;
     listen(host: string, port: number): Promise<NativeListener>;
     listenOnion(key: NativeOnionKey, port: number, options: NativeOnionOptions): Promise<NativeListener>;
@@ -2037,6 +2041,7 @@ export interface TcpConnectOpts extends CommonConnectOpts {
     keepAlive?: boolean;
     keepAliveInitialDelay?: number;
     beside?: Socket;
+    early?: boolean;
 }
 export interface IpcConnectOpts extends CommonConnectOpts {
     path: string;
@@ -2503,6 +2508,7 @@ import type * as self from "./tls.ts";
 export interface ConnectionOptions extends Omit<nodeTls.ConnectionOptions, "socket" | "session" | "lookup"> {
     session?: Session | Buffer;
     signal?: AbortSignal;
+    early?: boolean;
 }
 export declare function connect(options: ConnectionOptions, secureConnectListener?: () => void): nodeTls.TLSSocket;
 export declare function connect(port: number, host?: string, options?: ConnectionOptions, secureConnectListener?: () => void): nodeTls.TLSSocket;

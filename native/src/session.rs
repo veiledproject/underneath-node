@@ -712,6 +712,15 @@ impl NativeSession {
         NativeStream::connect(&net, &host, port).await
     }
 
+    /// Connects to `host` and `port` as `connect` does, but returns a
+    /// stream through an exit relay before its connection is confirmed: it
+    /// can be written at once, and its `connected` gives the outcome.
+    #[napi]
+    pub async fn connect_early(&self, host: String, port: u16) -> napi::Result<NativeStream> {
+        let net = self.net()?;
+        NativeStream::connect_early(&net, &host, port).await
+    }
+
     /// Connects to the Unix socket or the named pipe at `path`.
     #[napi]
     pub async fn connect_path(&self, path: String) -> napi::Result<NativeStream> {

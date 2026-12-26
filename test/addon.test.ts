@@ -37,6 +37,7 @@ const session = [
   'subscribe',
   'start',
   'connect',
+  'connectEarly',
   'connectPath',
   'listen',
   'listenOnion',
@@ -74,6 +75,7 @@ const stream = [
   'ref',
   'unref',
   'connectBeside',
+  'connected',
 ] as const;
 const listener = ['address', 'start', 'reachable', 'close', 'ref', 'unref'] as const;
 const udpSocket = [

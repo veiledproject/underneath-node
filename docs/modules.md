@@ -103,6 +103,32 @@ an exit relay that also allows the ports the protocol will need, at most
 address takes another where no such exit relay is available: connect the
 first connection by address for the preference to apply.
 
+`early: true`, the package's own too, sends what is written before
+`'connect'` with the request to connect, which saves about one round trip
+through Tor where the client speaks first. Without it, those writes wait
+until the connection is made, as in Node.js:
+
+```ts
+import { connect } from 'underneath/net';
+
+const socket = connect({ host: 'example.com', port: 80, early: true });
+socket.write('HEAD / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n');
+socket.on('connect', () => console.log('connected'));
+socket.pipe(process.stdout);
+socket.on('error', (error) => console.error(error.message));
+```
+
+The events are the same: `'connect'` comes once the connection is made,
+and `'error'` if it fails. What was written to a connection that fails is
+lost, though the write's callback may have run, and nothing tells how
+much of it arrived. Before `'connect'`, write only what is safe to send
+again. Once an exit relay was asked, the client tries no other address
+and no other path, so `early` suits a host that answered a moment ago.
+It has no effect on a direct connection, one to an onion service, one
+`beside` another or one in a scope with `exit: { ports }`, nor on the
+connection that sets up the path a scope with `exit: { keep: true }`
+keeps.
+
 `createServer` returns a `Server` with the members of `net.Server`. It
 listens on a private address of this machine, a Unix socket, a named pipe
 or [an onion address](onion-services.md):
@@ -217,7 +243,10 @@ socket.on('error', (error) => console.error(error.message));
 
 It returns Node's own `TLSSocket`. In the options, `session` is either
 the package's session or a TLS session to resume, a `Buffer`, as in
-`node:tls`. `createServer` returns Node's own `tls.Server`, fed the
+`node:tls`. `early: true` sends the first message of the handshake with the
+request to connect, as [`net.connect`](#underneathnet) does, and is safe
+with any server: what the application writes leaves only after the server
+has answered. `createServer` returns Node's own `tls.Server`, fed the
 connections of a listener of this package.
 
 ## `underneath/http` and `underneath/https`

@@ -166,7 +166,8 @@ type DataSink =
 #[napi]
 pub struct NativeStream {
     reading: Mutex<Option<Reader>>,
-    /// The TCP stream, for `connect_beside`, until the stream is destroyed.
+    /// The TCP stream, for `connect_beside` and `connected`, until the
+    /// stream is destroyed.
     beside: Mutex<Option<Arc<OwnedReadHalf>>>,
     writing: Writing,
     /// Woken once for each chunk JavaScript asks for.
@@ -231,6 +232,15 @@ impl NativeStream {
 
     pub async fn connect(net: &Net, host: &str, port: u16) -> napi::Result<Self> {
         let stream = underneath::net::TcpStream::connect(net, (host, port))
+            .await
+            .map_err(|e| failure(&e))?;
+        Ok(Self::tcp(stream))
+    }
+
+    /// Connects as [`Self::connect`] does, but returns a stream through an
+    /// exit relay before its connection is confirmed.
+    pub async fn connect_early(net: &Net, host: &str, port: u16) -> napi::Result<Self> {
+        let stream = underneath::net::TcpStream::connect_early(net, (host, port))
             .await
             .map_err(|e| failure(&e))?;
         Ok(Self::tcp(stream))
@@ -377,6 +387,24 @@ impl NativeStream {
             return Err(broken());
         }
         Ok(Self::tcp(opened))
+    }
+
+    /// Waits until the connection is confirmed, and fails as making it did.
+    /// Only a stream of the session's `connect_early` may not be yet.
+    /// Destroying the stream ends the wait with `EPIPE`.
+    #[napi]
+    pub async fn connected(&self) -> napi::Result<()> {
+        let Some(stream) = lock(&self.beside).clone() else {
+            return match self.destroyed.is_set() {
+                true => Err(broken()),
+                // Not a TCP stream, so connected when it was made.
+                false => Ok(()),
+            };
+        };
+        tokio::select! {
+            outcome = (*stream).as_ref().connected() => outcome.map_err(|e| failure(&e)),
+            () = self.destroyed.wait() => Err(broken()),
+        }
     }
 
     /// Asks for one more chunk.

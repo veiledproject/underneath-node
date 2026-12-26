@@ -37,7 +37,7 @@ export const SCENARIOS: readonly Scenario[] = [
   },
   {
     name: 'net',
-    what: 'underneath/net connecting by name',
+    what: 'underneath/net connecting by name, and writing before the connection is made',
     allowed: {},
   },
   {
