@@ -16,3 +16,6 @@ COPY --from=node /usr/local /usr/local
 # rust-toolchain.toml asks for these components; with them in the image,
 # rustup has nothing to download.
 RUN rustup component add clippy rustfmt
+# Debug data and incremental builds would only fill the disk here.
+ENV CARGO_INCREMENTAL=0 \
+    CARGO_PROFILE_DEV_DEBUG=0
