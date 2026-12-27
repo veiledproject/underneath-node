@@ -20,25 +20,30 @@ console.log(key.address); // the same '….onion' on every run
 
 `keepOnionKey(label)` makes a new key, and so a new address, the first
 time it is called with a label, and returns the same key on every later
-run. The key is sealed into the session's state, as the state is: for
-this user on this machine, or for the session's `identity` wherever it
-runs. A session keeps up to 64 keys, each under a label of its own;
-another fails with `EDQUOT`. A session with `persist: false`, which keeps
-nothing, fails with `ERR_UNDERNEATH_UNSUPPORTED`. Apart from the keys it
-keeps, a session listens on at most 1024 onion addresses; another fails
-with `ERR_UNDERNEATH_INVALID_CONFIG`.
+run. The key is sealed into the session's state: for this user on this
+machine, or for the session's `identity` wherever it runs.
 
-- Only the secret is kept, not the clients the address admits or its
-  defences: give those again on each `listen()`.
-- `wipeOnionKey(label)` wipes the key, and its address is lost for good.
-  It wipes the kept copy alone: servers already listening on the key go
-  on until they are closed, and a key already returned, or a secret
-  exported from it, still works.
-  [`purge()`](sessions.md#deleting-what-is-kept) wipes every kept key
-  with the state.
-- A key lost with the state cannot be recovered. For an address that
-  must outlast the machine, also keep a copy of the key somewhere safe,
-  in one of the ways below.
+| To                                  | Use                                              | The address lasts      |
+| ----------------------------------- | ------------------------------------------------ | ---------------------- |
+| Keep one address from run to run    | `session.keepOnionKey(label)`                    | as long as the state   |
+| Use an address once                 | `onion.generateKey()`                            | as long as the process |
+| Share a service folder with C Tor   | `onion.writeKey(key, dir)`, `onion.readKey(dir)` | as long as the folder  |
+| Keep the key in a store of your own | `key.export()`, `onion.importKey(secret)`        | as long as the store   |
+
+A key lost with the state cannot be recovered. For an address that must
+outlast the machine, also keep a copy in a folder or a store.
+
+| About a kept key                               | What holds                                                                                                                       |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| What is kept                                   | the secret alone: give the clients and defences again on each `listen()`                                                         |
+| `wipeOnionKey(label)`                          | wipes the kept copy, and the address is lost for good; running servers go on, and a key already returned or exported still works |
+| [`purge()`](sessions.md#deleting-what-is-kept) | wipes every kept key with the state                                                                                              |
+
+| Limit                               | At most | Beyond it                       |
+| ----------------------------------- | ------- | ------------------------------- |
+| Keys a session keeps                | 64      | `EDQUOT`                        |
+| Other onion addresses it listens on | 1024    | `ERR_UNDERNEATH_INVALID_CONFIG` |
+| Keys kept with `persist: false`     | none    | `ERR_UNDERNEATH_UNSUPPORTED`    |
 
 `onion.generateKey()` makes a key that nothing keeps, for an address
 that lasts as long as the process:
@@ -56,22 +61,13 @@ never shows in a log, an error, `util.inspect` or `JSON.stringify`, which
 show the address alone. It leaves the addon only when the application
 asks, in one of two ways:
 
-- **A service folder**, as C Tor keeps one for `HiddenServiceDir`.
-  `onion.writeKey(key, dir)` makes the folder, which only the user may
-  enter (on Windows, it takes the permissions of the folder it is made
-  in), and `onion.readKey(dir)` reads it again. A folder written by C
-  Tor works the same way, so a service can move between C Tor and this
-  package with its address. `onion.readKeyFile(file)` reads the folder's
-  `hs_ed25519_secret_key` on its own, for a key kept apart from its
-  folder.
-- **The application's own store**, such as the system's keychain.
-  `key.export()` returns the 64-byte secret as a `Buffer`, and
-  `onion.importKey(secret)` makes the key again from it, or from a
-  32-byte ed25519 seed. It clears the bytes it is given as soon as it
-  takes them, whether or not a key is made: pass a copy to keep them,
-  such as to try again. The exported
-  `Buffer` is a copy the key no longer looks after: clear it with
-  `fill(0)` once it is stored.
+| Way                                                         | Function                   | What it does                                                                                                                                    |
+| ----------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| A service folder, as C Tor keeps one for `HiddenServiceDir` | `onion.writeKey(key, dir)` | makes the folder, which only the user may enter; on Windows it takes the permissions of the folder it is made in                                |
+|                                                             | `onion.readKey(dir)`       | reads it, or one that C Tor wrote, with the clients of its `authorized_clients`                                                                 |
+|                                                             | `onion.readKeyFile(file)`  | reads an `hs_ed25519_secret_key` file on its own                                                                                                |
+| The application's own store, such as the system's keychain  | `key.export()`             | returns the 64-byte secret as a `Buffer`: clear it with `fill(0)` once it is stored                                                             |
+|                                                             | `onion.importKey(secret)`  | makes the key from it, or from a 32-byte ed25519 seed, and clears the bytes it is given, whether or not a key is made: pass a copy to keep them |
 
 ```ts no-run
 import { onion } from 'underneath';
@@ -81,22 +77,23 @@ const key = onion.readKey('/var/lib/tor/my-service');
 console.log(`serving on ${key.address}`);
 ```
 
-`readKey` also reads the clients that the folder's `authorized_clients`
-admits, if it has one, and a server on the key then admits them alone,
-as [Client authorization](#client-authorization) describes. It fails
-with `ENOENT` if the folder does not exist, with the system's code, such
-as `EACCES`, if it cannot be read, and with `ERR_UNDERNEATH_INVALID_KEY`
-if the folder holds no key it can use or is not private to the user.
-`writeKey` fails if the folder exists already; what it wrote is removed.
-A key on disk is only as safe as the disk.
+If the folder has an `authorized_clients`, a server on the key admits
+those clients alone, as [Client authorization](#client-authorization)
+describes.
+
+| `readKey` fails with                | When                                                      |
+| ----------------------------------- | --------------------------------------------------------- |
+| `ENOENT`                            | the folder does not exist                                 |
+| The system's code, such as `EACCES` | it cannot be read                                         |
+| `ERR_UNDERNEATH_INVALID_KEY`        | it holds no key it can use, or is not private to the user |
+
+`writeKey` fails if the folder exists already, and removes what it wrote. A key on disk is only as
+safe as the disk.
 
 The functions that read and write key files are synchronous, as
-`fs.readFileSync` is: `readKey`, `readKeyFile` and `writeKey`, and for
-[client authorization](#client-authorization) `readClientKey`,
-`readClientKeys`, `writeClientKey`, `readClientPublicKey`,
-`readClientPublicKeys` and `writeClientPublicKey`. They block the event
-loop while the disk answers, so call them at start rather than while
-serving.
+`fs.readFileSync` is, those of
+[client authorization](#client-authorization) included. Call them at start
+rather than while serving.
 
 ## Listening
 
@@ -119,32 +116,25 @@ server.listen({ port: 80, onion: { key } }, () => {
 });
 ```
 
-- `server.address()` returns the onion address, with the family
-  `'onion'` and the port, as soon as the address is bound, before it is
-  published.
-- `'listening'` fires once the address is published on the Tor network,
-  which takes from seconds to several minutes. Hand the address out
-  then. The session emits `'reachable'` with the address at the same time.
-- A failed upload is tried again while the server waits. If the Tor client
-  gives the address up instead, the session emits `'unreachable'`, and
-  the server emits `'error'` with `ERR_UNDERNEATH_NOT_PUBLISHED` and is
-  closed. To try again, close every other server on the address, then call
-  `listen()` again.
-- After `'listening'`, the session emits `'unreachable'` when clients can
-  probably no longer reach the address, and `'reachable'` when they can
-  again. The server goes on listening, and the session usually keeps
-  trying. If the address stays unreachable while the session is online,
-  close every server on it and listen again.
-- A server that listens with `publish: false` and publishes later with
-  `setPublished(true)` learns the outcome from those two events alone. An
-  `'unreachable'` before the first `'reachable'` means that the address
-  was given up.
-- Several servers can listen on one key, each on a port of its own. The
-  clients, the defences and the publication belong to the address, not to
-  a port: a server on another port of an address already running must
-  ask for the same ones, or it fails with `ERR_INVALID_ARG_VALUE`, and
-  `setClientAuth()` and `setPublished()` on any of them change them for
-  all.
+How a server's address comes and goes:
+
+| When                                                               | The server                                                      | The session                               |
+| ------------------------------------------------------------------ | --------------------------------------------------------------- | ----------------------------------------- |
+| The address is bound                                               | `address()` returns it, with the family `'onion'` and the port  |                                           |
+| It is published, after seconds to several minutes: hand it out now | `'listening'`                                                   | `'reachable'`                             |
+| Clients can probably no longer reach it                            | goes on listening                                               | `'unreachable'`, and usually keeps trying |
+| They can again                                                     | goes on listening                                               | `'reachable'`                             |
+| The Tor client gives it up before it was published                 | `'error'` with `ERR_UNDERNEATH_NOT_PUBLISHED`, and it is closed | `'unreachable'`                           |
+
+A failed upload is tried again while the server waits. If an address was
+given up, or stays unreachable while the session is online, close every
+server on it and listen again.
+
+Several servers can listen on one key, each on a port of its own. The
+clients, the defences and the publication belong to the address, not to a
+port: a server on another port must ask for the same ones, or it fails
+with `ERR_INVALID_ARG_VALUE`, and `setClientAuth()` and `setPublished()`
+on any of them change them for all.
 
 The servers of `underneath/http`, `https`, `http2` and `tls` listen the
 same way, since they take their connections from a listener of this
@@ -163,12 +153,13 @@ server.on('listening', () => console.log(`http://${key.address}/`));
 ```
 
 An address can also run without being published: its servers accept
-connections, but no new client can find it. `onion: { key, publish: false }`
-starts it so, and `'listening'` then fires once it is bound;
-`server.setPublished(true)` publishes it later, and `false` stops
-publishing it while it keeps running. A descriptor already published
-cannot be withdrawn: a client that read it can still reach the address
-until it expires, within three hours.
+connections, but no new client can find it.
+
+| To                | Call                                         | What happens                                                                                                 |
+| ----------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Start unpublished | `listen({ onion: { key, publish: false } })` | `'listening'` fires once the address is bound                                                                |
+| Publish later     | `server.setPublished(true)`                  | the session's `'reachable'` tells of success, and an `'unreachable'` before it that the address was given up |
+| Stop publishing   | `server.setPublished(false)`                 | the servers run on; a client that read the descriptor can reach them until it expires, within three hours    |
 
 `onion.isOnionAddress(host)` says, offline, whether a host is a valid
 onion address or a name under one, and `onion.addressOf(publicKey)` makes
@@ -199,15 +190,19 @@ const response = await fetch(`http://${key.address}/`);
 console.log(await response.text()); // 'hello'
 ```
 
-An onion address is never looked up, since it has no IP address, and a
-lookup of one fails. A connection fails with
-`ERR_UNDERNEATH_ONION_NOT_FOUND` if the service is not published or not
-running, and with `ERR_UNDERNEATH_ONION_NO_ANSWER` if it is published but
-does not answer. If no answer comes within twenty seconds, the Tor client
-asks the service again beside the first attempt, on circuits of its own,
-up to three times in all, and uses the first connection made. The first
-attempt can go on for many minutes, so set a time limit of your own, such
-as `signal: AbortSignal.timeout(120_000)`.
+| Code                             | What happened                                             |
+| -------------------------------- | --------------------------------------------------------- |
+| `ERR_UNDERNEATH_ONION_NOT_FOUND` | the service is not published, or not running              |
+| `ERR_UNDERNEATH_ONION_NO_ANSWER` | it is published, but does not answer                      |
+| `ERR_UNDERNEATH_ONION_NEEDS_KEY` | it requires a client key, and the session has none for it |
+| `ERR_UNDERNEATH_ONION_WRONG_KEY` | it does not accept the session's key                      |
+
+If no answer comes within twenty seconds, the Tor client asks the service
+again beside the first attempt, on circuits of its own, up to three times
+in all, and uses the first connection made. An attempt can go on for many
+minutes, so set a time limit of your own, such as
+`signal: AbortSignal.timeout(120_000)`. An onion address has no IP
+address, so a lookup of one fails.
 
 ## Clients' addresses
 
@@ -234,22 +229,11 @@ const server = createServer((socket) => {
 server.listen({ port: 80, onion: { key, clientAddresses: 'circuit' } });
 ```
 
-What the address is:
-
-- an identifier of the client's circuit through the Tor network, written
-  as an IPv6 address in `100::/64`, the block reserved for discarding,
-  never one that code trusts as local;
-- the same for every connection on one circuit, and unrelated between
-  circuits;
-- derived with a key of the run, so it cannot be linked across restarts,
-  and reveals nothing about the client.
-
-What it is not:
-
-- not the client's address, and not a way to reach the client;
-- not a client's identity: one client can open many circuits, and so get
-  many addresses, as a client of a web server can come from many
-  addresses.
+| The address is                                                                                                         | It is not                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| an identifier of the client's circuit, in `100::/64`, the block reserved for discarding, which no code trusts as local | the client's address, or a way to reach the client                                |
+| the same for every connection on one circuit, and unrelated between circuits                                           | a client's identity: one client can open many circuits, and so get many addresses |
+| derived with a key of the run, so it cannot be linked across restarts                                                  | a hint about the client                                                           |
 
 It lets rate limiters, logs and sessions work per circuit. A rate
 limiter that groups IPv6 addresses by prefix must compare whole
@@ -290,66 +274,57 @@ server.on('listening', () => {
 
 On the service's side:
 
-- `clientAuth` takes 1 to `onion.MAX_CLIENTS` (160) `ClientPublicKey`s,
-  and the address admits those alone. Without it, the address admits the
-  clients the key came with: those of the service folder's
-  `authorized_clients`, for a key that `onion.readKey()` read from one,
-  and otherwise any client.
-- `server.setClientAuth(clients)` replaces them while the server keeps
-  listening: its connections continue, and a new descriptor, which only
-  the new clients can read, is published within a minute. An address
-  that admits any client can be limited to named ones this way, but not
-  opened again to any: for that, close every server on the address and
-  listen again without `clientAuth`, on a key that carries no clients,
-  such as `onion.importKey(key.export())`. A key that `readKey()` read
-  with an `authorized_clients` folder admits those clients again, and an
-  empty `clientAuth` fails with `ERR_OUT_OF_RANGE`.
-- The descriptor lists one entry for each client the address admits,
-  which anyone who fetches it can count, though not read. By default the
-  entries are padded with entries for keys nobody holds, which look the
-  same as a real client's, to the next multiple of 16, so the descriptor
-  shows only roughly how many clients there are. `clientPadding: n`, from
-  0 to `onion.MAX_CLIENTS`, replaces that rounding: the descriptor lists
-  `n` entries, or one for each client where there are more, so `0` lists
-  the clients alone. Choose `n` at least as large as the clients may grow
-  for their number to stay hidden. It stays while `setClientAuth()`
-  replaces the clients, and every server on one address must ask for the
-  same. An address that admits any client lists no entries.
-- A `ClientPublicKey` is not a secret. Its text, `descriptor:x25519:…`,
-  is what a client hands the operator: `ClientPublicKey.from(text)` reads
-  it, and `String(key)` writes it. `onion.readClientPublicKeys(dir)` reads
-  the `.auth` files of a C Tor service's `authorized_clients` folder, and
-  `onion.writeClientPublicKey(key, file)` writes one.
+| To                                   | Use                                                                                                      |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Admit clients                        | `clientAuth`, with 1 to `onion.MAX_CLIENTS` (160) `ClientPublicKey`s                                     |
+| Admit those of a C Tor folder        | a key read with `onion.readKey()`, and no `clientAuth`                                                   |
+| Admit anyone                         | no `clientAuth`, and a key that carries no clients                                                       |
+| Replace the clients                  | `server.setClientAuth(clients)`: connections continue, and a new descriptor is published within a minute |
+| Hide how many there are              | `clientPadding`, [below](#how-many-clients-an-address-shows)                                             |
+| Read and write a public key as text  | `ClientPublicKey.from(text)` and `String(key)`: `descriptor:x25519:…`, which is no secret                |
+| Read and write C Tor's `.auth` files | `onion.readClientPublicKeys(dir)`, `onion.writeClientPublicKey(key, file)`                               |
+
+An address that admits anyone can be limited with `setClientAuth()`, but
+not opened again: an empty list fails with `ERR_OUT_OF_RANGE`. To open it,
+close every server on the address and listen again without `clientAuth`, on
+a key that carries no clients, such as `onion.importKey(key.export())`.
 
 On the client's side:
 
-- The session's `clientKeys` option, or `session.addClientKey(key)`, gives
-  it the key for one service; `session.removeClientKey(address)` takes it
-  away. Keys are held in memory only.
-- `session.with({ clientKey: key })` makes a scope whose connections to
-  that service use the key, and no other connections. The Tor client
-  holds the key only while such a connection is being made, and lets go
-  of it once the last of them has been made, so there is nothing to
-  remove later. The scope keeps its own copy of the key, for its later
-  connections and its scopes, until it is closed and no longer
-  referenced; and as after `removeClientKey()`, the client may keep the
-  service's descriptor, which it read with the key, until the descriptor
-  expires. The client holds one key per service: while the session or
-  another scope uses another key for the same service, a connection
-  fails with `ERR_UNDERNEATH_ONION_KEY_IN_USE`, and `addClientKey()`
-  fails with it while a scope holds another key for the service.
-- `key.export()` and `onion.importClientKey(address, secret)` move a
-  `ClientKey` to and from the application's own store.
-  `importClientKey` clears the bytes it is given as soon as it takes
-  them, whether or not a key is made: pass a copy to keep them.
-  `onion.readClientKeys(dir)` reads the `.auth_private` files of a C Tor
-  `ClientOnionAuthDir`, `onion.readClientKey(file)` one of them, and
-  `onion.writeClientKey(key, file)` writes one.
-- A connection fails with `ERR_UNDERNEATH_ONION_NEEDS_KEY` if the service
-  requires a key and the session has none for it, and with
-  `ERR_UNDERNEATH_ONION_WRONG_KEY` if the service does not accept it.
-  A session holds at most 1024 client keys, one per service; a key for
-  another service after that fails with `ERR_UNDERNEATH_INVALID_CONFIG`.
+| To                                           | Use                                                                                          | How long it holds                                            |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Give the session a key                       | the option `clientKeys`, or `session.addClientKey(key)`                                      | until `session.removeClientKey(address)`; in memory only     |
+| Use a key for some connections alone         | `session.with({ clientKey: key })`                                                           | the Tor client holds it only while such a connection is made |
+| Keep a key in a store of your own            | `key.export()`, `onion.importClientKey(address, secret)`, which clears the bytes it is given |                                                              |
+| Read and write C Tor's `.auth_private` files | `onion.readClientKeys(dir)`, `onion.readClientKey(file)`, `onion.writeClientKey(key, file)`  |                                                              |
+
+| Code                              | What happened                                                                                 |
+| --------------------------------- | --------------------------------------------------------------------------------------------- |
+| `ERR_UNDERNEATH_ONION_NEEDS_KEY`  | the service requires a key, and the session has none for it                                   |
+| `ERR_UNDERNEATH_ONION_WRONG_KEY`  | the service does not accept the key                                                           |
+| `ERR_UNDERNEATH_ONION_KEY_IN_USE` | the session or a scope is using another key for the service: the client holds one per service |
+| `ERR_UNDERNEATH_INVALID_CONFIG`   | the session holds 1024 client keys, the most it can                                           |
+
+After a key is removed, or a scope's connection is made, the Tor client
+may keep the service's descriptor, which it read with the key, until the
+descriptor expires. A scope keeps its own copy of the key until it is
+closed and no longer referenced.
+
+### How many clients an address shows
+
+The descriptor lists one entry for each client the address admits. Anyone
+who fetches it can count the entries, though not read them, so it is
+padded with entries that look the same and that nobody holds a key for:
+
+| `clientPadding`                    | The descriptor lists                                     |
+| ---------------------------------- | -------------------------------------------------------- |
+| Not given                          | the clients, padded to the next multiple of 16           |
+| `n`, from 0 to `onion.MAX_CLIENTS` | `n` entries, or one for each client where there are more |
+| `0`                                | the clients alone                                        |
+
+Choose an `n` at least as large as the clients may grow. It stays while
+`setClientAuth()` replaces the clients, and every server on one address
+must ask for the same. An address that admits anyone lists no entries.
 
 The clients an address admits decide who can find it, not who may use
 it: a client whose key is removed may still reach the address for a while
@@ -361,13 +336,10 @@ checks who is at the other end in its own protocol.
 Each onion address has introduction points, relays where clients first
 ask for it. Two options of `onion` limit what reaches the service:
 
-- `introductionRate: { perSecond, burst }` asks the introduction points
-  to pass on at most `perSecond` clients a second, in bursts of at most
-  `burst`, and to drop the rest before they reach this machine. By
-  default, the Tor network sets the rate.
-- `introductionPoints`, from 3 to 20, is how many introduction points the
-  address keeps. More spread a flood, but cost more circuits. The default
-  is 3.
+| Option                                   | What it does                                                                                                          | Default                    |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `introductionRate: { perSecond, burst }` | the introduction points pass on at most `perSecond` clients a second, in bursts of at most `burst`, and drop the rest | the Tor network's own rate |
+| `introductionPoints`                     | how many the address keeps, from 3 to 20: more spread a flood, and cost more circuits                                 | 3                          |
 
 The package offers no proof of work, the third defence of onion
 services: see [Limitations](limitations.md).

@@ -18,28 +18,16 @@ chapter says exactly what each covers.
 
 ## What is left out
 
-- **UDP beyond the local network.** Tor carries no datagrams, so
-  `underneath/dgram` sends only to private addresses of this machine and
-  its network, through the gate, never to the internet. It sends no
-  broadcast and no multicast, joins no group, and binds one private
-  address, never every interface.
-- **Proof of work for onion services.** The package is built without it.
-  A server cannot ask its clients for proof of work, and a client cannot
-  solve it: an onion service that asks for it while under attack serves
-  the clients that solve it first, so a connection from this package may
-  wait or fail until the attack ends.
-- **A blocking interface.** Node.js does not block, so there is none.
-- **Socket tuning**: binding to an interface, packet marks, VLAN
-  priority, Multipath TCP and the like. A stream through Tor has no
-  socket of its own on this machine to tune.
-- **Members that need Node's own socket handle**, such as the `fd` and
-  `onread` options of a socket, the `blockList` option of a server, and
-  `cluster`'s sharing of a listening socket between workers. A server's
-  `listen({ fd })` or `listen(handle)` throws `ERR_INVALID_ARG_VALUE`
-  rather than listen somewhere else.
-  `net.BlockList` and `net.SocketAddress` themselves are values that need
-  no socket: take them from `node:net`, and check a socket's
-  `remoteAddress` against a block list in the application.
+| Left out                                                                                               | Why, and what that means                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| UDP beyond the local network                                                                           | Tor carries no datagrams. `underneath/dgram` reaches private addresses alone, with no broadcast and no multicast.                                                                                   |
+| Proof of work for onion services                                                                       | The package is built without it. A server cannot ask for it, and a client cannot solve it, so a connection to a service that asks for it while under attack may wait or fail until the attack ends. |
+| A blocking interface                                                                                   | Node.js does not block.                                                                                                                                                                             |
+| Socket tuning, such as binding to an interface, packet marks, VLAN priority, Multipath TCP             | A stream through Tor has no socket of its own on this machine.                                                                                                                                      |
+| The options `fd`, `onread` and `blockList`, `listen(handle)`, and `cluster`'s shared listening sockets | They need Node's own socket handle. `listen()` throws `ERR_INVALID_ARG_VALUE` rather than listen somewhere else.                                                                                    |
+
+Check a socket's `remoteAddress` against a `net.BlockList` of `node:net` in
+the application, in place of the option.
 
 Classes the package does not replace are Node's own, and come from Node's
 modules: `http.IncomingMessage`, `http.ServerResponse`,
@@ -48,37 +36,18 @@ servers and clients produce them unchanged.
 
 ## Where the modules differ from Node's own
 
-Each is described in its chapter:
-
-- `net.Socket` members that cannot mean what they mean in Node.js do as
-  little as is true rather than throw: `setNoDelay`, `setKeepAlive`,
-  `resetAndDestroy`, the addresses of a connection through Tor, and the
-  rest in [the table](modules.md#how-a-socket-differs). A socket is a
-  `stream.Duplex`, not a `net.Socket`.
-- A server never listens on every interface: with no host, it listens on
-  `localhost`.
-- `dns` looks up addresses alone: other record types and
-  `lookupService` fail with `ENOTIMP`, every `ttl` is `0`, and resolvers'
-  servers cannot be set. See [Moving code over](modules.md).
-- `dgram` binds the loopback address when no address is given, and
-  refuses broadcast and multicast; the rest is in
-  [the table](modules.md#how-a-datagram-socket-differs).
-- A connection that would leave Tor's protection, to a private address, a
-  Unix socket or a named pipe, passes the session's gate, which can
-  refuse it with `ERR_UNDERNEATH_REFUSED`.
-- A client of an onion service has no `remoteAddress` unless the server
-  asks for circuit addresses. See
-  [Clients' addresses](onion-services.md#clients-addresses).
-- A server on an onion address emits `'listening'` once the address is
-  published, which takes from seconds to several minutes, where a server
-  of `node:net` emits it at once.
-- Through Tor, `socket.end()` stops writing but tells the peer nothing,
-  since Tor cannot close one direction of a stream: a protocol that waits
-  for the peer's end before it answers does not work through Tor. See
-  [Moving code over](modules.md#how-a-socket-differs).
-- nock and other tools that intercept HTTP requests answer them before
-  the session is reached, and see nothing of `underneath/net`; see
-  [Testing](testing.md#with-other-tools).
+| What                                                           | Here                                                                                                | See                                                                       |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `net.Socket` members that mean nothing through Tor             | do as little as is true rather than throw                                                           | [How a socket differs](modules.md#how-a-socket-differs)                   |
+| The class of a socket                                          | a `stream.Duplex`, not a `net.Socket`                                                               | [`underneath/net`](modules.md#a-socket-is-a-stream)                       |
+| `end()` through Tor                                            | stops writing but tells the peer nothing, so a protocol that waits for the peer's end does not work | [Ending a connection](modules.md#ending-a-connection)                     |
+| A server with no host                                          | listens on `localhost`, never on every interface                                                    | [Listening](modules.md#listening)                                         |
+| `dns`                                                          | addresses alone; other record types and `lookupService` fail with `ENOTIMP`                         | [`underneath/dns`](modules.md#underneathdns-and-underneathdnspromises)    |
+| `dgram` with no address                                        | binds loopback                                                                                      | [How a datagram socket differs](modules.md#how-a-datagram-socket-differs) |
+| A connection to a private address, a Unix socket, a named pipe | passes the gate, which can refuse it with `ERR_UNDERNEATH_REFUSED`                                  | [The gate](sessions.md#the-gate)                                          |
+| `remoteAddress` of an onion service's client                   | `undefined`, unless the server asks for circuit addresses                                           | [Clients' addresses](onion-services.md#clients-addresses)                 |
+| `'listening'` on an onion address                              | comes once it is published, after seconds to several minutes                                        | [Listening](onion-services.md#listening)                                  |
+| nock and other tools that intercept requests                   | answer before the session is reached                                                                | [With other tools](testing.md#with-other-tools)                           |
 
 ## On the machine
 
@@ -119,10 +88,15 @@ It needs Node.js 25 or later.
 
 ## Platforms
 
-The native addon is built for Linux (glibc 2.17 or later: x64, arm64,
-ppc64le, s390x, and armv7 on Node.js 22; musl: x64, arm64), macOS (arm64, x64) and
-Windows (x64, arm64). There is no WebAssembly build, which could not
-reach the network, and no build from source at install time.
+| System                     | Architectures                                       |
+| -------------------------- | --------------------------------------------------- |
+| Linux, glibc 2.17 or later | x64, arm64, ppc64le, s390x, and armv7 on Node.js 22 |
+| Linux, musl                | x64, arm64                                          |
+| macOS                      | arm64, x64                                          |
+| Windows                    | x64, arm64                                          |
+
+There is no WebAssembly build, which could not reach the network, and no
+build from source at install time.
 
 A bundler that packs a server program into one file must leave
 `underneath` out, as an external package: at run time the package reads

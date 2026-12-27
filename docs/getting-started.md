@@ -73,7 +73,7 @@ server on the program's behalf, the exit relay, can read it, as anyone
 on the path to a server could without Tor. Use TLS for anything that
 should stay private.
 
-## `fetch`
+## fetch
 
 The package's `fetch` is Node's own `fetch`, with its connections made
 through Tor:

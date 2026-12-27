@@ -53,15 +53,18 @@ or a name in `hosts`, fails on first use.
 | `clientKeys`  | Keys for onion services that require client authorization. One a service: two different keys for one service throw `ERR_INVALID_ARG_VALUE`. See [Onion services](onion-services.md). | none                    |
 | `hosts`       | Addresses for names, as a hosts file gives them. See [Names given in code](#names-given-in-code).                                                                                    | none                    |
 
-The name is used as the name of the state's folder, so it must be a plain
-file name on every system: letters, digits, `-`, `_` and `.`, at most 64
-bytes, not starting or ending with a dot, and not a name that Windows
-reserves for a device, such as `con`, `nul` or `com1`, with any
-extension. A session with any other name fails on first use with
-`ERR_UNDERNEATH_INVALID_CONFIG`. The name is folded to lower case, so
-`MyApp` and `myapp` are one application. Give each application a
-name of its own rather than use the default session's, `'default'`,
-which any other program on the machine that uses the package may share.
+### The name
+
+| Rule           | Which                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------- |
+| Characters     | letters, digits, `-`, `_` and `.`, at most 64 bytes, with no dot at the start or end    |
+| Refused        | names Windows reserves for a device, such as `con`, `nul` or `com1`, with any extension |
+| Upper case     | folded to lower case: `MyApp` and `myapp` are one application                           |
+| Any other name | fails on first use with `ERR_UNDERNEATH_INVALID_CONFIG`                                 |
+
+Give each application a name of its own. The default session's,
+`'default'`, may be shared by any other program on the machine that uses
+the package.
 
 ## Events
 
@@ -139,20 +142,21 @@ report them, and `strict` does not refuse them. The network sees that
 this machine connects to them. Only a program that makes the connection
 to a bridge, a pluggable transport, passes the gate.
 
-The application's names are reached by these rules, and none is looked up
-on this machine:
+Where a connection goes depends on what the application names. No name of
+the application's is looked up on this machine:
 
-- `localhost` and its subdomains go to loopback.
-- A name that the session's `hosts`, `setHost()` or the hosts file
-  answers goes to those addresses: directly, through the gate, when they
-  are private, and through Tor, by address, when they are public.
-- Another local name, such as `printer` or `nas.local`, fails with
-  `ERR_UNDERNEATH_LOCAL_NAME`.
-- Any other name is looked up by the exit relay.
-- An onion address goes to the onion service.
+| Destination                                                | How it is reached                                                                    |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| A public address                                           | through Tor                                                                          |
+| Any name not listed below                                  | through Tor, looked up by the exit relay                                             |
+| An onion address                                           | through Tor, to the onion service                                                    |
+| `localhost` and its subdomains                             | directly, through the gate, on loopback                                              |
+| A private address                                          | directly, through the gate                                                           |
+| A Unix socket or named pipe                                | directly, through the gate                                                           |
+| A name that `hosts`, `setHost()` or the hosts file answers | by those addresses: private ones directly, through the gate, public ones through Tor |
+| Another local name, such as `printer` or `nas.local`       | not at all: `ERR_UNDERNEATH_LOCAL_NAME`                                              |
 
-A private address that the application gives goes directly, through the
-gate. Names are ASCII: give an international name in its `xn--` form.
+Names are ASCII: give an international name in its `xn--` form.
 
 `refuse` refuses the exposures it names, and `strict` refuses them all.
 A refused call fails with `ERR_UNDERNEATH_REFUSED`, and the error's
@@ -186,16 +190,27 @@ rules of their own as well as the session's. Pass it wherever a session
 is taken. Its agents and its `fetch` dispatcher are its own, so HTTP
 connections are never pooled across scopes.
 
-| Option      | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `isolation` | Keeps the scope's connections through Tor on circuits of their own, which no connection under another key shares.                                                                                                                                                                                                                                                                                                                                 |
-| `fresh`     | Gives each connection and lookup the scope opens through Tor a circuit of its own, which nothing else shares. It replaces `isolation`, and is replaced by it, in a scope of the scope; both in one call throw `ERR_INVALID_ARG_VALUE`.                                                                                                                                                                                                            |
-| `clientKey` | A client key for one onion service that requires client authorization, which the scope's connections to that service use, and which the Tor client holds only while they are made.                                                                                                                                                                                                                                                                |
-| `family`    | `4` or `6`: its lookups give only addresses of that family; a connection by a name the session knows uses only those, and one by name through Tor asks an exit relay that reaches that family for that family alone.                                                                                                                                                                                                                              |
-| `refuse`    | Exposures it refuses, beyond the session's.                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `strict`    | Refuses every exposure.                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `hostsFile` | `false` reads no hosts file; names given with `hosts` still answer.                                                                                                                                                                                                                                                                                                                                                                               |
-| `exit`      | The exit relay, one rule of three: `keep` keeps one for each host, `ports` picks one that also allows those ports, at most 64 different ones, and `share` uses the one a `keep` or `ports` connection kept. `ports` and `share` apply to connections by address; one by name takes its own path. Each is a preference: where it cannot be met, the connection takes the path it would otherwise take. A scope of a scope keeps its parent's rule. |
+| Option      | What it does                                                                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isolation` | Keeps its connections through Tor on circuits that no connection under another key shares.                                                  |
+| `fresh`     | `true` gives each of its connections and lookups a circuit of its own, which nothing else shares.                                           |
+| `clientKey` | A client key for one onion service, for this scope's connections alone. See [Client authorization](onion-services.md#client-authorization). |
+| `family`    | `4` or `6`: its lookups give, and its connections by name use, addresses of that family alone.                                              |
+| `refuse`    | Exposures it refuses, beyond the session's.                                                                                                 |
+| `strict`    | Refuses every exposure.                                                                                                                     |
+| `hostsFile` | `false` reads no hosts file; names given with `hosts` still answer.                                                                         |
+| `exit`      | Chooses the exit relay: see [below](#choosing-the-exit-relay).                                                                              |
+
+`isolation` and `fresh` in one call throw `ERR_INVALID_ARG_VALUE`; in a
+scope of a scope, the later one replaces the earlier.
+
+### Choosing the circuits
+
+| To                                                            | Use                                                                         | Cost                                        |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------- |
+| Keep one user, or one activity, apart from another            | `isolation: key`, one key for each                                          | one more circuit for each key               |
+| Keep every connection apart, such as those to different peers | `fresh: true`                                                               | slower: each waits for a circuit of its own |
+| Leave the circuits used so far, for the whole session         | [`session.renewCircuits()`](#suspending-a-changed-network-and-new-circuits) | new circuits for what follows               |
 
 An application that acts for several users at once gives each a scope,
 so the exit relays cannot link one user's traffic to another's through a
@@ -217,12 +232,9 @@ await forBob.body?.cancel();
 Two circuits may still pass through the same relays; isolation keeps
 them apart, not their relays.
 
-Where no two connections should share a circuit at all, such as
-connections made on behalf of different peers, `fresh: true` gives each
-connection and lookup a circuit of its own. It is slower: each waits for
-a circuit to be built for it. A connection opened with
-[`beside`](modules.md) is the one exception, by request: it
-goes on the circuit of the socket it names, even one in a `fresh` scope.
+With `fresh: true`, only a connection opened
+[`beside`](modules.md#the-same-address-as-another-connection-beside)
+another shares a circuit, since it asks to:
 
 ```ts
 import { Session } from 'underneath';
@@ -236,16 +248,32 @@ one.on('error', () => one.destroy());
 two.on('error', () => two.destroy());
 ```
 
-A site that expects the requests of one login to come from one address
-gets that with `exit: { keep: true }`: the first connection to a host
-keeps its path, and the scope's later connections to the host leave
-through its exit relay. A kept path lasts while connections come at
-least once every thirty minutes. If it has closed, the next connection
-keeps a new one, through another exit relay, and if its exit relay
-refuses a port, a connection to that port takes another path: the
-address the site sees can change, and a site that ends a login when it
-does needs the login again. `session.renewCircuits()` lets go of every
-kept path.
+### Choosing the exit relay
+
+`exit` takes one rule of three:
+
+| Rule                     | What it does                                                   | For connections        |
+| ------------------------ | -------------------------------------------------------------- | ---------------------- |
+| `{ keep: true }`         | keeps one exit relay for each host, so a site sees one address | by name and by address |
+| `{ ports: [21, 50000] }` | picks an exit relay that also allows these ports, at most 64   | by address             |
+| `{ share: true }`        | uses the exit relay that a `keep` or `ports` connection kept   | by address             |
+
+`keep` suits a site that expects the requests of one login to come from
+one address. A rule is a preference: where it cannot be met, the
+connection takes the path it would otherwise take. A scope of a scope
+keeps its parent's rule.
+
+| When                                                | What becomes of a kept path                                     |
+| --------------------------------------------------- | --------------------------------------------------------------- |
+| Connections come at least once every thirty minutes | it lasts                                                        |
+| It has closed                                       | the next connection keeps a new one, through another exit relay |
+| Its exit relay refuses a port                       | a connection to that port takes another path                    |
+| `session.renewCircuits()` is called                 | every kept path is let go of                                    |
+
+So the address a site sees can change, and a site that ends a login when
+it does needs the login again.
+
+### What a scope may do
 
 A scope may refuse more than its session, never less, and a scope of a
 scope adds its rules to its parent's. What code does through a scope
@@ -263,16 +291,17 @@ const socket = connect({ host: '192.168.1.20', port: 631, session: plugins });
 socket.on('error', (error: NodeJS.ErrnoException) => console.error(error.code)); // ERR_UNDERNEATH_REFUSED
 ```
 
-A scope emits the events of what it does itself, such as `'exposure'`,
-`'connectFailed'` and `'reachable'`; the session emits them too. Events
-of joining the Tor network, `'starting'`, `'ready'`, `'stateDiscarded'`
-and `'stateNotKept'`, go to the session and to the scope whose call
-started it; other events of the whole session, such as `'offline'` and
-`'obsolete'`, go to the session alone. A scope lives until it is closed,
-whether or not its session is, and closing a scope closes only the
-scope: the client runs while any session or scope of its name is open.
-Closing a session or a scope closes the idle connections of its agents
-and dispatchers, so none carries a request after it is closed.
+| Event                                                                            | Goes to                                         |
+| -------------------------------------------------------------------------------- | ----------------------------------------------- |
+| What a scope does itself, such as `'exposure'`, `'connectFailed'`, `'reachable'` | the scope and the session                       |
+| `'starting'`, `'ready'`, `'stateDiscarded'`, `'stateNotKept'`                    | the session and the scope whose call started it |
+| What concerns the whole session, such as `'offline'`, `'obsolete'`               | the session alone                               |
+
+| Closing                               | What closes                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------ |
+| A scope                               | the scope alone, with the idle connections of its agents and dispatchers |
+| A session                             | the same of the session: its scopes live on                              |
+| The last session or scope of the name | the Tor client                                                           |
 
 ## Names given in code
 
@@ -311,14 +340,12 @@ contend for the same state folder. Two copies of the package installed
 side by side, at different versions, load two copies of the addon, each
 with a registry of its own, so give their sessions different names.
 
-They must agree on their options, `hosts` and `clientKeys` among them. A
-`Session` whose name is open with other options fails on first use with
-`ERR_UNDERNEATH_SESSION_CONFLICT`. Only the `Session` that opened the
-session gives it its `hosts` and `clientKeys`; a later one checks that it
-names the same. `setHost()`, `deleteHost()`, `addClientKey()` and
-`removeClientKey()`, called on any of them, change the session that all
-of them share. The shared session stays open until the last `Session` of
-its name closes.
+| What                                                               | With several `Session`s of one name                                                          |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Options, `hosts` and `clientKeys` among them                       | must be the same, or the later one fails on first use with `ERR_UNDERNEATH_SESSION_CONFLICT` |
+| `hosts`, `clientKeys`                                              | are given by the one that opened the session; a later one only checks that it names the same |
+| `setHost()`, `deleteHost()`, `addClientKey()`, `removeClientKey()` | change the session for all of them                                                           |
+| `close()`                                                          | the session stays open until the last of them closes                                         |
 
 ## Closing and exit
 
@@ -327,11 +354,14 @@ made, and what is worth keeping is sealed into the state. Calling it again
 does nothing, and a closed session fails every call with
 `ERR_UNDERNEATH_CLOSED`. `await using` closes it at the end of a block.
 
-Every session still open closes when the process exits, through one
-`'exit'` listener the package adds when the first session opens. It
-covers a natural end, `process.exit()`, an uncaught exception and an
-unhandled rejection. `closeSync()` is what it calls; use it in an `'exit'`
-listener of your own, where nothing asynchronous runs.
+| How the process ends                                                       | What becomes of an open session                              |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| By itself, `process.exit()`, an uncaught exception, an unhandled rejection | it closes, through one `'exit'` listener of the package      |
+| `SIGTERM`, `SIGINT`                                                        | nothing closes it, unless the application handles the signal |
+| `SIGKILL`, a crash in native code                                          | nothing closes it: the state is that of its last seal        |
+
+`closeSync()` closes a session where nothing asynchronous runs, such as in
+an `'exit'` listener of your own.
 
 The package installs no signal handlers: what a signal does is the
 application's choice. Node's default for `SIGTERM` and `SIGINT` ends the
@@ -353,37 +383,30 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 }
 ```
 
-A process that is killed with `SIGKILL`, or crashes in native code, runs
-nothing. Its session keeps the state from its last seal, which happens
-while the client runs, so the next run still starts warm. Where the
-system offers no folder in memory, as on macOS and Windows, the client's
-working files stay on disk, readable by the user, until the next run of
-the same application removes them.
+After a kill or a crash, the next run still starts warm, since the state is
+sealed while the client runs. Where the system offers no folder in memory,
+as on macOS and Windows, the client's working files stay on disk, readable
+by the user, until the next run of the same application removes them.
 
 ## Suspending, a changed network, and new circuits
 
-- `suspend()` puts the Tor client to sleep while the application cannot
-  use the network, such as an Electron app that is hidden or a laptop
-  whose lid is closed. Its background work stops, though the onion
-  addresses it listens on keep theirs, and the next connection wakes it,
-  as `resume()` does.
-- `networkChanged()` tells the session that the machine's network
-  changed: new connections are not put on circuits used over the old
-  network, and the client is woken.
+| Call               | When                                                                                            | What it does                                                                         | Open connections through Tor |
+| ------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------- |
+| `suspend()`        | the application cannot use the network, as with a laptop's lid closed or an Electron app hidden | puts the Tor client to sleep; onion addresses stay, and the next connection wakes it | stay                         |
+| `resume()`         | it can again                                                                                    | wakes the client                                                                     | stay                         |
+| `networkChanged()` | the machine's network changed                                                                   | wakes the client, and puts new connections on new circuits                           | stay                         |
+| `reconnect()`      | traffic should move to the new network at once                                                  | connects anew to each relay, and closes the old connection where that succeeds       | fail with an error           |
+| `renewCircuits()`  | one activity must not share circuits with the one before, as when a user signs out              | puts new connections on new circuits, and lets go of kept exit relays                | stay                         |
 
-Nothing needs them: a session that is never told finds out as connections
-fail.
+Nothing needs these calls: a session that is never told finds out as
+connections fail. None does anything before the session has connected.
 
-The Tor client keeps a connection to a relay for as long as it works, so
-its traffic may stay on the old network after the machine has a better
-one, such as a laptop back on a cable while its Wi-Fi stays up.
-`reconnect()` moves it: the client tries a new connection to each relay it
-is connected to and, where that succeeds, closes the old one. Every
-connection through Tor on it fails with an error, those an HTTP agent or a
-dispatcher keeps alive among them, and servers on onion addresses are
-reached again once the client has set them up anew. The session does not
-watch the machine's network and never does this by itself: call it when
-the application can bear the cut.
+`reconnect()` is for a machine whose old network still works, such as a
+laptop back on a cable while its Wi-Fi stays up: the Tor client would
+otherwise stay on the old one. It also ends the connections that agents
+and dispatchers keep alive, and servers on onion addresses are reached
+again once the client has set them up anew. The session never does this by
+itself, so call it when the application can bear the cut:
 
 ```ts
 import { Session } from 'underneath';
@@ -404,17 +427,14 @@ async function moved(): Promise<void> {
 }
 ```
 
-`renewCircuits()` puts the next connections on new paths through the
-Tor network: no circuit a connection has used is used again, except by
-a connection opened `beside` a socket still on it, and the exit
-relays kept with `exit: { keep: true }` are let go of. A new circuit may
-still pass through the same relays, its exit relay among them, so it
-does not promise a server another address. Connections already open stay
-on their circuits, and so do those an HTTP agent or a dispatcher keeps
-alive: close them, or use a new scope, where one activity must not reuse
-the connections of the one before, such as when the user signs out.
+After `renewCircuits()`:
 
-Each of these does nothing before the session has connected.
+- a new circuit may still pass through the same relays, its exit relay
+  among them, so a server may see the same address;
+- connections that an agent or a dispatcher keeps alive stay on their
+  circuits: close them, or use a new scope;
+- a connection opened `beside` a socket still goes on that socket's
+  circuit.
 
 ## State between runs
 
@@ -426,34 +446,31 @@ The onion keys the session keeps with `keepOnionKey()` are sealed beside
 it, in a second file; [Onion services](onion-services.md#keys) covers
 them.
 
-- `persist: true` keeps it.
-- `persist: 'freshGuards'` keeps it, but chooses the relays it enters the
-  Tor network through afresh.
-- `persist: false` keeps nothing, and the session cannot keep onion
-  keys.
+| `persist`           | What is kept                                                                  |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `true`, the default | the state                                                                     |
+| `'freshGuards'`     | the state, but the relays it enters the Tor network through are chosen afresh |
+| `false`             | nothing, and the session cannot keep onion keys                               |
 
-If the kept state cannot be used, the session discards it and emits
-`'stateDiscarded'`; if it cannot keep state this run, it emits
-`'stateNotKept'` and runs without.
+| Event              | What happened                                            |
+| ------------------ | -------------------------------------------------------- |
+| `'stateDiscarded'` | the kept state could not be used, and was discarded      |
+| `'stateNotKept'`   | the session cannot keep state this run, and runs without |
 
 ### Containers and serverless hosts
 
 A host whose home folder cannot be written keeps no state unless the
 application names a folder:
 
-- `stateDir`: where the state and its onion keys are kept, in a folder
-  named after the application inside it. On AWS Lambda, where only `/tmp`
-  can be written, that is `/tmp`; a warm instance then starts its next
-  invocation from what the last one kept.
-- `workDir`: a folder that exists, in which the session makes its working
-  folder, in place of memory or the system's temporary folder.
-- `identity`: the identity the state is sealed for, in place of the one
-  the session detects from the user and the machine. With it, the same
-  identity and name open the kept state and onion keys on any machine,
-  such as a container that moves between hosts with a volume of its own.
-  Use a secret, 32 random bytes kept in the platform's secret store,
-  rather than an identifier. If it is lost, what was sealed for it
-  cannot be opened again.
+| Option     | What it names                                                                                                   | Example                                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `stateDir` | the folder the state and the onion keys are kept in, in a folder named after the application                    | `/tmp` on AWS Lambda, where nothing else can be written: a warm instance starts from what the last call kept |
+| `workDir`  | a folder that exists, for the working files, in place of memory or the system's temporary folder                | a volume of the container                                                                                    |
+| `identity` | what the state is sealed for, in place of the user and the machine: the same identity and name open it anywhere | a container that moves between hosts with its volume                                                         |
+
+For `identity`, use a secret, 32 random bytes kept in the platform's
+secret store, rather than an identifier. If it is lost, what was sealed
+for it cannot be opened again.
 
 ```ts no-run
 import { Session } from 'underneath';
@@ -489,8 +506,18 @@ does not belong to the user alone.
 ## Bridges
 
 On a network that blocks Tor, the session can reach it through bridges,
-with the pluggable transports they need: at most 256 bridges and 16
-transports, each program with at most 64 arguments.
+relays that are not listed publicly:
+
+| The bridge line begins with                        | What it needs                                       | With `strict`                                        |
+| -------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------- |
+| an address                                         | nothing more                                        | works                                                |
+| the name of a pluggable transport, such as `obfs4` | a program for that transport, given in `transports` | refused, since the program makes its own connections |
+
+| Limit                  | At most |
+| ---------------------- | ------- |
+| Bridges                | 256     |
+| Transports             | 16      |
+| Arguments of a program | 64      |
 
 ```ts
 import { Session } from 'underneath';

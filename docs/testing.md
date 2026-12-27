@@ -7,7 +7,7 @@ demand. `underneath/testing` provides a session that runs every
 connection in memory instead. It comes with the package, and is loaded
 only when a test imports it.
 
-## `TestSession`
+## TestSession
 
 A `TestSession` is a `Session`, with the same interface, so code under
 test takes it wherever it takes a session: the `session` option of `net`,
@@ -46,15 +46,16 @@ test('reads the latest version', async () => {
 
 ## Routes
 
-`routes` maps where a connection goes to what handles it. A key is a
-`'host:port'`, `'[::1]:80'` for an IPv6 address, `'….onion:80'` for a
-valid onion address, which takes its subdomains too, or the path of a
-Unix socket or named pipe, which starts with `/`, `\\`, `./` or `../`
-and is matched as the file it names. On Windows a path must be a local
-pipe's name, `\\.\pipe\` and a name, as it must be there in a real
-session. Two wildcards
-take what has no route of its own: `'*:443'` takes every host at port 443,
-and `'*'` every host at any port.
+`routes` maps where a connection goes to what handles it:
+
+| Key                                                                      | Takes                                                                                     |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `'api.example.com:80'`                                                   | a host at a port                                                                          |
+| `'[::1]:80'`                                                             | an IPv6 address at a port                                                                 |
+| `'….onion:80'`                                                           | a valid onion address at a port, and its subdomains                                       |
+| `'/run/app.sock'`, `'./app.sock'`, `'../app.sock'`, `'\\\\.\\pipe\\app'` | a Unix socket or named pipe, matched as the file it names; on Windows, a local pipe alone |
+| `'*:443'`                                                                | every host at port 443 that has no route of its own                                       |
+| `'*'`                                                                    | every host at any port that has no route of its own                                       |
 
 A handler is either:
 
@@ -106,27 +107,28 @@ internet does at the exit relay.
 `session.route(target, handler)` adds or replaces a route while the test
 runs, and `session.route(target, null)` removes it.
 
-A connection with no route fails as a real one would: with
-`ECONNREFUSED`, as if the destination refused it, or with `ENOTFOUND`
-for a name nothing in the session knows. One to an onion address that
-nothing serves fails with `ERR_UNDERNEATH_ONION_NOT_FOUND`.
+A connection with no route fails as a real one would:
+
+| To                                   | Fails with                       |
+| ------------------------------------ | -------------------------------- |
+| A host or address with no route      | `ECONNREFUSED`                   |
+| A name nothing in the session knows  | `ENOTFOUND`                      |
+| An onion address that nothing serves | `ERR_UNDERNEATH_ONION_NOT_FOUND` |
 
 ## Lookups
 
-`lookups` gives the addresses each name has. An entry stands for the
-hosts file if its name is of local form, such as `db.internal`, or it
-lists a private address, which no exit relay would answer; a connection
-by such a name goes to its addresses, through the gate, directly, for a
-private address, and a scope with `hostsFile: false` does not read it.
-Any other entry, and `'*'`, which answers for every other name but an
-onion address, stands for the exit relay's answer: it is given once the
-session has joined the Tor network, without its private addresses, and
-a connection by the name goes through Tor by name, to the route of the
-name or of one of its addresses. `session.setHost()` comes first, as the
-address book does, and `deleteHost()` leaves the entries of `lookups`.
-`localhost` needs no entry. The `hosts` option fills the address book as
-a session's does, so code that builds its session with `hosts` takes a
-test session built the same way.
+`lookups` gives the addresses each name has. What an entry stands for
+depends on its name and addresses:
+
+| Entry                                                                      | Stands for                                                                                                   | A connection by the name goes                                            |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| A name of local form, such as `db.internal`, or one with a private address | the hosts file                                                                                               | to its addresses, a private one directly, through the gate               |
+| Any other name, and `'*'`, for every other name but an onion address       | the exit relay's answer, given once the session has joined the Tor network and without its private addresses | through Tor by name, to the route of the name or of one of its addresses |
+
+`localhost` needs no entry. The option `hosts` and `session.setHost()` come
+first, as in a real session, and `deleteHost()` leaves the entries of
+`lookups`. A scope with `hostsFile: false` does not read those that stand
+for the hosts file.
 
 ```ts
 import assert from 'node:assert/strict';
@@ -193,10 +195,12 @@ session.failRoute('api.example.com', null);
 await session.close();
 ```
 
-`bootstrap` sets how joining the Tor network goes: `{ delay }` makes it
-take that many milliseconds before `'ready'`, and `{ fails: true }` makes
-`ready()` and every connection through Tor fail with
-`ERR_UNDERNEATH_TOR_UNREACHABLE`.
+`bootstrap` sets how joining the Tor network goes:
+
+| `bootstrap`       | What happens                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| `{ delay: 500 }`  | it takes 500 milliseconds before `'ready'`                                            |
+| `{ fails: true }` | `ready()` and every connection through Tor fail with `ERR_UNDERNEATH_TOR_UNREACHABLE` |
 
 ## Events
 
@@ -280,7 +284,7 @@ assert.equal(String(msg), 'page');
 printer.close();
 ```
 
-## Plain `fetch` and `http.get`
+## Plain fetch and http.get
 
 Code that uses Node's own defaults, the global `fetch` or `http.get`
 without an agent, is tested through `useForDefaults({ session })`:
