@@ -143,7 +143,7 @@
       "omitted": "a feature for testing the core; the package's tests use underneath/testing."
     },
     "onion_proof_of_work": {
-      "omitted": "proof of work links LGPL code into the core, and the package's binaries contain only permissively licensed code, so they are built without the feature; docs/limitations.md says what that leaves out."
+      "omitted": "the package is built without proof of work; docs/limitations.md says what that leaves out."
     }
   },
   "items": {
@@ -2076,7 +2076,7 @@
       "digest": "2290efa8340351ff"
     },
     "onion::Defences::proof_of_work": {
-      "omitted": "the package's binaries are built without proof of work, which links LGPL code into the core, so the defences never ask for it.",
+      "omitted": "the package is built without proof of work, so the defences never ask for it.",
       "digest": "dfb06f3870e57cec"
     },
     "onion::Defences::with_introduction_points": {

@@ -23,13 +23,11 @@ chapter says exactly what each covers.
   its network, through the gate, never to the internet. It sends no
   broadcast and no multicast, joins no group, and binds one private
   address, never every interface.
-- **Proof of work for onion services.** The algorithms it needs are
-  available only under the LGPL, and the package's binaries contain
-  only permissively licensed code. A server cannot ask its clients for
-  proof of work, and a client cannot solve it: an onion service that
-  asks for it while under attack serves the clients that solve it first,
-  so a connection from this package may wait or fail until the attack
-  ends.
+- **Proof of work for onion services.** The package is built without it.
+  A server cannot ask its clients for proof of work, and a client cannot
+  solve it: an onion service that asks for it while under attack serves
+  the clients that solve it first, so a connection from this package may
+  wait or fail until the attack ends.
 - **A blocking interface.** Node.js does not block, so there is none.
 - **Socket tuning**: binding to an interface, packet marks, VLAN
   priority, Multipath TCP and the like. A stream through Tor has no
