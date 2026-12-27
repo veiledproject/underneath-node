@@ -24,7 +24,9 @@ application asks it to reach this machine or its network: a loopback or
 private address, `localhost`, a name that the session's `hosts` or the
 hosts file gives a private address, a Unix socket, a named pipe, or a
 bridge's pluggable transport. Each such step passes the session's gate,
-which emits an `'exposure'` event for it:
+which emits an `'exposure'` event for it. The connections that the
+Tor client makes itself, to relays or bridges, are how it reaches Tor,
+and emit none:
 
 ```ts
 import { Session } from 'underneath';

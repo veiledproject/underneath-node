@@ -118,10 +118,11 @@ application can say so in its own words.
 
 ## The gate
 
-A connection to a name or a public address goes through Tor. Anything
-that would step outside Tor's protection must first pass the session's
-gate, which reports it as an `'exposure'` event or refuses it. The kinds
-of exposure are:
+The application's connection to a name or a public address goes through
+Tor. Until Tor is reached, it waits or fails, and never goes directly.
+Anything of the application's that would step outside Tor's protection
+must first pass the session's gate, which reports it as an `'exposure'`
+event or refuses it. The kinds of exposure are:
 
 | Exposure               | What it is                                                                     |
 | ---------------------- | ------------------------------------------------------------------------------ |
@@ -131,7 +132,15 @@ of exposure are:
 | `'namedPipe'`          | A named pipe on this machine.                                                  |
 | `'pluggableTransport'` | A program the Tor client starts for a bridge, which makes its own connections. |
 
-A name is reached by these rules, and none is looked up on this machine:
+To reach Tor, the Tor client itself connects directly to relays, or to
+the [bridges](#bridges) it is given. These connections carry nothing
+outside Tor's encryption, and they are no exposure: the gate does not
+report them, and `strict` does not refuse them. The network sees that
+this machine connects to them. Only a program that makes the connection
+to a bridge, a pluggable transport, passes the gate.
+
+The application's names are reached by these rules, and none is looked up
+on this machine:
 
 - `localhost` and its subdomains go to loopback.
 - A name that the session's `hosts`, `setHost()` or the hosts file

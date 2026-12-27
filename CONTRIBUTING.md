@@ -190,11 +190,11 @@ They run on every platform the package ships for.
 
 ## Rules
 
-- **Nothing leaves outside Tor.** The package opens no socket and looks up
-  no name itself. Every connection goes through Underneath. The source
-  may import `node:net`, `node:dgram`, `node:dns` and `node:dns/promises`
-  for their types only, and never load them dynamically, which lint
-  enforces. The one exception is `src/ip.ts`, which takes `isIP`,
+- **Nothing of the application's leaves outside Tor.** The package opens
+  no socket and looks up no name itself. Every connection goes through
+  Underneath. The source may import `node:net`, `node:dgram`, `node:dns`
+  and `node:dns/promises` for their types only, and never load them
+  dynamically, which lint enforces. The one exception is `src/ip.ts`, which takes `isIP`,
   `isIPv4` and `isIPv6` from `node:net`: they parse a string and reach
   nothing.
 - **Node's networking is never changed** unless the application asks.
