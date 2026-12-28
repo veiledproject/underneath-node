@@ -72,6 +72,32 @@ describe('the workflows', () => {
   });
 });
 
+describe('the platforms the pipeline builds', () => {
+  const root = join(import.meta.dirname, '..');
+  const platforms = JSON.parse(readFileSync(join(root, 'ci/platforms.json'), 'utf8')) as {
+    platform: string;
+    change: boolean;
+  }[];
+
+  it('are those the package ships for', () => {
+    assert.deepEqual(
+      platforms.map(({ platform }) => platform).sort(),
+      readdirSync(join(root, 'npm')).sort(),
+    );
+  });
+
+  it('are one for each system in a pull request, x64 Linux among them', () => {
+    const change = platforms.filter((entry) => entry.change).map(({ platform }) => platform);
+    assert.deepEqual(change.map((platform) => platform.split('-')[0]).sort(), [
+      'darwin',
+      'linux',
+      'win32',
+    ]);
+    // Its job alone runs the checks that are the same everywhere.
+    assert.ok(change.includes('linux-x64-gnu'));
+  });
+});
+
 describe('the versions the workflows and images name', () => {
   const root = join(import.meta.dirname, '..');
   const read = (path: string): string => readFileSync(join(root, path), 'utf8');

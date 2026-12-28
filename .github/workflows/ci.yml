@@ -2,13 +2,16 @@
 # the release builds it, and runs every check and the tests of those very
 # builds (see pipeline.yml): natively on each system and architecture
 # GitHub runs, with musl in Alpine, and on armv7, ppc64le and s390x under
-# QEMU. Nothing here reaches the Tor network. A release publishes the packs
-# that this workflow's run on main built and tested for the tagged commit.
+# QEMU. A pull request builds and tests one platform for each system, and
+# main, every week and on demand, all of them; a branch runs with its pull
+# request, not twice. Nothing here reaches the Tor network. A release
+# publishes the packs that this workflow's run on main built and tested
+# for the tagged commit.
 name: ci
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   # Every week, so that a change of a runner, a toolchain or an image shows
   # without a commit.
@@ -17,9 +20,9 @@ on:
   workflow_dispatch:
     inputs:
       kind:
-        description: commit runs everything; build builds and packs alone
+        description: commit runs everything; change one platform for each system; build builds and packs alone
         type: choice
-        options: [commit, build]
+        options: [commit, change, build]
         default: commit
 
 permissions:
@@ -42,4 +45,4 @@ jobs:
       contents: read # to check out the repository
     uses: $/.github/workflows/pipeline.yml
     with:
-      kind: ${{ inputs.kind || 'commit' }}
+      kind: ${{ inputs.kind || (github.event_name == 'pull_request' && 'change' || 'commit') }}

@@ -8,6 +8,8 @@
 # `kind` sets its scope:
 # - `commit`: everything, with Cargo's and npm's caches, which only a run
 #   on main saves;
+# - `change`: the same on one platform for each system, those that
+#   ci/platforms.json marks, for a pull request;
 # - `release`: everything, with no cache, and the manifest checked as the
 #   release publishes it;
 # - `build`: the builds and the packs, without the tests and the checks.
@@ -17,7 +19,7 @@ on:
   workflow_call:
     inputs:
       kind:
-        description: commit, release or build
+        description: commit, change, release or build
         type: string
         required: true
       tag:
@@ -85,92 +87,37 @@ jobs:
             ~/.cargo/git/db/
           key: crates-${{ hashFiles('native/Cargo.lock') }}
 
+  # The platforms this run builds, from the one list of them.
+  platforms:
+    name: Platforms
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.list.outputs.include }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          include=$(jq -ce --arg kind "$KIND" \
+            'map(select($kind != "change" or .change)) | if length > 0 then . else error("no platform") end' \
+            ci/platforms.json)
+          echo "$include" | jq -r '.[].platform'
+          echo "include=$include" >> "$GITHUB_OUTPUT"
+        env:
+          KIND: ${{ inputs.kind }}
+
   # One job for each platform: the addon built as the release builds it,
   # checked, packed into its platform package, and that package installed
   # and tested wherever this runner can run it.
   platform:
     name: ${{ matrix.platform }}
+    needs: platforms
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {
-              platform: darwin-arm64,
-              target: aarch64-apple-darwin,
-              runner: macos-26,
-              build: native,
-              test: here,
-            }
-          - {
-              platform: darwin-x64,
-              target: x86_64-apple-darwin,
-              runner: macos-26-intel,
-              build: native,
-              test: here,
-            }
-          - {
-              platform: win32-x64-msvc,
-              target: x86_64-pc-windows-msvc,
-              runner: windows-2025,
-              build: native,
-              test: here,
-            }
-          - {
-              platform: win32-arm64-msvc,
-              target: aarch64-pc-windows-msvc,
-              runner: windows-11-arm,
-              build: native,
-              test: here,
-            }
-          - {
-              platform: linux-x64-gnu,
-              target: x86_64-unknown-linux-gnu,
-              runner: ubuntu-26.04,
-              build: zig,
-              test: here,
-            }
-          - {
-              platform: linux-arm64-gnu,
-              target: aarch64-unknown-linux-gnu,
-              runner: ubuntu-26.04,
-              build: cross,
-              test: arm,
-            }
-          - {
-              platform: linux-arm-gnueabihf,
-              target: armv7-unknown-linux-gnueabihf,
-              runner: ubuntu-26.04,
-              build: cross,
-              test: qemu,
-            }
-          - {
-              platform: linux-ppc64-gnu,
-              target: powerpc64le-unknown-linux-gnu,
-              runner: ubuntu-26.04,
-              build: cross,
-              test: qemu,
-            }
-          - {
-              platform: linux-s390x-gnu,
-              target: s390x-unknown-linux-gnu,
-              runner: ubuntu-26.04,
-              build: cross,
-              test: qemu,
-            }
-          - {
-              platform: linux-x64-musl,
-              target: x86_64-unknown-linux-musl,
-              runner: ubuntu-26.04,
-              build: musl,
-              test: musl,
-            }
-          - {
-              platform: linux-arm64-musl,
-              target: aarch64-unknown-linux-musl,
-              runner: ubuntu-26.04-arm,
-              build: musl,
-              test: musl,
-            }
+        include: ${{ fromJSON(needs.platforms.outputs.include) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     # Bash on every runner, Windows's included: PowerShell would expand no
@@ -408,7 +355,7 @@ jobs:
   arm64-gnu:
     name: linux-arm64-gnu (tests)
     needs: platform
-    if: inputs.kind != 'build'
+    if: inputs.kind != 'build' && inputs.kind != 'change'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 60
     steps:
@@ -479,13 +426,17 @@ jobs:
           npm pack --ignore-scripts --pack-destination packs
           ls -l packs
       # Each image installs the package and its platform's pack, with no
-      # registry for the addon, and loads it.
+      # registry for the addon, and loads it. A change builds no musl pack.
       - name: Load on the oldest glibc and on musl
         shell: bash
         run: |
           docker build --quiet --tag underneath-node-glibc ci/glibc
-          docker build --quiet --target node --tag underneath-node-alpine ci/musl
-          for pair in glibc:linux-x64-gnu alpine:linux-x64-musl; do
+          pairs=glibc:linux-x64-gnu
+          if [ "$KIND" != change ]; then
+            docker build --quiet --target node --tag underneath-node-alpine ci/musl
+            pairs="$pairs alpine:linux-x64-musl"
+          fi
+          for pair in $pairs; do
             image=${pair%%:*}
             platform=${pair#*:}
             docker run --rm --network none --volume "$PWD/packs:/packs:ro" \
@@ -499,6 +450,8 @@ jobs:
                   console.log(JSON.stringify(version));
                 "'
           done
+        env:
+          KIND: ${{ inputs.kind }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.19.0
@@ -512,7 +465,9 @@ jobs:
           cd "$RUNNER_TEMP/consumer"
           npm init --yes > /dev/null
           npm install --engine-strict --omit=optional --ignore-scripts "$GITHUB_WORKSPACE"/packs/underneath-[0-9]*.tgz
+      # What a release publishes, so only where every platform was built.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.kind != 'change'
         with:
           name: packs
           path: packs/*.tgz

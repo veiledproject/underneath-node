@@ -24,5 +24,9 @@ read-only, and each script works on a copy.
   x64 addon on before a release, Debian 11 with the oldest Node.js the
   package supports. It holds Node.js alone; the build mounts the packs.
 
+`platforms.json` lists the platforms the pipeline builds, each with its
+runner and how it is built and tested; `change` marks those a pull request
+runs on.
+
 `build.sh` builds the musl addons in the `musl` image for the release, and
 `offline.sh` runs the tests with loopback alone.

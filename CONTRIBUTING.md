@@ -36,9 +36,17 @@ npm run build          # the TypeScript, into dist
 npm run check   # needs Node.js 26
 ```
 
-This runs every check, and a change is not done until it passes. CI runs
-the same checks: the tests in each platform's job, of the package built
-for that platform, and the others once, as `npm run check:static`:
+This runs every check, and a change is not done until it passes. While you
+work, run the tests of what you change, which take seconds:
+
+```sh
+node --import ./test/setup.ts --test test/net.test.ts test/net-lifecycle.test.ts
+```
+
+CI runs the same checks: the tests in each platform's job, of the package
+built for that platform, and the others once, as `npm run check:static`. A
+pull request is built and tested on one platform for each of Linux, macOS
+and Windows, and `main` on every platform. The steps of `npm run check`:
 
 | Step                          | What it does                                                                      |
 | ----------------------------- | --------------------------------------------------------------------------------- |
@@ -186,7 +194,7 @@ connect, bind and send, and the proof is as strong as that:
 The tests cover this package's surface: the loader, the addon's interface,
 and everything the TypeScript layer adds. Underneath's own guarantees are
 proved and tested in Underneath's repository, and are not repeated here.
-They run on every platform the package ships for.
+On `main` they run on every platform the package ships for.
 
 ## Rules
 
