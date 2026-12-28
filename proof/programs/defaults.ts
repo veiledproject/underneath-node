@@ -7,22 +7,22 @@ import nodeHttps from 'node:https';
 
 import { restoreDefaults, Session, useForDefaults } from 'underneath';
 
-import { passed, retried } from './support.ts';
+import { ONCE, passed, retried, taken } from './support.ts';
 
 const session = new Session({ name: 'proof', persist: false });
 useForDefaults({ session });
 
 const fetched = await retried(session, 'fetch', async () => {
-  const response = await globalThis.fetch('https://example.com/');
+  const response = await globalThis.fetch('https://example.com/', { headers: ONCE });
   await response.arrayBuffer();
-  return response.status;
+  return taken(response.status);
 });
 const status = async (get: typeof nodeHttp.get, url: string): Promise<number | undefined> => {
-  const request = get(url);
+  const request = get(url, { headers: ONCE });
   const [response] = (await once(request, 'response')) as [IncomingMessage];
   response.resume();
   await once(response, 'end');
-  return response.statusCode;
+  return taken(response.statusCode);
 };
 const plain = await retried(session, 'http.get', () => status(nodeHttp.get, 'http://example.com/'));
 const secure = await retried(session, 'https.get', () =>

@@ -6,13 +6,13 @@ import { join } from 'node:path';
 
 import { fetch, Session } from 'underneath';
 
-import { passed, retried } from './support.ts';
+import { ONCE, passed, retried, taken } from './support.ts';
 
-const page = async (session: Session): Promise<number> =>
+const page = async (session: Session): Promise<number | undefined> =>
   retried(session, 'fetch', async () => {
-    const response = await fetch('https://example.com/', { session });
+    const response = await fetch('https://example.com/', { headers: ONCE, session });
     await response.arrayBuffer();
-    return response.status;
+    return taken(response.status);
   });
 
 const first = new Session({ name: 'proof' });

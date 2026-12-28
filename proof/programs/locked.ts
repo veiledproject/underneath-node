@@ -10,7 +10,7 @@ import { fetch, isNetworkLocked, restoreDefaults, Session, useForDefaults } from
 import dns, { type LookupAddress } from 'underneath/dns';
 import net from 'underneath/net';
 
-import { connected, head, passed, retried } from './support.ts';
+import { connected, head, ONCE, passed, retried, taken } from './support.ts';
 
 if (!isNetworkLocked()) {
   throw new Error('the network is not locked');
@@ -26,9 +26,9 @@ if (refusal.code !== 'ERR_ACCESS_DENIED') {
 
 const session = new Session({ name: 'proof', persist: false, requireLock: true });
 const status = await retried(session, 'fetch', async () => {
-  const response = await fetch('https://example.com/', { session });
+  const response = await fetch('https://example.com/', { headers: ONCE, session });
   await response.arrayBuffer();
-  return response.status;
+  return taken(response.status);
 });
 const answer = await retried(session, 'net.connect', async () =>
   head(await connected(net.connect({ host: 'example.com', port: 80, session })), 'example.com'),
@@ -42,9 +42,9 @@ const found = await retried(session, 'dns.lookup', () =>
 );
 useForDefaults({ session });
 const fetched = await retried(session, "Node's fetch", async () => {
-  const response = await globalThis.fetch('https://example.com/');
+  const response = await globalThis.fetch('https://example.com/', { headers: ONCE });
   await response.arrayBuffer();
-  return response.status;
+  return taken(response.status);
 });
 restoreDefaults();
 if (status !== 200 || !answer.startsWith('HTTP/') || found.length === 0 || fetched !== 200) {

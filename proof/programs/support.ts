@@ -24,8 +24,8 @@ export async function within<T>(ms: number, what: string, promise: Promise<T>): 
 
 /**
  * Runs `attempt` up to three times, with fresh circuits in between, because
- * one exit relay's resolver may fail where another's succeeds. Each attempt
- * has two minutes.
+ * one exit relay may fail, or be refused by a server, where another
+ * succeeds. Each attempt has two minutes.
  */
 export async function retried<T>(
   session: Session,
@@ -43,6 +43,24 @@ export async function retried<T>(
     session.networkChanged();
   }
   throw new Error(`${what} failed three times`, { cause: last });
+}
+
+/**
+ * The headers of a request whose connection is not kept for the next one,
+ * which would otherwise reuse it, and the exit relay it goes by.
+ */
+export const ONCE = { connection: 'close' };
+
+/**
+ * Returns `status`, a server's answer, unless it is one that refuses the
+ * exit relay the request came from, 403 or 429. That fails the attempt, so
+ * that `retried` asks again on another circuit.
+ */
+export function taken(status: number | undefined): number | undefined {
+  if (status === 403 || status === 429) {
+    throw new Error(`the server refused this exit relay with ${String(status)}`);
+  }
+  return status;
 }
 
 /** Sends `HEAD /` to `host` on a connected socket, and returns the start of the answer. */
