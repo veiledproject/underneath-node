@@ -37,21 +37,23 @@ Every option has a default. An option of the wrong type or value throws
 What only the Tor client can check, such as the syntax of a bridge line
 or a name in `hosts`, fails on first use.
 
-| Option        | What it does                                                                                                                                                                         | Default                 |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
-| `name`        | The application's name, which keeps its state apart from other applications'.                                                                                                        | `'default'`             |
-| `persist`     | What is kept between runs: `true`, `'freshGuards'` or `false`. See [State](#state-between-runs).                                                                                     | `true`                  |
-| `strict`      | Refuses every exposure. See [The gate](#the-gate).                                                                                                                                   | `false`                 |
-| `refuse`      | The exposures to refuse.                                                                                                                                                             | none                    |
-| `requireLock` | Refuses to start unless Node's permission model locks Node's own networking.                                                                                                         | `false`                 |
-| `hostsFile`   | The hosts file to read in place of the system's, or `false` to read none.                                                                                                            | the system's            |
-| `bridges`     | Bridge lines, as Tor writes them, for a network that blocks Tor.                                                                                                                     | none                    |
-| `transports`  | The pluggable transports the bridges need: `{ path, protocols, args }`.                                                                                                              | none                    |
-| `stateDir`    | The folder the state and its onion keys are kept in, a full path.                                                                                                                    | the user's cache folder |
-| `workDir`     | The folder, a full path that exists, that the session's working folder is made in.                                                                                                   | chosen by the session   |
-| `identity`    | The identity the state and its onion keys are sealed for, 16 bytes to 1 KiB.                                                                                                         | detected                |
-| `clientKeys`  | Keys for onion services that require client authorization. One a service: two different keys for one service throw `ERR_INVALID_ARG_VALUE`. See [Onion services](onion-services.md). | none                    |
-| `hosts`       | Addresses for names, as a hosts file gives them. See [Names given in code](#names-given-in-code).                                                                                    | none                    |
+| Option         | What it does                                                                                                                                                                                    | Default                 |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `name`         | The application's name, which keeps its state apart from other applications'.                                                                                                                   | `'default'`             |
+| `persist`      | What is kept between runs: `true`, `'freshGuards'` or `false`. See [State](#state-between-runs).                                                                                                | `true`                  |
+| `strict`       | Refuses every exposure. See [The gate](#the-gate).                                                                                                                                              | `false`                 |
+| `refuse`       | The exposures to refuse.                                                                                                                                                                        | none                    |
+| `requireLock`  | Refuses to start unless Node's permission model locks Node's own networking.                                                                                                                    | `false`                 |
+| `hostsFile`    | The hosts file to read in place of the system's, or `false` to read none.                                                                                                                       | the system's            |
+| `reach`        | How the session may reach the Tor network: `'direct'`, `'automatic'` or an object. See [Reaching the Tor network](reaching-tor.md).                                                             | `'direct'`              |
+| `bridges`      | Bridge lines, as Tor gives them out: short for `reach: { mode: 'bridges', bridges }`.                                                                                                           | none                    |
+| `bridgeLookup` | Who looks up the server of a webtunnel or meek bridge, outside Tor: `true` for the system, `false` for nobody, or a function. See [the lookup](reaching-tor.md#the-lookup-of-a-bridges-server). | `true`                  |
+| `transports`   | The programs of transports that are not built in: `{ path, protocols, args }`.                                                                                                                  | none                    |
+| `stateDir`     | The folder the state and its onion keys are kept in, a full path.                                                                                                                               | the user's cache folder |
+| `workDir`      | The folder, a full path that exists, that the session's working folder is made in.                                                                                                              | chosen by the session   |
+| `identity`     | The identity the state and its onion keys are sealed for, 16 bytes to 1 KiB.                                                                                                                    | detected                |
+| `clientKeys`   | Keys for onion services that require client authorization. One a service: two different keys for one service throw `ERR_INVALID_ARG_VALUE`. See [Onion services](onion-services.md).            | none                    |
+| `hosts`        | Addresses for names, as a hosts file gives them. See [Names given in code](#names-given-in-code).                                                                                               | none                    |
 
 ### The name
 
@@ -72,24 +74,26 @@ A session is an `EventEmitter`. Its events are typed:
 `session.on('exposure', ({ exposure, to }) => …)` checks the listener's
 arguments.
 
-| Event              | Arguments                 | When                                                                                                                                               |
-| ------------------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'starting'`       |                           | The session is connecting to the Tor network.                                                                                                      |
-| `'ready'`          | `{ fromKeptState, took }` | The session is connected to the Tor network: whether it started from what it kept from its last run, and how long the start took, in milliseconds. |
-| `'offline'`        | `{ reason }`              | The session has lost the Tor network.                                                                                                              |
-| `'online'`         |                           | The session has the Tor network again.                                                                                                             |
-| `'exposure'`       | `{ exposure, to }`        | The gate admitted something outside Tor.                                                                                                           |
-| `'connectFailed'`  | `{ to, from? }`           | A direct connection the gate admitted failed.                                                                                                      |
-| `'dropped'`        | `{ from }`                | Something from a public address reached a listener, and was dropped.                                                                               |
-| `'reachable'`      | `{ address }`             | An onion address the session listens on is published.                                                                                              |
-| `'unreachable'`    | `{ address }`             | An onion address the session listens on cannot be reached.                                                                                         |
-| `'stateDiscarded'` |                           | What the session kept from its last run could not be used.                                                                                         |
-| `'stateNotKept'`   |                           | The session was asked to keep its state, but cannot this run.                                                                                      |
-| `'outdated'`       | `{ lacking }`             | The Tor network recommends a newer release of the package.                                                                                         |
-| `'obsolete'`       | `{ lacking }`             | The Tor network no longer accepts this release.                                                                                                    |
+| Event              | Arguments                      | When                                                                                                                                                             |
+| ------------------ | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'starting'`       |                                | The session is connecting to the Tor network.                                                                                                                    |
+| `'trying'`         | `{ way }`                      | It tries a way: `'relays'`, `'bridges'`, `'kept'` or `'fetched'`. See [How a start goes](reaching-tor.md#how-a-start-goes).                                      |
+| `'notReached'`     | `{ way, reason }`              | It could not get through by that way, and has left it.                                                                                                           |
+| `'ready'`          | `{ way, fromKeptState, took }` | The session is connected to the Tor network: by which way, whether it started from what it kept from its last run, and how long the start took, in milliseconds. |
+| `'offline'`        | `{ reason }`                   | The session has lost the Tor network.                                                                                                                            |
+| `'online'`         |                                | The session has the Tor network again.                                                                                                                           |
+| `'exposure'`       | `{ exposure, to }`             | The gate admitted something outside Tor.                                                                                                                         |
+| `'connectFailed'`  | `{ to, from? }`                | A direct connection the gate admitted failed.                                                                                                                    |
+| `'dropped'`        | `{ from }`                     | Something from a public address reached a listener, and was dropped.                                                                                             |
+| `'reachable'`      | `{ address }`                  | An onion address the session listens on is published.                                                                                                            |
+| `'unreachable'`    | `{ address }`                  | An onion address the session listens on cannot be reached.                                                                                                       |
+| `'stateDiscarded'` |                                | What the session kept from its last run could not be used.                                                                                                       |
+| `'stateNotKept'`   |                                | The session was asked to keep its state, but cannot this run.                                                                                                    |
+| `'outdated'`       | `{ lacking }`                  | The Tor network recommends a newer release of the package.                                                                                                       |
+| `'obsolete'`       | `{ lacking }`                  | The Tor network no longer accepts this release.                                                                                                                  |
 
 `reason` is one of `'noNetwork'`, `'filtered'`, `'torUnreachable'`,
-`'clockSkewed'`, `'noRelayList'` and `'other'`: why the session cannot
+`'clockSkewed'`, `'noRelayList'`, `'serverNotFound'` and `'other'`: why the session cannot
 reach the Tor network, as far as it can tell. `'offline'` comes only
 after the session has been connected: a session that cannot connect at
 all fails the call that started it, such as `ready()`, with
@@ -127,19 +131,21 @@ Anything of the application's that would step outside Tor's protection
 must first pass the session's gate, which reports it as an `'exposure'`
 event or refuses it. The kinds of exposure are:
 
-| Exposure               | What it is                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `'loopback'`           | A connection or listener on a loopback address. It stays on this machine.      |
-| `'localNetwork'`       | One on a local network address, which the local network sees.                  |
-| `'unixSocket'`         | A Unix socket, which leads wherever the process at the other end takes it.     |
-| `'namedPipe'`          | A named pipe on this machine.                                                  |
-| `'pluggableTransport'` | A program the Tor client starts for a bridge, which makes its own connections. |
+| Exposure               | What it is                                                                                                       |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `'loopback'`           | A connection or listener on a loopback address. It stays on this machine.                                        |
+| `'localNetwork'`       | One on a local network address, which the local network sees.                                                    |
+| `'unixSocket'`         | A Unix socket, which leads wherever the process at the other end takes it.                                       |
+| `'namedPipe'`          | A named pipe on this machine.                                                                                    |
+| `'pluggableTransport'` | A program the Tor client starts for a bridge, which makes its own connections. The transports built in are none. |
 
 To reach Tor, the Tor client itself connects directly to relays, or to
 the [bridges](#bridges) it is given. These connections carry nothing
 outside Tor's encryption, and they are no exposure: the gate does not
-report them, and `strict` does not refuse them. The network sees that
-this machine connects to them. Only a program that makes the connection
+report them, and `strict` does not refuse them. The same goes for the lookup
+that some bridges need and for a request for bridges. The network sees these
+steps, as [Reaching the Tor network](reaching-tor.md#what-the-network-can-see)
+lists. Only a program that makes the connection
 to a bridge, a pluggable transport, passes the gate.
 
 Where a connection goes depends on what the application names. No name of
@@ -291,11 +297,11 @@ const socket = connect({ host: '192.168.1.20', port: 631, session: plugins });
 socket.on('error', (error: NodeJS.ErrnoException) => console.error(error.code)); // ERR_UNDERNEATH_REFUSED
 ```
 
-| Event                                                                            | Goes to                                         |
-| -------------------------------------------------------------------------------- | ----------------------------------------------- |
-| What a scope does itself, such as `'exposure'`, `'connectFailed'`, `'reachable'` | the scope and the session                       |
-| `'starting'`, `'ready'`, `'stateDiscarded'`, `'stateNotKept'`                    | the session and the scope whose call started it |
-| What concerns the whole session, such as `'offline'`, `'obsolete'`               | the session alone                               |
+| Event                                                                                     | Goes to                                         |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| What a scope does itself, such as `'exposure'`, `'connectFailed'`, `'reachable'`          | the scope and the session                       |
+| `'starting'`, `'trying'`, `'notReached'`, `'ready'`, `'stateDiscarded'`, `'stateNotKept'` | the session and the scope whose call started it |
+| What concerns the whole session, such as `'offline'`, `'obsolete'`                        | the session alone                               |
 
 | Closing                               | What closes                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------ |
@@ -343,6 +349,7 @@ with a registry of its own, so give their sessions different names.
 | What                                                               | With several `Session`s of one name                                                          |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | Options, `hosts` and `clientKeys` among them                       | must be the same, or the later one fails on first use with `ERR_UNDERNEATH_SESSION_CONFLICT` |
+| `reach`, once `setReach()` changed it                              | must be [the one in force](reaching-tor.md#change-the-way-while-running)                     |
 | `hosts`, `clientKeys`                                              | are given by the one that opened the session; a later one only checks that it names the same |
 | `setHost()`, `deleteHost()`, `addClientKey()`, `removeClientKey()` | change the session for all of them                                                           |
 | `close()`                                                          | the session stays open until the last of them closes                                         |
@@ -505,31 +512,17 @@ does not belong to the user alone.
 
 ## Bridges
 
-On a network that blocks Tor, the session can reach it through bridges,
-relays that are not listed publicly:
+Where a network blocks Tor, a session reaches it through bridges, or finds a
+way by itself:
 
-| The bridge line begins with                        | What it needs                                       | With `strict`                                        |
-| -------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------- |
-| an address                                         | nothing more                                        | works                                                |
-| the name of a pluggable transport, such as `obfs4` | a program for that transport, given in `transports` | refused, since the program makes its own connections |
+| To                                    | Set                         |
+| ------------------------------------- | --------------------------- |
+| Go by bridges the user has            | `bridges: [line]`           |
+| Connect wherever the user is          | `reach: 'automatic'`        |
+| Change the way while the session runs | `session.setReach(reach)`   |
+| Find out whether a bridge works       | `session.checkBridge(line)` |
+| Ask the Tor Project for bridges       | `session.fetchBridges()`    |
 
-| Limit                  | At most |
-| ---------------------- | ------- |
-| Bridges                | 256     |
-| Transports             | 16      |
-| Arguments of a program | 64      |
-
-```ts
-import { Session } from 'underneath';
-
-const session = new Session({
-  name: 'my-app',
-  bridges: ['obfs4 192.0.2.3:443 0123456789ABCDEF0123456789ABCDEF01234567 cert=… iat-mode=0'],
-  transports: [{ path: '/usr/bin/obfs4proxy', protocols: ['obfs4'] }],
-});
-```
-
-A transport is a program the Tor client starts, and it makes its own
-connections, outside the gate. It is admitted as the exposure
-`'pluggableTransport'`, and `strict` refuses it. A bridge line that
-cannot be used fails on first use with `ERR_INVALID_ARG_VALUE`.
+obfs4, webtunnel and meek are built in, with no program to install.
+[Reaching the Tor network](reaching-tor.md) has every choice, transport,
+event and limit.

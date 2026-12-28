@@ -20,6 +20,8 @@ import { invalidArgType, invalidArgValue } from './errors.ts';
 import { isIP } from './ip.ts';
 import { accepted } from './accept.ts';
 import {
+  type Bootstrap,
+  type Bridges,
   type Deliver,
   type Fault,
   hostKey,
@@ -31,9 +33,18 @@ import {
 import type { Server, Socket } from './net.ts';
 import type { ClientKey } from './onion.ts';
 import {
+  type BridgeStage,
+  isStrings,
+  type NoBridgesReason,
+  type Reach,
+  type Way,
+} from './reach.ts';
+import {
   type Exposure,
   nativeSession,
+  type OfflineReason,
   openWith,
+  type ReadyEvent,
   Session,
   type SessionEventMap,
   type SessionInterface,
@@ -52,13 +63,19 @@ export type RouteHandler = ((socket: Socket) => void) | NodeServer | Server;
 
 /** How a test session's connection to the Tor network goes. */
 export interface BootstrapOptions {
-  /** Milliseconds it takes, before `'ready'`. Default: `0`. */
+  /** Milliseconds each way it tries takes. Default: `0`. */
   delay?: number;
   /**
    * Whether it fails, so that connections through Tor and `ready()` fail
    * with `ERR_UNDERNEATH_TOR_UNREACHABLE`. Default: `false`.
    */
   fails?: boolean;
+  /**
+   * The ways that do not work, each with the reason its `'notReached'`
+   * gives: `{ relays: 'filtered' }`. The start fails if none is left.
+   * Default: every way works, but `'fetched'` without `fetchedBridges`.
+   */
+  notReached?: Readonly<Partial<Record<Way, OfflineReason>>>;
 }
 
 /** What a test session starts with. Every option has a default. */
@@ -95,6 +112,21 @@ export interface TestSessionOptions {
   lookups?: Readonly<Record<string, readonly string[]>>;
   /** How the connection to the Tor network goes. Default: at once, and it succeeds. */
   bootstrap?: BootstrapOptions;
+  /** How the session may reach the Tor network, as a session's `reach` says. Default: `'direct'`. */
+  reach?: Reach;
+  /** Bridge lines, short for `reach: { mode: 'bridges', bridges }`, as a session's. Default: none. */
+  bridges?: readonly string[];
+  /**
+   * The bridge lines `fetchBridges()` returns, and an automatic session finds
+   * when it asks, or the reason there are none. Nobody is asked. Default:
+   * an empty array.
+   */
+  fetchedBridges?: readonly string[] | NoBridgesReason;
+  /**
+   * The bridge lines `checkBridge()` fails for, with the stage each fails at.
+   * Any other works, and none is connected to. Default: none.
+   */
+  failingBridges?: Readonly<Record<string, BridgeStage>>;
   /**
    * Addresses for names, as a session's `hosts` gives them: the address
    * book, which comes before `lookups`, as `setHost()` does. Default: none.
@@ -109,7 +141,55 @@ export interface TestSessionOptions {
 
 let warned = false;
 
-const FAULTS = ['refused', 'notFound', 'timeout', 'reset', 'torUnreachable', 'gate', 'latency'];
+const FAULTS = [
+  'refused',
+  'notFound',
+  'timeout',
+  'reset',
+  'torUnreachable',
+  'wayChanged',
+  'gate',
+  'latency',
+];
+
+const WAYS: readonly string[] = ['relays', 'bridges', 'kept', 'fetched'] satisfies Way[];
+
+const REASONS: readonly string[] = [
+  'noNetwork',
+  'filtered',
+  'torUnreachable',
+  'clockSkewed',
+  'noRelayList',
+  'serverNotFound',
+  'other',
+] satisfies OfflineReason[];
+
+const STAGES: readonly string[] = [
+  'connection',
+  'transport',
+  'handshake',
+  'identity',
+  'other',
+] satisfies BridgeStage[];
+
+const NO_BRIDGES: readonly string[] = [
+  'unreachable',
+  'refused',
+  'noneForCountry',
+  'countryUnknown',
+  'tooOften',
+  'other',
+] satisfies NoBridgesReason[];
+
+/**
+ * The events a test makes a session emit, with their arguments: those of a
+ * session, where a `'ready'` may leave out its `way`, which is then the first
+ * the session tries.
+ */
+export type TriggerEventMap = Omit<SessionEventMap, 'ready'> & {
+  /** The session is connected to the Tor network. */
+  ready: [event: Omit<ReadyEvent, 'way'> & Partial<Pick<ReadyEvent, 'way'>>];
+};
 
 /**
  * A session for tests: it has the interface of `Session`, and is one, but
@@ -167,7 +247,20 @@ export class TestSession extends Session implements SessionInterface {
     if (typeof options !== 'object' || (options as unknown) === null) {
       throw invalidArgType('options', 'of type object', options);
     }
-    const { name, strict, refuse, routes, lookups, bootstrap, hosts, clientKeys } = options;
+    const {
+      name,
+      strict,
+      refuse,
+      routes,
+      lookups,
+      bootstrap,
+      reach,
+      bridges,
+      fetchedBridges,
+      failingBridges,
+      hosts,
+      clientKeys,
+    } = options;
     // The session checks these as it checks its own, and gives them to the
     // memory as it gives them to the addon.
     super({
@@ -175,6 +268,8 @@ export class TestSession extends Session implements SessionInterface {
       persist: false,
       ...(strict === undefined ? {} : { strict }),
       ...(refuse === undefined ? {} : { refuse }),
+      ...(reach === undefined ? {} : { reach }),
+      ...(bridges === undefined ? {} : { bridges }),
       ...(hosts === undefined ? {} : { hosts }),
       ...(clientKeys === undefined ? {} : { clientKeys }),
     });
@@ -184,6 +279,7 @@ export class TestSession extends Session implements SessionInterface {
     if (bootstrap !== undefined) {
       memory.bootstrap = bootstrapOf(bootstrap);
     }
+    memory.bridges = bridgesOf(fetchedBridges, failingBridges);
     for (const [target, handler] of entriesOf(routes, 'options.routes')) {
       this.route(target, handler as RouteHandler);
     }
@@ -265,7 +361,7 @@ export class TestSession extends Session implements SessionInterface {
    * session.trigger('offline', { reason: 'noNetwork' });
    * ```
    */
-  trigger<K extends keyof SessionEventMap>(event: K, ...args: SessionEventMap[K]): void {
+  trigger<K extends keyof SessionEventMap>(event: K, ...args: TriggerEventMap[K]): void {
     // Opening the session subscribes it to its events, as a real one does.
     nativeSession(this);
     const [fields] = args as unknown[];
@@ -375,7 +471,46 @@ function faultOf(fault: unknown): Fault {
   return { ...given } as Fault;
 }
 
-function bootstrapOf(bootstrap: unknown): { delay: number; fails: boolean } {
+/** Whether `value` is absent or an object whose keys and values are among those given. */
+function maps(value: unknown, values: readonly string[], keys?: readonly string[]): boolean {
+  return (
+    value === undefined ||
+    (typeof value === 'object' &&
+      value !== null &&
+      Object.entries(value).every(
+        ([key, given]) =>
+          values.includes(given as string) && (keys === undefined || keys.includes(key)),
+      ))
+  );
+}
+
+/** Returns what a test says of bridges checked. An error shows no line, since real ones are secrets. */
+function bridgesOf(fetched: unknown, failing: unknown): Bridges {
+  if (fetched !== undefined && !NO_BRIDGES.includes(fetched as string) && !isStrings(fetched)) {
+    throw invalidArgValue(
+      'options.fetchedBridges',
+      fetched,
+      `must be an array of strings or one of ${NO_BRIDGES.join(', ')}`,
+      true,
+    );
+  }
+  if (!maps(failing, STAGES)) {
+    throw invalidArgValue(
+      'options.failingBridges',
+      failing,
+      `must give each line one of ${STAGES.join(', ')}`,
+      true,
+    );
+  }
+  return {
+    fetched: Array.isArray(fetched)
+      ? [...(fetched as string[])]
+      : ((fetched as NoBridgesReason | undefined) ?? []),
+    failing: { ...(failing as Record<string, BridgeStage> | undefined) },
+  };
+}
+
+function bootstrapOf(bootstrap: unknown): Bootstrap {
   const given = (typeof bootstrap === 'object' && bootstrap !== null ? bootstrap : null) as Record<
     string,
     unknown
@@ -383,11 +518,20 @@ function bootstrapOf(bootstrap: unknown): { delay: number; fails: boolean } {
   if (
     given === null ||
     !nonNegative(given['delay']) ||
-    (given['fails'] !== undefined && typeof given['fails'] !== 'boolean')
+    (given['fails'] !== undefined && typeof given['fails'] !== 'boolean') ||
+    !maps(given['notReached'], REASONS, WAYS)
   ) {
-    throw invalidArgValue('options.bootstrap', bootstrap, 'must be { delay?, fails? }');
+    throw invalidArgValue(
+      'options.bootstrap',
+      bootstrap,
+      'must be { delay?, fails?, notReached? }',
+    );
   }
-  return { delay: (given['delay'] as number | undefined) ?? 0, fails: given['fails'] === true };
+  return {
+    delay: (given['delay'] as number | undefined) ?? 0,
+    fails: given['fails'] === true,
+    notReached: { ...(given['notReached'] as Bootstrap['notReached'] | undefined) },
+  };
 }
 
 /** The module's members, as its default export, in the way Node's modules have one. */

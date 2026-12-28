@@ -13,14 +13,29 @@ import {
   binding,
   type NativeClientKey,
   type NativeEvent,
+  type NativeLookup,
+  type NativeReach,
   type NativeScope,
   type NativeSession,
   type NativeSessionOptions,
 } from './binding.ts';
-import { codedError, fromNative, invalidArgType, invalidArgValue } from './errors.ts';
+import { abortError, codedError, fromNative, invalidArgType, invalidArgValue } from './errors.ts';
 import { isIP } from './ip.ts';
 import { isNetworkLocked } from './lock.ts';
 import { ClientKey, nativeClientKey, type OnionKey, onionKeyOf } from './onion.ts';
+import {
+  type BridgeLookup,
+  type BridgeRequest,
+  checkLines,
+  checkLookup,
+  isStrings,
+  lookupName,
+  lookupSink,
+  type Reach,
+  reachOf,
+  requestOf,
+  type Way,
+} from './reach.ts';
 
 /**
  * Something that leaves Tor's protection, which the gate admits and
@@ -47,11 +62,15 @@ const EXPOSURES: readonly Exposure[] = [
   'pluggableTransport',
 ];
 
-/** A pluggable transport the Tor client starts to reach bridges. */
+/**
+ * A pluggable transport's program, which the Tor client starts to reach
+ * bridges. obfs4, webtunnel and meek are built in and need none; a program
+ * given for one of them is used in its place.
+ */
 export interface Transport {
   /** The program's full path. */
   path: string;
-  /** The transport names it provides, such as `obfs4`. */
+  /** The transport names it provides, such as `snowflake`. */
   protocols: readonly string[];
   /** The arguments the program is started with, after its path. Default: none. */
   args?: readonly string[];
@@ -85,9 +104,31 @@ export interface SessionOptions {
    * none. Default: the system's.
    */
   hostsFile?: string | false;
-  /** Bridge lines, as Tor writes them, for a network that blocks Tor. */
+  /**
+   * How the session may reach the Tor network: `'direct'`, by the relays the
+   * network lists; `'automatic'`, by whatever works; or an object that names
+   * bridges or sets what an automatic session may do. `setReach()` changes
+   * it later, and a further `Session` of the name then has to give the one in
+   * force, or none if the session was opened with none. Default: `'direct'`.
+   */
+  reach?: Reach;
+  /**
+   * Bridge lines, as Tor gives them out, for a network that blocks Tor: short
+   * for `reach: { mode: 'bridges', bridges }`. An empty array changes
+   * nothing. It cannot be set together with `reach`. Default: none.
+   */
   bridges?: readonly string[];
-  /** The pluggable transports the bridges need. */
+  /**
+   * Who looks up the names that reaching Tor takes, which is done outside
+   * Tor: those of a webtunnel or meek bridge's server, and of the service
+   * that gives bridges. `true` asks the system's resolver, a function is
+   * asked in its place, and `false` has nobody asked: a bridge that needs a
+   * lookup is then refused, on first use. No name the application connects to
+   * or looks up is ever among them. Another `Session` of the name must give
+   * the same function. Default: `true`.
+   */
+  bridgeLookup?: boolean | BridgeLookup;
+  /** The programs of the bridges' transports that are not built in. */
   transports?: readonly Transport[];
   /**
    * Refuses to start unless Node's permission model locks Node's own
@@ -235,6 +276,8 @@ export interface ExposureEvent {
 
 /** How the session connected to the Tor network, given with `'ready'`. */
 export interface ReadyEvent {
+  /** The way the session reaches the Tor network by. */
+  way: Way;
   /**
    * Whether the session started from what it kept from its last run:
    * `false` for a first start, and for one whose kept state was discarded
@@ -251,12 +294,39 @@ export interface ReadyEvent {
 
 /** Why the session cannot reach the Tor network, as far as it can tell. */
 export type OfflineReason =
-  'noNetwork' | 'filtered' | 'torUnreachable' | 'clockSkewed' | 'noRelayList' | 'other';
+  | 'noNetwork'
+  | 'filtered'
+  | 'torUnreachable'
+  | 'clockSkewed'
+  | 'noRelayList'
+  | 'serverNotFound'
+  | 'other';
 
 /** The events of a session, with their arguments. */
 export interface SessionEventMap {
   /** The session is connecting to the Tor network. */
   starting: [];
+  /** The session tries to reach the Tor network by a way. */
+  trying: [
+    event: {
+      /** The way being tried. */
+      way: Way;
+    },
+  ];
+  /**
+   * The session could not reach the Tor network by a way, and has left it.
+   * Another `'trying'` follows if there is another way to try. There is none
+   * without a network, and no bridge is asked for with a wrong clock. The
+   * start then fails.
+   */
+  notReached: [
+    event: {
+      /** The way that was left. */
+      way: Way;
+      /** Why, as far as the session can tell. */
+      reason: OfflineReason;
+    },
+  ];
   /** The session is connected to the Tor network. */
   ready: [event: ReadyEvent];
   /** What the session kept from its last run could not be used, and was discarded. */
@@ -324,6 +394,18 @@ export interface SessionEventMap {
   ];
 }
 
+/** The options of `session.checkBridge()`. */
+export interface CheckBridgeOptions {
+  /** Ends the trial, which then fails with an `AbortError`. */
+  signal?: AbortSignal;
+}
+
+/** What `session.fetchBridges()` asks the Tor Project for, and how. */
+export interface FetchBridgesOptions extends BridgeRequest {
+  /** Ends the request, which then fails with an `AbortError`. */
+  signal?: AbortSignal;
+}
+
 /**
  * The members of a session, which `Session` and the test session of
  * `underneath/testing` both have, so that code written for one works with
@@ -334,6 +416,8 @@ export interface SessionInterface extends EventEmitter {
   readonly name: string;
   /** Whether the session has connected to the Tor network and not closed since. */
   readonly started: boolean;
+  /** The way the session reaches the Tor network by, or `null` before it has started. */
+  readonly way: Way | null;
   /** Whether `close()` has been called. */
   readonly closed: boolean;
   /** Connects to the Tor network, if the session has not, and resolves once it can make connections through Tor. */
@@ -356,6 +440,12 @@ export interface SessionInterface extends EventEmitter {
   networkChanged(): void;
   /** Has the Tor client connect to its relays anew, ending the connections it replaces. */
   reconnect(): Promise<void>;
+  /** Changes how the session reaches the Tor network. */
+  setReach(reach: Reach): Promise<void>;
+  /** Tries a bridge apart from the session's own connection, and resolves to the milliseconds it took. */
+  checkBridge(line: string, options?: CheckBridgeOptions): Promise<number>;
+  /** Returns the lines of the bridges the Tor Project gives, in the order to try them. */
+  fetchBridges(request?: FetchBridgesOptions): Promise<string[]>;
   /** Returns a scope of the session: the same client, with rules of its own. */
   with(options: ScopeOptions): Session;
   /** Gives `addresses` for `name`, as a hosts file would. */
@@ -417,7 +507,11 @@ const openers = new WeakMap<Session, Opener>();
  * Opens a session's handle with `options`, and gives a session it starts
  * `clientKeys`, as the addon's `NativeSession.open` does.
  */
-type Opener = (options: NativeSessionOptions, clientKeys: NativeClientKey[]) => NativeSession;
+type Opener = (
+  options: NativeSessionOptions,
+  clientKeys: NativeClientKey[],
+  lookup?: (question: NativeLookup) => void,
+) => NativeSession;
 
 /**
  * Makes `session` open its handle with `opener` in place of the addon. Called
@@ -547,11 +641,15 @@ export class Session extends EventEmitter implements SessionInterface {
    */
   readonly name: string;
   #options: SessionOptions;
+  // How it may reach the Tor network, as it was checked, for the addon.
+  #reach: NativeReach | undefined;
   #native: NativeSession | undefined;
   #closed = false;
   #closing: Promise<void> | undefined;
   // The exit rule this session or scope sets, which its scopes keep.
   #exit: ExitMode | undefined;
+  // The number of the last call that a signal can end.
+  #calls = 0;
 
   /**
    * Creates a session. Nothing starts until it is used.
@@ -561,11 +659,13 @@ export class Session extends EventEmitter implements SessionInterface {
    */
   constructor(options: SessionOptions = {}) {
     super();
-    checkOptions(options);
+    const given = read(options);
+    checkOptions(given);
     // Folded as the core folds it, ASCII letters alone, so two sessions of
     // one application have one name.
-    this.name = (options.name ?? 'default').replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-    this.#options = snapshot(options);
+    this.name = (given.name ?? 'default').replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+    this.#options = snapshot(given);
+    this.#reach = nativeReach(given);
     natives.set(this, () => this.#open());
   }
 
@@ -576,6 +676,14 @@ export class Session extends EventEmitter implements SessionInterface {
    */
   get started(): boolean {
     return this.#native?.started ?? false;
+  }
+
+  /**
+   * The way the session reaches the Tor network by, or `null` before it has
+   * started and while it changes from one way to another.
+   */
+  get way(): Way | null {
+    return (this.#native?.way ?? null) as Way | null;
   }
 
   /** Whether `close()` has been called. */
@@ -648,8 +756,12 @@ export class Session extends EventEmitter implements SessionInterface {
    * it can make connections through Tor. Connections do this themselves;
    * this lets an application connect ahead of time.
    *
-   * @throws `ERR_UNDERNEATH_TOR_UNREACHABLE` if the Tor network cannot be
-   *   reached, and `ERR_UNDERNEATH_CLOSED` once the session is closed.
+   * It tries each way that `reach` allows. One that gets nowhere for 30
+   * seconds, or has not reached the Tor network after five minutes, is left
+   * for the next. The next call after a failure tries again.
+   *
+   * @throws `ERR_UNDERNEATH_TOR_UNREACHABLE` if no way reaches the Tor
+   *   network, and `ERR_UNDERNEATH_CLOSED` once the session is closed.
    */
   async ready(): Promise<void> {
     const native = this.#open();
@@ -832,6 +944,148 @@ export class Session extends EventEmitter implements SessionInterface {
       await native?.reconnect();
     } catch (failure) {
       throw fromNative(failure);
+    }
+  }
+
+  /**
+   * Changes how the session reaches the Tor network, for every `Session` and
+   * scope of its name, as when the user enters a bridge.
+   *
+   * Before the session has started, it decides how it will. While it starts,
+   * the start goes over to `reach`. A session that has started stays as it
+   * is if `reach` allows the way it uses; otherwise its Tor client ends and
+   * another starts by a way that is allowed. The promise resolves once the
+   * session goes by an allowed way, and at once where nothing has to change
+   * or the session is not connected yet, so `await session.ready()` after it
+   * is right in every case. The change holds from the call on, whether or
+   * not it is waited for, and of several calls the last one holds.
+   *
+   * A change ends every connection through Tor with an error, those in the
+   * pools of agents and dispatchers among them. Calls that wait for one fail
+   * with `ERR_UNDERNEATH_WAY_CHANGED`: make them again. Servers on onion
+   * addresses go on listening, and are reached again once their addresses are
+   * published anew. Direct connections are not affected.
+   *
+   * @example
+   * ```ts no-run
+   * import { Session } from 'underneath';
+   *
+   * const session = new Session({ name: 'my-app' });
+   * await session.setReach('automatic');
+   * await session.ready();
+   * console.log('connected by', session.way);
+   * ```
+   *
+   * @throws `ERR_INVALID_ARG_VALUE` or `ERR_INVALID_ARG_TYPE` for a `reach`
+   *   that is none; `ERR_UNDERNEATH_INVALID_CONFIG` for one the session
+   *   cannot use, which changes nothing; `ERR_UNDERNEATH_TOR_UNREACHABLE` if
+   *   a session that had started reaches the Tor network by no way of
+   *   `reach`: the next connection tries again; and `ERR_UNDERNEATH_CLOSED`
+   *   once the session is closed.
+   */
+  async setReach(reach: Reach): Promise<void> {
+    const given = reachOf(reach, 'reach');
+    const native = this.#open();
+    try {
+      await native.setReach(given);
+    } catch (failure) {
+      throw fromNative(failure);
+    }
+  }
+
+  /**
+   * Tries the bridge of `line` as the session would reach it, apart from the
+   * session's own connection to Tor, and resolves to the milliseconds it
+   * took. The session need not be connected, or be given the bridge. A trial
+   * ends after 45 seconds at most, and a session makes four at a time. It
+   * follows the session's gate, on a scope too.
+   *
+   * Whoever watches the network sees each bridge tried, so try only those the
+   * user means to use.
+   *
+   * @throws `ERR_UNDERNEATH_BRIDGE_FAILED` if the bridge does not work, with
+   *   the `stage` it failed at;
+   *   `ERR_INVALID_ARG_VALUE` for a line that is no bridge line;
+   *   `ERR_UNDERNEATH_INVALID_CONFIG` for a bridge the session cannot use,
+   *   such as one whose transport is neither built in nor given; an
+   *   `AbortError` once `signal` aborts; and `ERR_UNDERNEATH_CLOSED` once the
+   *   session is closed.
+   */
+  async checkBridge(line: string, options: CheckBridgeOptions = {}): Promise<number> {
+    if (typeof line !== 'string') {
+      throw invalidArgType('line', 'of type string', line, true);
+    }
+    return this.#abortable(options, (native, id) => native.checkBridge(line, id));
+  }
+
+  /**
+   * Returns the lines of bridges the Tor Project gives, in the order to try
+   * them: all those this session could use. An empty array says that the
+   * country needs no bridge as far as the service knows.
+   *
+   * An automatic session does this by itself once nothing else works. The
+   * process has one list, good for an hour: within it, a request asks nobody
+   * and gets that list, for another `country` too, unless the list has nothing
+   * this session could use. The request goes outside Tor, and carries
+   * nothing of the application's; whoever watches the network sees the
+   * connection to the service. Most of the bridges are given to this network
+   * alone, so keep them out of logs.
+   *
+   * @example
+   * ```ts no-run
+   * import { Session } from 'underneath';
+   *
+   * const session = new Session({ name: 'my-app' });
+   * const bridges = await session.fetchBridges({ country: 'de' });
+   * if (bridges.length > 0) {
+   *   await session.setReach({ mode: 'bridges', bridges });
+   * }
+   * ```
+   *
+   * @throws `ERR_UNDERNEATH_NO_BRIDGES` if the service gave none, with the
+   *   `reason`; `ERR_INVALID_ARG_VALUE` or `ERR_INVALID_ARG_TYPE` for an
+   *   option that cannot be used; `ERR_UNDERNEATH_INVALID_CONFIG` for a
+   *   request the session cannot make, such as one that needs a lookup with
+   *   `bridgeLookup: false`; an `AbortError` once `signal` aborts; and
+   *   `ERR_UNDERNEATH_CLOSED` once the session is closed.
+   */
+  async fetchBridges(request: FetchBridgesOptions = {}): Promise<string[]> {
+    const given = requestOf(request, 'request', ['signal']);
+    return this.#abortable(request, (native, id) => native.fetchBridges(given, id));
+  }
+
+  /** Makes a call of the addon that `signal` ends. */
+  async #abortable<T>(
+    options: { signal?: AbortSignal },
+    call: (native: NativeSession, id: number) => Promise<T>,
+  ): Promise<T> {
+    if (typeof options !== 'object' || (options as unknown) === null) {
+      throw invalidArgType('options', 'of type object', options);
+    }
+    const { signal } = options;
+    if (signal !== undefined && !((signal as unknown) instanceof AbortSignal)) {
+      throw invalidArgType('options.signal', 'an instance of AbortSignal', signal);
+    }
+    if (signal !== undefined && isAborted(signal)) {
+      throw abortError(signal);
+    }
+    const native = this.#open();
+    this.#calls += 1;
+    const id = this.#calls;
+    const end = (): void => {
+      native.endCall(id);
+    };
+    try {
+      const calling = call(native, id);
+      signal?.addEventListener('abort', end, { once: true });
+      return await calling;
+    } catch (failure) {
+      if (signal !== undefined && isAborted(signal)) {
+        throw abortError(signal);
+      }
+      throw fromNative(failure);
+    } finally {
+      signal?.removeEventListener('abort', end);
     }
   }
 
@@ -1019,12 +1273,13 @@ export class Session extends EventEmitter implements SessionInterface {
           '--permission --allow-addons, and without --allow-net',
       );
     }
+    const { bridgeLookup } = options;
     let native: NativeSession;
     try {
       const opener: Opener =
         openers.get(this) ??
         (everyOpener === undefined
-          ? (given, keys) => binding().NativeSession.open(given, keys)
+          ? (given, keys, lookup) => binding().NativeSession.open(given, keys, lookup)
           : given(everyOpener));
       // A session that this handle starts gets its names and client keys
       // before any other handle of the name can open it; another handle
@@ -1046,7 +1301,13 @@ export class Session extends EventEmitter implements SessionInterface {
           refuse: [...(options.refuse ?? [])],
           ...(typeof options.hostsFile === 'string' ? { hostsFile: options.hostsFile } : {}),
           noHostsFile: options.hostsFile === false,
-          bridges: [...(options.bridges ?? [])],
+          ...(this.#reach === undefined ? {} : { reach: this.#reach }),
+          bridgeLookup:
+            typeof bridgeLookup === 'function'
+              ? 'application'
+              : bridgeLookup === false
+                ? 'refused'
+                : 'system',
           transports: (options.transports ?? []).map((transport) => ({
             path: transport.path,
             protocols: [...transport.protocols],
@@ -1059,6 +1320,7 @@ export class Session extends EventEmitter implements SessionInterface {
           ...givenOf(options),
         },
         (options.clientKeys ?? []).map((key) => nativeClientKey(key)),
+        typeof bridgeLookup === 'function' ? lookupSink(bridgeLookup) : undefined,
       );
     } catch (failure) {
       if ((failure as { code?: unknown }).code === 'ERR_UNDERNEATH_BINARY') {
@@ -1084,7 +1346,20 @@ export class Session extends EventEmitter implements SessionInterface {
   #dispatch(event: NativeEvent): void {
     switch (event.kind) {
       case 'ready':
-        this.emit('ready', { fromKeptState: event.fromKeptState ?? false, took: event.took ?? 0 });
+        this.emit('ready', {
+          way: (event.way ?? 'relays') as Way,
+          fromKeptState: event.fromKeptState ?? false,
+          took: event.took ?? 0,
+        });
+        break;
+      case 'trying':
+        this.emit('trying', { way: (event.way ?? 'relays') as Way });
+        break;
+      case 'notReached':
+        this.emit('notReached', {
+          way: (event.way ?? 'relays') as Way,
+          reason: (event.reason ?? 'other') as OfflineReason,
+        });
         break;
       case 'starting':
       case 'stateDiscarded':
@@ -1147,6 +1422,11 @@ function given(opener: (options: NativeSessionOptions) => NativeSession): Opener
   };
 }
 
+/** Whether `signal` has aborted, which it may do while a call waits. */
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
 /** How a scope chooses the exit relays of its connections through Tor. */
 type ExitMode = 'keep' | 'share' | 'ports';
 
@@ -1162,15 +1442,72 @@ function exitOf(scope: NativeScope): ExitMode | undefined {
 }
 
 /**
+ * Returns the options of a session, each read once. One that is inherited
+ * counts as Node.js counts it, and never passes the checks only to be lost.
+ */
+function read(options: unknown): SessionOptions {
+  if (typeof options !== 'object' || options === null) {
+    throw invalidArgType('options', 'of type object', options);
+  }
+  const {
+    name,
+    persist,
+    strict,
+    refuse,
+    hostsFile,
+    reach,
+    bridges,
+    bridgeLookup,
+    transports,
+    requireLock,
+    stateDir,
+    workDir,
+    identity,
+    clientKeys,
+    hosts,
+  } = options as SessionOptions;
+  const given = {
+    name,
+    persist,
+    strict,
+    refuse,
+    hostsFile,
+    reach,
+    bridges,
+    bridgeLookup,
+    transports,
+    requireLock,
+    stateDir,
+    workDir,
+    identity,
+    clientKeys,
+    hosts,
+  } satisfies Record<keyof SessionOptions, unknown>;
+  return Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined));
+}
+
+/** Returns the addon's form of `reach` or `bridges`, or `undefined` for neither. */
+function nativeReach({ reach, bridges }: SessionOptions): NativeReach | undefined {
+  if (reach !== undefined) {
+    return reachOf(reach, 'options.reach');
+  }
+  return bridges === undefined || bridges.length === 0
+    ? undefined
+    : reachOf({ mode: 'bridges', bridges }, 'options.reach');
+}
+
+/**
  * Returns a copy of `options` that later changes to what the caller passed
  * do not reach, such as clearing an identity or emptying a list.
  */
 function snapshot(options: SessionOptions): SessionOptions {
-  const { refuse, bridges, transports, identity, clientKeys, hosts, ...rest } = options;
+  const { refuse, transports, identity, clientKeys, hosts, ...rest } = options;
+  // These two are in `#reach`, in one form.
+  delete rest.reach;
+  delete rest.bridges;
   return {
     ...rest,
     ...(refuse === undefined ? {} : { refuse: [...refuse] }),
-    ...(bridges === undefined ? {} : { bridges: [...bridges] }),
     ...(transports === undefined
       ? {}
       : {
@@ -1193,8 +1530,8 @@ function snapshot(options: SessionOptions): SessionOptions {
 }
 
 /**
- * Returns a digest of what a session is given once it is open, its names
- * and its client keys, for the addon to compare with another opening of the
+ * Returns a digest of what a session is given beside its options, its names,
+ * its client keys and which function its `bridgeLookup` is, for the addon to compare with another opening of the
  * same name. It holds no secret: a client key is named by its address and
  * public key.
  */
@@ -1210,12 +1547,14 @@ function givenOf(options: SessionOptions): { given?: string } {
   const keys = (options.clientKeys ?? [])
     .map((key) => `${key.address} ${key.publicKey.toString()}`)
     .sort();
-  if (hosts.length === 0 && keys.length === 0) {
+  const lookup =
+    typeof options.bridgeLookup === 'function' ? lookupName(options.bridgeLookup) : null;
+  if (hosts.length === 0 && keys.length === 0 && lookup === null) {
     return {};
   }
   return {
     given: createHash('sha256')
-      .update(JSON.stringify([hosts, keys]))
+      .update(JSON.stringify([hosts, keys, lookup]))
       .digest('hex'),
   };
 }
@@ -1386,7 +1725,9 @@ function checkOptions(options: unknown): asserts options is SessionOptions {
     strict,
     refuse,
     hostsFile,
+    reach,
     bridges,
+    bridgeLookup,
     transports,
     requireLock,
     stateDir,
@@ -1468,9 +1809,20 @@ function checkOptions(options: unknown): asserts options is SessionOptions {
   if (hostsFile !== undefined && hostsFile !== false && typeof hostsFile !== 'string') {
     throw invalidArgValue('options.hostsFile', hostsFile, 'must be a path or false');
   }
-  if (bridges !== undefined && !isStrings(bridges)) {
-    throw invalidArgType('options.bridges', 'an array of strings', bridges);
+  if (reach !== undefined) {
+    reachOf(reach, 'options.reach');
   }
+  if (bridges !== undefined) {
+    checkLines(bridges, 'options.bridges');
+    if (reach !== undefined) {
+      throw invalidArgValue(
+        'options.bridges',
+        bridges,
+        'cannot be set together with options.reach: name the bridges there',
+      );
+    }
+  }
+  checkLookup(bridgeLookup, 'options.bridgeLookup');
   if (transports !== undefined) {
     if (!Array.isArray(transports)) {
       throw invalidArgType('options.transports', 'an instance of Array', transports);
@@ -1490,10 +1842,6 @@ function checkOptions(options: unknown): asserts options is SessionOptions {
       }
     }
   }
-}
-
-function isStrings(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
 /**

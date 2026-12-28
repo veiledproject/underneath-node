@@ -5,6 +5,7 @@ children:
   The three levels of protection: protection.md
   Hardening an application: hardening.md
   Sessions: sessions.md
+  Reaching the Tor network: reaching-tor.md
   Onion services: onion-services.md
   Moving code over: modules.md
   Errors: errors.md
@@ -28,7 +29,8 @@ package's declarations, is at
 | Install the package and make a first connection                                          | [Getting started](getting-started.md)               |
 | Know what goes through Tor and what does not                                             | [The three levels of protection](protection.md)     |
 | Close every way out, step by step                                                        | [Hardening an application](hardening.md)            |
-| Set options, hear events, separate users, keep state, use bridges                        | [Sessions](sessions.md)                             |
+| Set options, hear events, separate users, keep state                                     | [Sessions](sessions.md)                             |
+| Connect where Tor is blocked, use bridges, show how a start goes                         | [Reaching the Tor network](reaching-tor.md)         |
 | Run or reach a server on an onion address                                                | [Onion services](onion-services.md)                 |
 | Serve Express, Fastify, Koa or Hono on one                                               | [Onion services with web frameworks](frameworks.md) |
 | Move from `node:net`, `tls`, `http`, `https`, `http2`, `dns`, `dgram`, `fetch` or undici | [Moving code over](modules.md)                      |

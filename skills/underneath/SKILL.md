@@ -76,6 +76,10 @@ console.log(await response.json());
   seconds. `await session.ready()` waits for the start on its own.
 - An idle session does not keep the process running, and it closes when
   the process exits. `await session.close()` closes it earlier.
+- Where the user's network may block Tor, pass `reach: 'automatic'`, which
+  finds a way by itself, or `bridges` with the lines the user gives. obfs4,
+  webtunnel and meek are built in. For users at risk, ask before the first
+  start: a try of the public relays can be seen.
 - If the program needs nothing on this machine or its local network, pass
   `strict: true` to `Session`, which refuses every direct connection made
   through the package. By default those are allowed and reported by the
@@ -267,6 +271,7 @@ The same documents online describe the latest development version:
 | How does each module differ from Node's?            | [modules.md](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md)               |
 | What do the defaults, `watch()` and the lock cover? | [protection.md](https://github.com/veiledproject/underneath-node/blob/main/docs/protection.md)         |
 | How is a session configured?                        | [sessions.md](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#options)     |
+| How does it connect where Tor is blocked?           | [reaching-tor.md](https://github.com/veiledproject/underneath-node/blob/main/docs/reaching-tor.md)     |
 | What does an error code mean?                       | [errors.md](https://github.com/veiledproject/underneath-node/blob/main/docs/errors.md)                 |
 | How do onion addresses and client keys work?        | [onion-services.md](https://github.com/veiledproject/underneath-node/blob/main/docs/onion-services.md) |
 | How do Express, Fastify, Koa and Hono serve one?    | [frameworks.md](https://github.com/veiledproject/underneath-node/blob/main/docs/frameworks.md)         |

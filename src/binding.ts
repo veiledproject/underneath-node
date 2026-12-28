@@ -51,8 +51,39 @@ export interface NativeEvent {
   address?: string;
   lacking?: string;
   reason?: string;
+  /** For `trying`, `notReached` and `ready`: the way to the Tor network. */
+  way?: string;
   fromKeptState?: boolean;
   took?: number;
+}
+
+/** A request to the Tor Project for bridges, as the addon takes it. */
+export interface NativeBridgeRequest {
+  country?: string;
+  defaults: boolean;
+  /** The address and port of the service, as `address:port`. */
+  address?: string;
+  /** The lines of the meek bridges to ask through. */
+  through: string[];
+  direct: boolean;
+}
+
+/** How a session may reach the Tor network, as the addon takes it. */
+export interface NativeReach {
+  /** `direct`, `bridges` or `automatic`. */
+  mode: string;
+  /** The bridge lines to use, or for `automatic` to prefer. */
+  bridges: string[];
+  relays: boolean;
+  direct: boolean;
+  fetch: boolean;
+  request?: NativeBridgeRequest;
+}
+
+/** A question for the application's lookup, or without a name the end of one. */
+export interface NativeLookup {
+  id: number;
+  name?: string;
 }
 
 /** A pluggable transport, as the addon takes it. */
@@ -71,14 +102,17 @@ export interface NativeSessionOptions {
   refuse: string[];
   hostsFile?: string;
   noHostsFile: boolean;
-  bridges: string[];
+  /** By the relays if there is none, or as the session opened without one goes by now. */
+  reach?: NativeReach;
+  /** `system`, `application` or `refused`. */
+  bridgeLookup: string;
   transports: NativeTransport[];
   stateDir?: string;
   workDir?: string;
   identity?: Buffer;
   /** The addresses the session gives names, as a hosts file would. */
   hosts?: NativeHost[];
-  /** A digest of the names above and of the client keys the session opens with. */
+  /** A digest of the names above, of the client keys and of which function `bridgeLookup` is. */
   given?: string;
 }
 
@@ -117,6 +151,13 @@ export interface NativeScope {
 export interface NativeSession {
   readonly started: boolean;
   subscribe(sink: (event: NativeEvent) => void): void;
+  /** The way to the Tor network, once the session has started. */
+  readonly way: string | null;
+  setReach(reach: NativeReach): Promise<void>;
+  /** Resolves to the milliseconds it took; `endCall(id)` ends it. */
+  checkBridge(line: string, id: number): Promise<number>;
+  fetchBridges(request: NativeBridgeRequest, id: number): Promise<string[]>;
+  endCall(id: number): void;
   start(): Promise<void>;
   connect(host: string, port: number): Promise<NativeStream>;
   connectEarly(host: string, port: number): Promise<NativeStream>;
@@ -219,7 +260,11 @@ export interface NativeClientKey {
 /** What the addon exports. */
 export interface Binding {
   NativeSession: {
-    open(options: NativeSessionOptions, clientKeys?: NativeClientKey[]): NativeSession;
+    open(
+      options: NativeSessionOptions,
+      clientKeys?: NativeClientKey[],
+      lookup?: (question: NativeLookup) => void,
+    ): NativeSession;
   };
   NativeOnionKey: {
     generate(): NativeOnionKey;
@@ -239,6 +284,8 @@ export interface Binding {
   readClientPublicKeys(path: string): Buffer[];
   writeClientPublicKey(key: Buffer, path: string): void;
   purge(name: string, stateDir?: string | null): Promise<void>;
+  bridgeAt(line: string, address: string): string;
+  answerLookup(id: number, addresses: string[], failure?: string | null): void;
   isOnionAddress(host: string): boolean;
   addressOfPublicKey(key: Buffer): string;
 }

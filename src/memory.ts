@@ -19,6 +19,7 @@ import type {
   NativeAddress,
   NativeCallback,
   NativeDatagram,
+  NativeBridgeRequest,
   NativeClientKey,
   NativeEvent,
   NativeListener,
@@ -27,13 +28,15 @@ import type {
   NativeOnionOptions,
   NativeScope,
   NativeSession,
+  NativeReach,
   NativeSessionOptions,
   NativeStream,
   NativeUdpSocket,
 } from './binding.ts';
 import { binding } from './binding.ts';
 import { isIP } from './ip.ts';
-import type { Exposure } from './session.ts';
+import type { BridgeStage, NoBridgesReason, Way } from './reach.ts';
+import type { Exposure, OfflineReason } from './session.ts';
 
 /** A failure a test session produces on demand, in place of what the Tor network or the destination would do. */
 export type Fault =
@@ -65,6 +68,13 @@ export type Fault =
       kind: 'torUnreachable';
     }
   | {
+      /**
+       * The session changes its way to the Tor network meanwhile:
+       * `ERR_UNDERNEATH_WAY_CHANGED`. The same call made again goes ahead.
+       */
+      kind: 'wayChanged';
+    }
+  | {
       /** The session's gate refuses: `ERR_UNDERNEATH_REFUSED`. */
       kind: 'gate';
       /** What the gate refuses, which the error names. */
@@ -82,10 +92,20 @@ export type Deliver = (end: MemoryStream, onion: boolean) => void;
 
 /** How the test session's connection to the Tor network goes. */
 export interface Bootstrap {
-  /** Milliseconds it takes. */
+  /** Milliseconds each way takes. */
   delay: number;
-  /** Whether it fails, with `ERR_UNDERNEATH_TOR_UNREACHABLE`. */
+  /** Whether every way fails, so that the start does, with `ERR_UNDERNEATH_TOR_UNREACHABLE`. */
   fails: boolean;
+  /** The ways that fail, with the reason each is left for. */
+  notReached: Readonly<Partial<Record<Way, OfflineReason>>>;
+}
+
+/** What the test session answers of bridges. */
+export interface Bridges {
+  /** The lines the Tor Project gives, or why it gives none. */
+  fetched: readonly string[] | NoBridgesReason;
+  /** The lines that do not work, with the stage each fails at. */
+  failing: Readonly<Record<string, BridgeStage>>;
 }
 
 // The addon carries a failure's code before this character in the message;
@@ -101,6 +121,8 @@ const MOST_QUEUED = 128 * 1024;
 /** The kinds of event that concern the whole session, not one handle. */
 const SESSION_WIDE = new Set([
   'starting',
+  'trying',
+  'notReached',
   'ready',
   'stateDiscarded',
   'stateNotKept',
@@ -184,6 +206,77 @@ function wasReset(): Error {
 
 function torUnreachable(): Error {
   return failure('ERR_UNDERNEATH_TOR_UNREACHABLE', 'could not reach the Tor network');
+}
+
+function wayChanged(): Error {
+  return failure('ERR_UNDERNEATH_WAY_CHANGED', 'the session changed its way to the Tor network');
+}
+
+/**
+ * Whether `line` has the form of a bridge line, as the core reads it: a
+ * transport's name, if any, an address and port, a fingerprint, and, for a
+ * transport, its parameters.
+ */
+function isBridgeLine(line: string): boolean {
+  if (Buffer.byteLength(line) > 4096 || /[\0\n\r]/.test(line)) {
+    return false;
+  }
+  const words = line.split(/\s+/).filter((word) => word !== '');
+  // As in a line of Tor's own configuration.
+  if (words[0]?.toLowerCase() === 'bridge') {
+    words.shift();
+  }
+  const transport = /^[A-Za-z_][A-Za-z0-9_]*$/.test(words[0] ?? '');
+  const [address, fingerprint, ...rest] = transport ? words.slice(1) : words;
+  const at = /^(?:\[([^\]]+)\]|([^:]+)):(\d{1,5})$/.exec(address ?? '');
+  return (
+    at !== null &&
+    (at[1] === undefined ? isIP(at[2] ?? '') === 4 : isIP(at[1]) === 6) &&
+    Number(at[3]) <= 65535 &&
+    /^\$?[0-9A-Fa-f]{40}$/.test(fingerprint ?? '') &&
+    (transport ? rest.every((word) => word.includes('=')) : rest.length === 0)
+  );
+}
+
+/** Throws the addon's failure for the first of `lines` that is no bridge line, called `what`. */
+function checkBridgeLines(lines: readonly string[], what: string): void {
+  lines.forEach((line, index) => {
+    if (!isBridgeLine(line)) {
+      throw failure('ERR_INVALID_ARG_VALUE', `${what} ${String(index)} cannot be used`);
+    }
+  });
+}
+
+/** Returns the transport `line`, a bridge line, names, if any. */
+function transportOf(line: string): string | undefined {
+  return /^\s*(?:bridge\s+)?([a-z_]\w*)\s/i.exec(line)?.[1];
+}
+
+/** Whether `reach` takes `line` from the Tor Project: without the relays, only one with a transport. */
+function takes(reach: NativeReach, line: string): boolean {
+  return (
+    reach.mode !== 'automatic' || (reach.relays && reach.direct) || transportOf(line) !== undefined
+  );
+}
+
+function invalidConfig(message: string): Error {
+  return failure('ERR_UNDERNEATH_INVALID_CONFIG', message);
+}
+
+/** Throws the addon's failure for more bridges than a session takes. */
+function checkCount(lines: readonly string[]): void {
+  if (lines.length > 256) {
+    throw invalidConfig('there are more than 256 bridges');
+  }
+}
+
+/** Throws the addon's failure for the meek bridges `lines` that cannot be asked through. */
+function checkThrough(lines: readonly string[]): void {
+  checkBridgeLines(lines, 'the bridge to ask through');
+  checkCount(lines);
+  if (lines.some((line) => transportOf(line) !== 'meek_lite')) {
+    throw invalidConfig('the bridge to ask for bridges through is no meek bridge');
+  }
 }
 
 function notFound(): Error {
@@ -1359,7 +1452,14 @@ interface Destination {
 }
 
 /** The kinds of session-wide event that also go to the handle whose call started the client. */
-const STARTUP = new Set(['starting', 'stateDiscarded', 'stateNotKept', 'ready']);
+const STARTUP = new Set([
+  'starting',
+  'trying',
+  'notReached',
+  'stateDiscarded',
+  'stateNotKept',
+  'ready',
+]);
 
 /** The ports a listener or datagram socket bound to port 0 is given, as a system's dynamic range. */
 const FIRST_PORT = 49152;
@@ -1372,7 +1472,18 @@ class World {
   lookups = new Map<string, string[]>();
   // The address book: what `setHost` gives.
   book = new Map<string, string[]>();
-  bootstrap: Bootstrap = { delay: 0, fails: false };
+  bootstrap: Bootstrap = { delay: 0, fails: false, notReached: {} };
+  bridges: Bridges = { fetched: [], failing: {} };
+  reach: NativeReach = { mode: 'direct', bridges: [], relays: true, direct: true, fetch: true };
+  // The way the client goes by, while it is started.
+  way: Way | undefined;
+  // The lines the Tor Project gave a start, for the way `kept`.
+  kept: readonly string[] = [];
+  // The onion addresses a change of way made unreachable, to be announced
+  // again once the session has started.
+  unserved = new Set<string>();
+  // How often `setReach` changed the ways, which a start under way follows.
+  reached = 0;
   listeners = new Map<string, MemoryListener>();
   streams = new Set<MemoryStream>();
   // The datagram sockets, by the address and port they are bound to.
@@ -1495,6 +1606,10 @@ export class MemorySession implements NativeSession {
     this.#strict = options.strict;
     this.#refuse = new Set(options.refuse);
     this.#noHostsFile = options.noHostsFile;
+    if (options.reach !== undefined) {
+      this.#checkReach(options.reach);
+      this.#world.reach = options.reach;
+    }
     // Folded as the core folds it, ASCII letters alone.
     this.#world.name = options.name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
     for (const key of clientKeys) {
@@ -1565,6 +1680,11 @@ export class MemorySession implements NativeSession {
     this.#world.bootstrap = bootstrap;
   }
 
+  /** Sets what the session answers of bridges. */
+  set bridges(bridges: Bridges) {
+    this.#world.bridges = bridges;
+  }
+
   /** Makes the next connection or lookup fail with `fault`. */
   failNext(fault: Fault): void {
     this.#world.next.push(fault);
@@ -1582,9 +1702,166 @@ export class MemorySession implements NativeSession {
   /** Sends `event` to the session's subscribers, as the core would. */
   inject(event: NativeEvent): void {
     if (event.kind === 'ready') {
+      const way = (event.way as Way | undefined) ?? this.#ways()[0] ?? 'relays';
       this.#world.started = true;
+      this.#world.way = way;
+      this.#emit({ ...event, way });
+      return;
     }
     this.#emit(event);
+  }
+
+  /** The way the session reaches the Tor network by, or `null` before it has started. */
+  get way(): string | null {
+    return this.started ? (this.#world.way ?? null) : null;
+  }
+
+  /** Throws as the addon does for a `reach` that no session could use. */
+  #checkReach(reach: NativeReach): void {
+    checkBridgeLines(reach.bridges, 'bridge');
+    checkCount(reach.bridges);
+    checkThrough(reach.request?.through ?? []);
+    if (this.#ways(reach).every((way) => way === 'kept')) {
+      throw invalidConfig(
+        'the session has no way to the Tor network: it needs bridges, or a way to ask for some',
+      );
+    }
+  }
+
+  /** Returns the ways `reach` allows, in the order they are tried. */
+  #ways(reach: NativeReach = this.#world.reach): Way[] {
+    if (reach.mode !== 'automatic') {
+      return [reach.mode === 'bridges' ? 'bridges' : 'relays'];
+    }
+    const asks = reach.request;
+    const openly = reach.direct && asks?.direct !== false;
+    return [
+      ...(reach.bridges.length > 0 ? (['bridges'] as const) : []),
+      ...(reach.relays && reach.direct ? (['relays'] as const) : []),
+      ...(reach.fetch && this.#world.kept.some((line) => takes(reach, line))
+        ? (['kept'] as const)
+        : []),
+      ...(reach.fetch && (openly || (asks?.through.length ?? 0) > 0) ? (['fetched'] as const) : []),
+    ];
+  }
+
+  /**
+   * Changes the ways the session may go by. A session that has started by
+   * one that is not allowed fails its streams through Tor, starts again, and
+   * publishes its onion addresses anew, as in the core.
+   */
+  async setReach(reach: NativeReach): Promise<void> {
+    this.#check();
+    this.#checkReach(reach);
+    const world = this.#world;
+    const before = world.reach;
+    world.reach = reach;
+    const { way } = world;
+    const stays =
+      way === 'kept' || way === 'fetched'
+        ? reach.mode === 'automatic' &&
+          reach.fetch &&
+          world.kept.filter((line) => takes(before, line)).every((line) => takes(reach, line))
+        : way !== undefined &&
+          this.#ways(reach).includes(way) &&
+          (way !== 'bridges' ||
+            (before.bridges.length === reach.bridges.length &&
+              before.bridges.every((line, index) => line === reach.bridges[index])));
+    world.reached += 1;
+    if (!world.started || stays) {
+      await delay(0);
+      return;
+    }
+    world.started = false;
+    world.way = undefined;
+    for (const stream of [...world.streams]) {
+      if (stream.viaTor) {
+        stream.cut();
+      }
+    }
+    for (const address of [...world.announced]) {
+      world.announced.delete(address);
+      world.unserved.add(address);
+      this.#emit({ kind: 'unreachable', address });
+    }
+    // The events of this start are the session's: no call of a scope made it.
+    await this.#tor(true);
+  }
+
+  // What ends each trial and request under way, by its number.
+  #calls = new Map<number, () => void>();
+
+  /** Waits one turn of the event loop, or fails once `endCall(id)` is called. */
+  async #turn(id: number): Promise<void> {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        this.#calls.set(id, () => {
+          reject(failure('ABORT_ERR', 'the call was aborted'));
+        });
+        setImmediate(resolve);
+      });
+    } finally {
+      this.#calls.delete(id);
+    }
+  }
+
+  /** Ends the call `id`, if it is under way. */
+  endCall(id: number): void {
+    this.#calls.get(id)?.();
+  }
+
+  /** Tries no bridge: one the test gave no stage for works. */
+  async checkBridge(line: string, id: number): Promise<number> {
+    this.#check();
+    if (!isBridgeLine(line)) {
+      throw failure('ERR_INVALID_ARG_VALUE', 'the bridge line cannot be used');
+    }
+    const began = performance.now();
+    await this.#turn(id);
+    this.#check();
+    const { failing } = this.#world.bridges;
+    const stage = Object.hasOwn(failing, line) ? failing[line] : undefined;
+    if (stage !== undefined) {
+      throw failure(`ERR_UNDERNEATH_BRIDGE_FAILED:${stage}`, 'the bridge does not work');
+    }
+    return performance.now() - began;
+  }
+
+  /** Asks nobody: returns the lines the test gave, or fails for its reason. */
+  async fetchBridges(request: NativeBridgeRequest, id: number): Promise<string[]> {
+    this.#check();
+    checkThrough(request.through);
+    this.#checkOpenly(request);
+    await this.#turn(id);
+    this.#check();
+    this.#checkOpenly(request);
+    const { fetched } = this.#world.bridges;
+    if (typeof fetched === 'string') {
+      throw failure(`ERR_UNDERNEATH_NO_BRIDGES:${fetched}`, 'the Tor Project gave no bridges');
+    }
+    const { reach } = this.#world;
+    // One without a transport is not asked for where the request is hidden.
+    const usable = fetched.filter(
+      (line) => takes(reach, line) && (request.direct || transportOf(line) !== undefined),
+    );
+    if (usable.length === 0 && fetched.length > 0) {
+      throw failure(
+        'ERR_UNDERNEATH_NO_BRIDGES:noneForCountry',
+        'the Tor Project gave no bridges the session could use',
+      );
+    }
+    return usable;
+  }
+
+  /** Throws the addon's failure for a request that may not be made openly, and has no other way. */
+  #checkOpenly(request: NativeBridgeRequest): void {
+    const { reach } = this.#world;
+    const openly = request.direct && (reach.mode !== 'automatic' || reach.direct);
+    if (!openly && request.through.length === 0) {
+      throw invalidConfig(
+        'a request for bridges that is never made openly has no meek bridge to go through',
+      );
+    }
   }
 
   /** Whether the session has connected to the Tor network. */
@@ -2414,7 +2691,7 @@ export class MemorySession implements NativeSession {
     return name;
   }
 
-  #emit(event: NativeEvent): void {
+  #emit(event: NativeEvent, alone = false): void {
     // Events of the whole session go to its first handle alone, except that
     // those of starting the client go to the handle whose call started it
     // too; those of what a handle did go to it, and to the first handle, as
@@ -2422,7 +2699,7 @@ export class MemorySession implements NativeSession {
     const own = this.#sinks;
     const first = this.#world.sessionSinks;
     const sinks =
-      own === first || (SESSION_WIDE.has(event.kind) && !STARTUP.has(event.kind))
+      alone || own === first || (SESSION_WIDE.has(event.kind) && !STARTUP.has(event.kind))
         ? [...first]
         : [...own, ...first];
     // The addon calls each listener on a later turn of the event loop.
@@ -2449,33 +2726,99 @@ export class MemorySession implements NativeSession {
     return this.#world.port;
   }
 
-  /** Connects the session to the Tor network, once, with the bootstrap's delay and outcome. */
-  #tor(): Promise<void> {
+  /**
+   * Connects the session to the Tor network, once, by the first of its ways
+   * that the bootstrap lets work. The events go to the session `alone` where
+   * no call of this handle started it.
+   */
+  #tor(alone = false): Promise<void> {
     if (this.#world.closed) {
       return Promise.reject(closed());
     }
     if (this.#world.started) {
       return Promise.resolve();
     }
-    this.#world.starting ??= (async () => {
-      const began = performance.now();
-      this.#emit({ kind: 'starting' });
-      await delay(this.#world.bootstrap.delay);
-      // The start is the session's: only the end of the session ends it,
-      // not the close of the handle that began it.
-      if (this.#world.closed) {
-        throw closed();
-      }
-      if (this.#world.bootstrap.fails) {
-        throw torUnreachable();
-      }
-      this.#world.started = true;
-      // A test session keeps nothing between runs.
-      this.#emit({ kind: 'ready', fromKeptState: false, took: performance.now() - began });
-    })().finally(() => {
+    this.#world.starting ??= this.#start(alone).finally(() => {
       this.#world.starting = undefined;
     });
     return this.#world.starting;
+  }
+
+  async #start(alone: boolean): Promise<void> {
+    const world = this.#world;
+    const began = performance.now();
+    this.#emit({ kind: 'starting' }, alone);
+    let { reached } = world;
+    let ways = this.#ways();
+    let skewed = false;
+    for (let way = ways.shift(); way !== undefined; way = ways.shift()) {
+      this.#emit({ kind: 'trying', way }, alone);
+      await delay(world.bootstrap.delay);
+      // The start is the session's: only the end of the session ends it,
+      // not the close of the handle that began it.
+      if (world.closed) {
+        throw closed();
+      }
+      // `setReach` took the start over to other ways.
+      if (world.reached !== reached) {
+        reached = world.reached;
+        ways = this.#ways();
+        skewed = false;
+        continue;
+      }
+      const reason = this.#left(way);
+      if (reason !== undefined) {
+        this.#emit({ kind: 'notReached', way, reason }, alone);
+        // As in the core: without a network no way works, and with a wrong
+        // clock no bridge that is asked for would.
+        if (reason === 'noNetwork') {
+          break;
+        }
+        skewed ||= reason === 'clockSkewed';
+        if (skewed && ways[0] === 'fetched') {
+          break;
+        }
+        continue;
+      }
+      if (way === 'fetched') {
+        world.kept = this.#offered();
+      }
+      world.started = true;
+      world.way = way;
+      // A test session keeps nothing between runs.
+      this.#emit(
+        { kind: 'ready', way, fromKeptState: false, took: performance.now() - began },
+        alone,
+      );
+      for (const address of [...world.unserved]) {
+        world.unserved.delete(address);
+        if (this.#listened(address)) {
+          this.#announce(address);
+        }
+      }
+      return;
+    }
+    throw torUnreachable();
+  }
+
+  /** Returns why the start leaves `way`, or `undefined` if it works. */
+  #left(way: Way): OfflineReason | undefined {
+    const { bootstrap } = this.#world;
+    const reason = bootstrap.notReached[way];
+    if (reason !== undefined) {
+      return reason;
+    }
+    // With no bridge given there is none to go by.
+    const none = way === 'fetched' && this.#offered().length === 0;
+    return bootstrap.fails || none ? 'torUnreachable' : undefined;
+  }
+
+  /** Returns the lines the Tor Project gives that a start could go by. */
+  #offered(): string[] {
+    const { bridges, reach } = this.#world;
+    return typeof bridges.fetched === 'string'
+      ? []
+      : bridges.fetched.filter((line) => takes(reach, line));
   }
 
   /** Takes the fault for the next operation, or for the first of `targets` that has one. */
@@ -2532,6 +2875,11 @@ export class MemorySession implements NativeSession {
         }
         await delay(fault.after ?? 0);
         throw failure('ETIMEDOUT', 'the connection through Tor timed out');
+      case 'wayChanged':
+        if (tor) {
+          await this.#tor();
+        }
+        throw wayChanged();
       case 'reset':
       case 'latency':
         return;

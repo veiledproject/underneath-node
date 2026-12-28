@@ -7,6 +7,8 @@
 
 import { getSystemErrorMap, inspect } from 'node:util';
 
+import type { BridgeStage, NoBridgesReason } from './reach.ts';
+
 /** An error of this package, in the form Node.js gives its own. */
 export interface UnderneathError extends Error {
   /** Node's own code where the failure is one Node.js knows, such as `ECONNREFUSED`; otherwise one of the package's, such as `ERR_UNDERNEATH_REFUSED`. */
@@ -29,6 +31,10 @@ export interface UnderneathError extends Error {
   path?: string;
   /** For `ERR_UNDERNEATH_REFUSED`: what the gate refused, such as `loopback`. */
   exposure?: string;
+  /** For `ERR_UNDERNEATH_BRIDGE_FAILED`: the stage the bridge failed at. */
+  stage?: BridgeStage;
+  /** For `ERR_UNDERNEATH_NO_BRIDGES`: why there are none. */
+  reason?: NoBridgesReason;
 }
 
 /** A system error's code, such as `ECONNREFUSED`, as against the package's `ERR_` codes. */
@@ -51,6 +57,13 @@ export function errnoOf(code: string): number | undefined {
   return numbers.get(code === 'ENOTFOUND' ? 'EAI_NONAME' : code);
 }
 
+/** The field that holds the detail of each code that has one. */
+const DETAILS: Readonly<Record<string, 'exposure' | 'stage' | 'reason'>> = {
+  ERR_UNDERNEATH_REFUSED: 'exposure',
+  ERR_UNDERNEATH_BRIDGE_FAILED: 'stage',
+  ERR_UNDERNEATH_NO_BRIDGES: 'reason',
+};
+
 /** What a failed call concerned, which the error then carries. */
 export interface ErrorContext {
   syscall?: string;
@@ -64,7 +77,7 @@ export interface ErrorContext {
 // since napi-rs gives every error of an async call the same code.
 const SEPARATOR = '\u001f';
 
-/** The form of a code the addon puts at the head of a message, with an exposure after a colon. */
+/** The form of a code the addon puts at the head of a message, with a detail after a colon. */
 const CODE = /^(?:E[A-Z0-9_]+|ERR_[A-Z0-9_]+)(?::[a-zA-Z]+)?$/;
 
 /**
@@ -124,10 +137,10 @@ export function fromNative(failure: unknown, context: ErrorContext = {}): Undern
   }
   let code = failure.message.slice(0, at);
   const said = failure.message.slice(at + 1);
-  let exposure: string | undefined;
+  let detail: string | undefined;
   const colon = code.indexOf(':');
   if (colon >= 0) {
-    exposure = code.slice(colon + 1);
+    detail = code.slice(colon + 1);
     code = code.slice(0, colon);
   }
   let message = said;
@@ -145,8 +158,9 @@ export function fromNative(failure: unknown, context: ErrorContext = {}): Undern
     message = [context.syscall, code, target].filter((part) => part !== undefined).join(' ');
   }
   const error = codedError(code, message, context);
-  if (exposure !== undefined) {
-    error.exposure = exposure;
+  const field = DETAILS[code];
+  if (detail !== undefined && field !== undefined) {
+    Object.assign(error, { [field]: detail });
   }
   return error;
 }
@@ -169,10 +183,18 @@ export function invalidArgType(
   return error;
 }
 
-/** Returns Node's error for an argument of the right type but a wrong value. */
-export function invalidArgValue(name: string, value: unknown, reason: string): UnderneathError {
+/**
+ * Returns Node's error for an argument of the right type but a wrong value.
+ * For a `secret` one, the error tells its type and length and never its value.
+ */
+export function invalidArgValue(
+  name: string,
+  value: unknown,
+  reason: string,
+  secret = false,
+): UnderneathError {
   const error = new TypeError(
-    `The argument '${name}' ${reason}. Received ${describe(value)}`,
+    `The argument '${name}' ${reason}. Received ${describe(value, secret)}`,
   ) as UnderneathError;
   error.code = 'ERR_INVALID_ARG_VALUE';
   return error;

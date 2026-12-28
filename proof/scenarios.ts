@@ -66,6 +66,11 @@ export const SCENARIOS: readonly Scenario[] = [
     allowed: {},
   },
   {
+    name: 'automatic',
+    what: 'an automatic session where nothing blocks Tor, which looks nothing up and asks no one',
+    allowed: {},
+  },
+  {
     name: 'onion',
     what: 'a server on an onion address, reached from a second session',
     allowed: {},

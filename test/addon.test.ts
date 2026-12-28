@@ -34,6 +34,11 @@ type Covers<T, List extends readonly PropertyKey[]> =
 
 const session = [
   'started',
+  'way',
+  'setReach',
+  'checkBridge',
+  'fetchBridges',
+  'endCall',
   'subscribe',
   'start',
   'connect',
@@ -106,6 +111,8 @@ const exported = [
   'readClientPublicKeys',
   'writeClientPublicKey',
   'purge',
+  'bridgeAt',
+  'answerLookup',
   'isOnionAddress',
   'addressOfPublicKey',
 ] as const;
@@ -176,7 +183,8 @@ function options(name: string, more: Partial<NativeSessionOptions> = {}): Native
     strict: false,
     refuse: [],
     noHostsFile: true,
-    bridges: [],
+    reach: { mode: 'direct', bridges: [], relays: true, direct: true, fetch: true },
+    bridgeLookup: 'system',
     transports: [],
     ...more,
   };
@@ -191,7 +199,12 @@ function codeOf(error: unknown): string {
 it('names a bridge line it cannot use by its place, not its text', () => {
   const secret = 'not-a-bridge-but-a-secret';
   assert.throws(
-    () => binding().NativeSession.open(options('addon-bridge', { bridges: [secret] })),
+    () =>
+      binding().NativeSession.open(
+        options('addon-bridge', {
+          reach: { mode: 'bridges', bridges: [secret], relays: true, direct: true, fetch: true },
+        }),
+      ),
     (error: Error) => {
       assert.equal(codeOf(error), 'ERR_INVALID_ARG_VALUE');
       assert.match(error.message, /bridge 0/);

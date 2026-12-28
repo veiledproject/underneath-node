@@ -2665,6 +2665,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "poly1305"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2d0073b297041425c7c3df6eb4792d598a15323fe63346852b092eca02904c"
+dependencies = [
+ "cpufeatures 0.3.2",
+ "universal-hash",
+ "zeroize",
+]
+
+[[package]]
 name = "polyval"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3121,6 +3132,16 @@ dependencies = [
  "either",
  "fluid-let",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "salsa20"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
+dependencies = [
+ "cfg-if",
+ "cipher 0.5.3",
 ]
 
 [[package]]
@@ -3824,6 +3845,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tokio-rustls"
+version = "0.26.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+dependencies = [
+ "rustls",
+ "tokio",
 ]
 
 [[package]]
@@ -5104,9 +5135,9 @@ dependencies = [
 
 [[package]]
 name = "underneath"
-version = "0.2.5"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac4817eb5e48ee045bc1307b9595f4d1e54d41a9dcd9ca58f10badcbe6e7cda3"
+checksum = "a28c0ad2b9c9aebcee752c6501df5a40c99053da997cc9403e58cdd2e584e8cc"
 dependencies = [
  "arti-client",
  "aws-lc-rs",
@@ -5119,11 +5150,14 @@ dependencies = [
  "rusqlite",
  "rustls",
  "safelog",
+ "serde_json",
  "socket2",
  "tokio",
  "tor-cell",
+ "tor-chanmgr",
  "tor-circmgr",
  "tor-config",
+ "tor-config-path",
  "tor-dirmgr",
  "tor-guardmgr",
  "tor-hsclient",
@@ -5132,12 +5166,15 @@ dependencies = [
  "tor-keymgr",
  "tor-linkspec",
  "tor-llcrypto",
+ "tor-memquota",
  "tor-netdir",
  "tor-netdoc",
  "tor-proto",
  "tor-protover",
+ "tor-ptmgr",
  "tor-rtcompat",
  "underneath-system",
+ "underneath-transports",
  "zeroize",
 ]
 
@@ -5155,12 +5192,33 @@ dependencies = [
 
 [[package]]
 name = "underneath-system"
-version = "0.2.5"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ca2b2c8a0c9f2dceb49ee2431f58d970257c51285270984a7db718f361e7872"
+checksum = "617634b60b849348dce2f363294b0b8f280a44e5e10bfe853cadf2591252a59a"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "underneath-transports"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ca62709a52a1e746e8066b6cb1973c59643a1d50e3196c70b40e2c765fe7e7a"
+dependencies = [
+ "aws-lc-rs",
+ "bytes",
+ "curve25519-dalek",
+ "fiat-crypto",
+ "poly1305",
+ "rustls",
+ "salsa20",
+ "siphasher",
+ "subtle",
+ "tokio",
+ "tokio-rustls",
+ "webpki-roots",
+ "zeroize",
 ]
 
 [[package]]
@@ -5364,6 +5422,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f854754465eaf0d17b96236f75c6ddfaebf5907dc31c24ecdc265ffe609756c5"
 dependencies = [
  "web-time",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]

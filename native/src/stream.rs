@@ -16,7 +16,7 @@ use tokio::sync::Notify;
 use underneath::Net;
 use underneath::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
-use crate::error::failure;
+use crate::error::{failure, stream_failure};
 
 /// The most one read returns.
 const MOST_READ: usize = 64 * 1024;
@@ -345,7 +345,7 @@ impl NativeStream {
                     }
                     Err(error) => {
                         sink.call(
-                            Err(failure(&error)),
+                            Err(stream_failure(&error)),
                             ThreadsafeFunctionCallMode::NonBlocking,
                         );
                         return;
@@ -431,7 +431,7 @@ impl NativeStream {
                 return Err(broken());
             };
             let written = tokio::select! {
-                written = half.write_all(&data) => written.map_err(|e| failure(&e)),
+                written = half.write_all(&data) => written.map_err(|e| stream_failure(&e)),
                 () = destroyed.wait() => Err(broken()),
             };
             drop(held);
@@ -452,7 +452,7 @@ impl NativeStream {
             return Ok(());
         };
         let shut = tokio::select! {
-            shut = half.shutdown() => shut.map_err(|e| failure(&e)),
+            shut = half.shutdown() => shut.map_err(|e| stream_failure(&e)),
             () = self.destroyed.wait() => Ok(()),
         };
         drop(held);

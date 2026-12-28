@@ -29,7 +29,8 @@ const options: NativeSessionOptions = {
   strict: false,
   refuse: [],
   noHostsFile: false,
-  bridges: [],
+  reach: { mode: 'direct', bridges: [], relays: true, direct: true, fetch: true },
+  bridgeLookup: 'system',
   transports: [],
 };
 
@@ -195,11 +196,11 @@ describe('the test session’s handle', () => {
 
   it('answers what only the exit relay knows once the client starts, and local addresses never through it', async () => {
     const { session } = opened({ 'api.example.com': ['192.0.2.1'], '*': ['192.0.2.7'] });
-    session.bootstrap = { delay: 0, fails: true };
+    session.bootstrap = { delay: 0, fails: true, notReached: {} };
     assert.equal(await codeOf(session.lookup('api.example.com')), 'ERR_UNDERNEATH_TOR_UNREACHABLE');
     assert.equal(await codeOf(session.lookupAddr('100.64.0.1')), 'ENOTFOUND');
     assert.equal(await codeOf(session.lookupAddr('10.1.2.3')), 'ENOTFOUND');
-    session.bootstrap = { delay: 0, fails: false };
+    session.bootstrap = { delay: 0, fails: false, notReached: {} };
     // The wildcard answers names; no address is named `*`.
     assert.equal(await codeOf(session.lookupAddr('192.0.2.7')), 'ENOTFOUND');
     assert.deepEqual(await session.lookupAddr('192.0.2.1'), ['api.example.com']);
@@ -259,14 +260,14 @@ describe('the test session’s handle', () => {
       keepExit: false,
     };
     const kept = opened().session;
-    kept.bootstrap = { delay: 20, fails: false };
+    kept.bootstrap = { delay: 20, fails: false, notReached: {} };
     const other = kept.derive(scope);
     const starting = other.start();
     other.closeSync();
     await starting;
     await kept.close();
     const ending = opened().session;
-    ending.bootstrap = { delay: 20, fails: false };
+    ending.bootstrap = { delay: 20, fails: false, notReached: {} };
     const last = ending.derive(scope);
     const waiting = last.start();
     ending.closeSync();

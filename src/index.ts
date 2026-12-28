@@ -23,12 +23,27 @@ import {
 } from './defaults.ts';
 import { BodyReadable, DispatchController, Dispatcher, fetch } from './fetch.ts';
 import * as onionKeys from './onion-namespace.ts';
+import { bridgeAt } from './reach.ts';
 import { defaultSession, purge, Session } from './session.ts';
 
 export { defaultSession, purge, Session } from './session.ts';
+export { bridgeAt } from './reach.ts';
 export type {
+  AutomaticReach,
+  BridgeAddress,
+  BridgeLookup,
+  BridgeRequest,
+  BridgesReach,
+  BridgeStage,
+  NoBridgesReason,
+  Reach,
+  Way,
+} from './reach.ts';
+export type {
+  CheckBridgeOptions,
   Exposure,
   ExposureEvent,
+  FetchBridgesOptions,
   OfflineReason,
   PurgeOptions,
   ReadyEvent,
@@ -117,6 +132,8 @@ export interface UnderneathModule {
   defaultSession: typeof defaultSession;
   /** The same as {@link purge}. */
   purge: typeof purge;
+  /** The same as {@link bridgeAt}. */
+  bridgeAt: typeof bridgeAt;
   /** The same as {@link onion}. */
   onion: typeof onionKeys;
   /** The same as {@link fetch}. */
@@ -148,6 +165,7 @@ const underneath: UnderneathModule = {
   Session,
   defaultSession,
   purge,
+  bridgeAt,
   onion: onionKeys,
   fetch,
   Dispatcher,

@@ -358,7 +358,8 @@ describe('sessions of one name', () => {
       strict: false,
       refuse: [],
       noHostsFile: true,
-      bridges: [],
+      reach: { mode: 'direct', bridges: [], relays: true, direct: true, fetch: true },
+      bridgeLookup: 'system',
       transports: [],
     };
     const { NativeSession } = binding();

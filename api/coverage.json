@@ -128,7 +128,16 @@
       "offered": ["Server.listen({ onion: { clientAddresses: 'circuit' } })"]
     },
     "bridges": {
-      "offered": ["the session options bridges and transports"]
+      "offered": [
+        "the session options reach, bridges, bridgeLookup and transports",
+        "session.setReach()",
+        "session.way",
+        "session.checkBridge()",
+        "bridgeAt()"
+      ]
+    },
+    "bridge_fetching": {
+      "offered": ["session.fetchBridges()", "fetchBridges in reach: { mode: 'automatic' }"]
     },
     "relay_sockets": {
       "omitted": "it hands the application the raw sockets of Tor's own connections, which Node.js code has no use for without a socket of the system's."
@@ -147,8 +156,32 @@
     }
   },
   "items": {
+    "Automatic": {
+      "offered": "reach: { mode: 'automatic' }",
+      "digest": "0b6dc9f8cb7badf3"
+    },
+    "Automatic::fetch_with": {
+      "offered": "fetchBridges: { … } in reach: { mode: 'automatic' }",
+      "digest": "a7084bf86e53f919"
+    },
+    "Automatic::never_direct": {
+      "offered": "direct: false in reach: { mode: 'automatic' }",
+      "digest": "35924498a0a862ec"
+    },
+    "Automatic::prefer": {
+      "offered": "prefer in reach: { mode: 'automatic' }",
+      "digest": "1a7c892ed786c2e5"
+    },
+    "Automatic::without_fetching": {
+      "offered": "fetchBridges: false in reach: { mode: 'automatic' }",
+      "digest": "cf7cfc1958701440"
+    },
+    "Automatic::without_relays": {
+      "offered": "relays: false in reach: { mode: 'automatic' }",
+      "digest": "35924498a0a862ec"
+    },
     "Blockage": {
-      "offered": "the reason of the 'offline' event",
+      "offered": "the reason of the 'offline' and 'notReached' events",
       "digest": "fe55f5f8feedf0d5"
     },
     "Blockage::ClockSkewed": {
@@ -167,6 +200,10 @@
       "offered": "the 'offline' event's reason 'noRelayList'",
       "digest": "b501af9d75919d4b"
     },
+    "Blockage::ServerNotFound": {
+      "offered": "the reason 'serverNotFound' of the 'notReached' and 'offline' events",
+      "digest": "b501af9d75919d4b"
+    },
     "Blockage::TorUnreachable": {
       "offered": "the 'offline' event's reason 'torUnreachable'",
       "digest": "b501af9d75919d4b"
@@ -182,6 +219,10 @@
     "Config::bridge": {
       "offered": "the session option bridges",
       "digest": "f5ddfbdcd8aef748"
+    },
+    "Config::bridge_lookup": {
+      "offered": "the session option bridgeLookup",
+      "digest": "03a4e858cbedf857"
     },
     "Config::bridges": {
       "offered": "the session option bridges",
@@ -222,6 +263,10 @@
     "Config::onion_keys": {
       "offered": "listen({ onion: { key } }), which gives the key to the session",
       "digest": "74e92996e626383b"
+    },
+    "Config::reach": {
+      "offered": "the session option reach",
+      "digest": "7369dbcf4d318a2a"
     },
     "Config::refuse": {
       "offered": "the session option refuse",
@@ -279,6 +324,10 @@
       "offered": "error.code",
       "digest": "06d4e38abc86dc37"
     },
+    "ErrorKind::Bridge": {
+      "offered": "the code ERR_UNDERNEATH_BRIDGE_FAILED, with the stage in error.stage",
+      "digest": "dc166d0762f695b0"
+    },
     "ErrorKind::Closed": {
       "offered": "the code ECONNRESET",
       "digest": "c36683c365139311"
@@ -322,6 +371,10 @@
     "ErrorKind::NameNotFound": {
       "offered": "the code ENOTFOUND",
       "digest": "c36683c365139311"
+    },
+    "ErrorKind::NoBridges": {
+      "offered": "the code ERR_UNDERNEATH_NO_BRIDGES, with the reason in error.reason",
+      "digest": "b60ca8095d155432"
     },
     "ErrorKind::NoPath": {
       "offered": "the code EHOSTUNREACH",
@@ -375,6 +428,10 @@
       "offered": "the code ERR_UNDERNEATH_TOR_UNREACHABLE",
       "digest": "c36683c365139311"
     },
+    "ErrorKind::WayChanged": {
+      "offered": "the code ERR_UNDERNEATH_WAY_CHANGED of a call that waited, and ECONNRESET of an open connection",
+      "digest": "c36683c365139311"
+    },
     "ErrorKind::WorkingDir": {
       "offered": "the code ERR_UNDERNEATH_WORKING_DIR",
       "digest": "c36683c365139311"
@@ -394,6 +451,10 @@
     "Event::Exposed": {
       "offered": "the session's 'exposure' event",
       "digest": "469757b9e056988f"
+    },
+    "Event::NotReached": {
+      "offered": "the session's 'notReached' event, with way and reason",
+      "digest": "1c1d8c6eb194f39f"
     },
     "Event::Obsolete": {
       "offered": "the session's 'obsolete' event",
@@ -416,8 +477,8 @@
       "digest": "724646c6f75dc940"
     },
     "Event::Ready": {
-      "offered": "the session's 'ready' event, with fromKeptState and took",
-      "digest": "cd731964b826ff77"
+      "offered": "the session's 'ready' event, with way, fromKeptState and took",
+      "digest": "ca3f47a096c937fb"
     },
     "Event::Starting": {
       "offered": "the session's 'starting' event",
@@ -430,6 +491,10 @@
     "Event::StateNotKept": {
       "offered": "the session's 'stateNotKept' event",
       "digest": "b501af9d75919d4b"
+    },
+    "Event::Trying": {
+      "offered": "the session's 'trying' event, with way",
+      "digest": "7fdcc454eeb83e3b"
     },
     "Event::Unreachable": {
       "offered": "the session's 'unreachable' event",
@@ -473,7 +538,7 @@
     },
     "Net::blocking_start": {
       "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
-      "digest": "28b6d4f15799c57b"
+      "digest": "28aca2f157911c00"
     },
     "Net::exit_allowing": {
       "offered": "session.with({ exit: { ports } }), which takes at most 64 distinct ports",
@@ -505,7 +570,7 @@
     },
     "Net::start": {
       "offered": "session.ready() on a scope",
-      "digest": "405d4497721c380f"
+      "digest": "4053129772138e94"
     },
     "Net::strict": {
       "offered": "session.with({ strict })",
@@ -523,6 +588,22 @@
       "offered": "session.with({ hostsFile: false })",
       "digest": "cac37b1e81fc888e"
     },
+    "Reach": {
+      "offered": "the values of the session option reach",
+      "digest": "8f7c37daddcc3b1e"
+    },
+    "Reach::automatic": {
+      "offered": "reach: 'automatic'",
+      "digest": "64dc59651e35e212"
+    },
+    "Reach::bridges": {
+      "offered": "reach: { mode: 'bridges', bridges }",
+      "digest": "7e7a2e4deba49f2f"
+    },
+    "Reach::direct": {
+      "offered": "reach: 'direct'",
+      "digest": "39b30cb69a5fe6c6"
+    },
     "Session": {
       "offered": "Session",
       "digest": "58399b1b1b16ed3b"
@@ -535,17 +616,37 @@
       "offered": "listen({ onion: { key } }), which gives the key to the session",
       "digest": "97e250e4342a0093"
     },
+    "Session::blocking_check_bridge": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "6d7159608d38e61f"
+    },
+    "Session::blocking_fetch_bridges": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "ebedf864eb108c18"
+    },
     "Session::blocking_reconnect": {
       "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
       "digest": "d571f4ad6f977083"
     },
+    "Session::blocking_set_reach": {
+      "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
+      "digest": "19691a57d930cc5e"
+    },
     "Session::blocking_start": {
       "omitted": "Node.js does not block: every call takes a callback or returns a promise.",
-      "digest": "28b6d4f15799c57b"
+      "digest": "28aca2f157911c00"
+    },
+    "Session::check_bridge": {
+      "offered": "session.checkBridge()",
+      "digest": "55d8816443c98da7"
     },
     "Session::close": {
       "offered": "session.close(), session.closeSync() and await using",
       "digest": "28b6d4f15799c57b"
+    },
+    "Session::fetch_bridges": {
+      "offered": "session.fetchBridges()",
+      "digest": "1c1d6ab35fc13298"
     },
     "Session::forget_name": {
       "offered": "session.deleteHost(), which returns its answer",
@@ -611,9 +712,13 @@
       "offered": "listen({ onion: { publish } }) and server.setPublished()",
       "digest": "0d9a21be3080eb8e"
     },
+    "Session::set_reach": {
+      "offered": "session.setReach()",
+      "digest": "7a8b0685f3266886"
+    },
     "Session::start": {
       "offered": "session.ready()",
-      "digest": "405d4497721c380f"
+      "digest": "4053129772138e94"
     },
     "Session::stop": {
       "omitted": "close() covers what a Node.js application needs; stopping every handle at once without sealing has no Node.js convention to follow.",
@@ -623,6 +728,10 @@
       "offered": "session.suspend()",
       "digest": "63c250834de89610"
     },
+    "Session::way": {
+      "offered": "session.way",
+      "digest": "97f13718bf111fdd"
+    },
     "Session::wipe_onion_key": {
       "offered": "session.wipeOnionKey()",
       "digest": "669d43bc380dab5e"
@@ -630,6 +739,26 @@
     "VERSION": {
       "offered": "version.core",
       "digest": "24ce356f765d0aee"
+    },
+    "Way": {
+      "offered": "the type Way",
+      "digest": "ecf2471e6cd4532f"
+    },
+    "Way::Bridges": {
+      "offered": "the way 'bridges'",
+      "digest": "b30589bfdc605c2e"
+    },
+    "Way::Fetched": {
+      "offered": "the way 'fetched'",
+      "digest": "b30589bfdc605c2e"
+    },
+    "Way::Kept": {
+      "offered": "the way 'kept'",
+      "digest": "b30589bfdc605c2e"
+    },
+    "Way::Relays": {
+      "offered": "the way 'relays'",
+      "digest": "b30589bfdc605c2e"
     },
     "bridge": {
       "offered": "the session options bridges and transports",
@@ -651,12 +780,104 @@
       "omitted": "reads a parsed bridge line back; Node.js code passes the lines as text and keeps them.",
       "digest": "a721610317aade57"
     },
+    "bridge::Bridge::with_addr": {
+      "offered": "bridgeAt(line, { address, port })",
+      "digest": "1bf0f4e73073e36a"
+    },
     "bridge::BridgeError": {
       "offered": "ERR_INVALID_ARG_VALUE on the session's first use, naming the bridge by its place",
       "digest": "26073e87dbd25a71"
     },
     "bridge::BridgeError::Malformed": {
       "offered": "ERR_INVALID_ARG_VALUE on the session's first use",
+      "digest": "b30589bfdc605c2e"
+    },
+    "bridge::Lookup": {
+      "offered": "the values of the session option bridgeLookup",
+      "digest": "9197e5df9cd29345"
+    },
+    "bridge::Lookup::by": {
+      "offered": "bridgeLookup: a function",
+      "digest": "ce6790ab60cc6ce6"
+    },
+    "bridge::Lookup::refused": {
+      "offered": "bridgeLookup: false",
+      "digest": "1813cb4dc378452f"
+    },
+    "bridge::Lookup::system": {
+      "offered": "bridgeLookup: true",
+      "digest": "1813cb4dc378452f"
+    },
+    "bridge::NotFetched": {
+      "offered": "error.reason of ERR_UNDERNEATH_NO_BRIDGES",
+      "digest": "f1b7093a3f6be02b"
+    },
+    "bridge::NotFetched::CountryUnknown": {
+      "offered": "the reason 'countryUnknown'",
+      "digest": "0768a3214e6a6cda"
+    },
+    "bridge::NotFetched::NoneForCountry": {
+      "offered": "the reason 'noneForCountry'",
+      "digest": "0768a3214e6a6cda"
+    },
+    "bridge::NotFetched::Refused": {
+      "offered": "the reason 'refused'",
+      "digest": "0768a3214e6a6cda"
+    },
+    "bridge::NotFetched::TooOften": {
+      "offered": "the reason 'tooOften'",
+      "digest": "0768a3214e6a6cda"
+    },
+    "bridge::NotFetched::Unreachable": {
+      "offered": "the reason 'unreachable'",
+      "digest": "0768a3214e6a6cda"
+    },
+    "bridge::Request": {
+      "offered": "the options of session.fetchBridges(), and of fetchBridges in reach",
+      "digest": "3a70c1fee474e508"
+    },
+    "bridge::Request::at": {
+      "offered": "the option address of a request for bridges",
+      "digest": "0e4de900ce9555c8"
+    },
+    "bridge::Request::by_meek": {
+      "offered": "the option through of a request for bridges",
+      "digest": "f5aa8b8ea9a54bc5"
+    },
+    "bridge::Request::country": {
+      "offered": "the option country of a request for bridges",
+      "digest": "66b7a1e737d15b1f"
+    },
+    "bridge::Request::defaults": {
+      "offered": "the option defaults of a request for bridges",
+      "digest": "6979b88ba667bf1a"
+    },
+    "bridge::Request::never_direct": {
+      "offered": "the option direct: false of a request for bridges",
+      "digest": "6979b88ba667bf1a"
+    },
+    "bridge::Request::new": {
+      "offered": "session.fetchBridges() with no options",
+      "digest": "5b813c5fd99614a0"
+    },
+    "bridge::Stage": {
+      "offered": "error.stage of ERR_UNDERNEATH_BRIDGE_FAILED",
+      "digest": "ecf2471e6cd4532f"
+    },
+    "bridge::Stage::Connection": {
+      "offered": "the stage 'connection'",
+      "digest": "b30589bfdc605c2e"
+    },
+    "bridge::Stage::Handshake": {
+      "offered": "the stage 'handshake'",
+      "digest": "b30589bfdc605c2e"
+    },
+    "bridge::Stage::Identity": {
+      "offered": "the stage 'identity'",
+      "digest": "b30589bfdc605c2e"
+    },
+    "bridge::Stage::Transport": {
+      "offered": "the stage 'transport'",
       "digest": "b30589bfdc605c2e"
     },
     "bridge::Transport": {

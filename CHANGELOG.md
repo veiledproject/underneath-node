@@ -7,6 +7,55 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.7] - Unreleased
+
+Built on Underneath 0.2.6.
+
+### Added
+
+- obfs4, webtunnel and meek bridges work with no program to install, on
+  every platform, and in `strict` sessions too. A program given for one of
+  them in `transports` is used in its place. The addon grows by about
+  1 MB.
+- The session option `reach` says how the Tor network is reached:
+  `'direct'`, by the public relays, which stays the default; `'automatic'`,
+  by whatever works, bridges the Tor Project gives for the user's country
+  included; or an object that names the bridges, or sets what an automatic
+  session may do. `bridges` stays, as a short form.
+- `session.setReach()` changes the way while the session runs, and
+  `session.way` says which it is. Calls that wait meanwhile fail with
+  `ERR_UNDERNEATH_WAY_CHANGED`.
+- `session.checkBridge()` tries a bridge, and fails with
+  `ERR_UNDERNEATH_BRIDGE_FAILED` and the `stage` it came to.
+- `session.fetchBridges()` returns the bridges the Tor Project gives, and
+  fails with `ERR_UNDERNEATH_NO_BRIDGES` and the `reason`.
+- The session option `bridgeLookup` says who looks up the server of a
+  webtunnel or meek bridge: the system, a function of the application's, or
+  nobody. `bridgeAt()` puts an address into a bridge line, so that no lookup
+  is needed.
+- The events `'trying'` and `'notReached'`, the field `way` of `'ready'`, and
+  the reason `'serverNotFound'`.
+- `TestSession` takes `reach`, `bridges`, `fetchedBridges`, `failingBridges`,
+  `bootstrap.notReached` and the fault `'wayChanged'`.
+- A page of the guide, "Reaching the Tor network", and the example
+  `automatic.ts`.
+
+### Changed
+
+- Every start of a session ends. One that gets nowhere for 30 seconds, or has
+  not reached the Tor network after five minutes, leaves that way, and fails
+  with `ERR_UNDERNEATH_TOR_UNREACHABLE` if there is no other. It went on for
+  as long as the call waited. The next call tries again.
+
+### Fixed
+
+- An option that the object given to `new Session()` inherits, such as
+  `strict: true` from a class or a prototype, applies. It was ignored.
+- A bridge given at another address, or by another transport, than in an
+  earlier run that kept its state is reached.
+- `'offline'` is emitted for an outage that begins after the session has been
+  connected.
+
 ## [0.2.6] - 2026-12-26
 
 Built on Underneath 0.2.5.

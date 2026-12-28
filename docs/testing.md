@@ -163,6 +163,7 @@ of the host and its lookups.
 | `{ kind: 'timeout', after? }`    | `ETIMEDOUT`, after `after` milliseconds                                |
 | `{ kind: 'reset', afterBytes? }` | `ECONNRESET` on a read, after `afterBytes` bytes                       |
 | `{ kind: 'torUnreachable' }`     | `ERR_UNDERNEATH_TOR_UNREACHABLE`                                       |
+| `{ kind: 'wayChanged' }`         | `ERR_UNDERNEATH_WAY_CHANGED`; the same call made again goes ahead      |
 | `{ kind: 'gate', exposure }`     | `ERR_UNDERNEATH_REFUSED`, with `exposure`                              |
 | `{ kind: 'latency', ms }`        | no failure: the connection or lookup goes ahead `ms` milliseconds late |
 
@@ -197,14 +198,41 @@ await session.close();
 
 `bootstrap` sets how joining the Tor network goes:
 
-| `bootstrap`       | What happens                                                                          |
-| ----------------- | ------------------------------------------------------------------------------------- |
-| `{ delay: 500 }`  | it takes 500 milliseconds before `'ready'`                                            |
-| `{ fails: true }` | `ready()` and every connection through Tor fail with `ERR_UNDERNEATH_TOR_UNREACHABLE` |
+| `bootstrap`                              | What happens                                                                          |
+| ---------------------------------------- | ------------------------------------------------------------------------------------- |
+| `{ delay: 500 }`                         | each way the session tries takes 500 milliseconds                                     |
+| `{ fails: true }`                        | `ready()` and every connection through Tor fail with `ERR_UNDERNEATH_TOR_UNREACHABLE` |
+| `{ notReached: { relays: 'filtered' } }` | the ways named do not work, each for its reason, and the session tries the next       |
+
+A test session takes `reach`, `setReach()` and `bridges` as a real one does,
+and goes through its ways in the same order. It connects to no bridge and
+asks nobody for any: the test says what the answers are. It checks the form of
+a bridge line, not what a transport needs: a line without its `cert`, or of a
+transport that takes a program, passes here and fails in a real session.
+
+| Option           | What it sets                                                                              | Default        |
+| ---------------- | ----------------------------------------------------------------------------------------- | -------------- |
+| `fetchedBridges` | the lines `fetchBridges()` returns and an automatic session finds, or a `reason` for none | an empty array |
+| `failingBridges` | the lines `checkBridge()` fails for, each with its `stage`; any other works               | none           |
+
+```ts
+import assert from 'node:assert/strict';
+import { TestSession } from 'underneath/testing';
+
+const line = 'obfs4 192.0.2.3:443 0123456789ABCDEF0123456789ABCDEF01234567 cert=… iat-mode=0';
+const session = new TestSession({
+  reach: 'automatic',
+  bootstrap: { notReached: { relays: 'filtered' } },
+  fetchedBridges: [line],
+});
+await session.ready();
+assert.equal(session.way, 'fetched');
+await session.close();
+```
 
 ## Events
 
-A test session emits `'starting'` and `'ready'` when something first
+A test session emits `'starting'`, `'trying'` and `'ready'` when something first
 needs Tor, as a real one does, and so does the scope whose call started
 it. `trigger(event, ...args)` makes it emit any event of a session, with
 the arguments a session gives it, such as

@@ -25,6 +25,7 @@ Named:
 - DispatchController: class
 - Dispatcher: class
 - Session: class
+- bridgeAt: function
 - defaultSession: object
 - fetch: function
 - isNetworkLocked: function
@@ -62,6 +63,7 @@ Default:
 - DispatchController: class
 - Dispatcher: class
 - Session: class
+- bridgeAt: function
 - defaultSession: object
 - fetch: function
 - isNetworkLocked: function
@@ -460,8 +462,28 @@ export interface NativeEvent {
     address?: string;
     lacking?: string;
     reason?: string;
+    way?: string;
     fromKeptState?: boolean;
     took?: number;
+}
+export interface NativeBridgeRequest {
+    country?: string;
+    defaults: boolean;
+    address?: string;
+    through: string[];
+    direct: boolean;
+}
+export interface NativeReach {
+    mode: string;
+    bridges: string[];
+    relays: boolean;
+    direct: boolean;
+    fetch: boolean;
+    request?: NativeBridgeRequest;
+}
+export interface NativeLookup {
+    id: number;
+    name?: string;
 }
 export interface NativeTransport {
     path: string;
@@ -475,7 +497,8 @@ export interface NativeSessionOptions {
     refuse: string[];
     hostsFile?: string;
     noHostsFile: boolean;
-    bridges: string[];
+    reach?: NativeReach;
+    bridgeLookup: string;
     transports: NativeTransport[];
     stateDir?: string;
     workDir?: string;
@@ -510,6 +533,11 @@ export interface NativeScope {
 export interface NativeSession {
     readonly started: boolean;
     subscribe(sink: (event: NativeEvent) => void): void;
+    readonly way: string | null;
+    setReach(reach: NativeReach): Promise<void>;
+    checkBridge(line: string, id: number): Promise<number>;
+    fetchBridges(request: NativeBridgeRequest, id: number): Promise<string[]>;
+    endCall(id: number): void;
     start(): Promise<void>;
     connect(host: string, port: number): Promise<NativeStream>;
     connectEarly(host: string, port: number): Promise<NativeStream>;
@@ -592,7 +620,7 @@ export interface NativeClientKey {
 }
 export interface Binding {
     NativeSession: {
-        open(options: NativeSessionOptions, clientKeys?: NativeClientKey[]): NativeSession;
+        open(options: NativeSessionOptions, clientKeys?: NativeClientKey[], lookup?: (question: NativeLookup) => void): NativeSession;
     };
     NativeOnionKey: {
         generate(): NativeOnionKey;
@@ -612,6 +640,8 @@ export interface Binding {
     readClientPublicKeys(path: string): Buffer[];
     writeClientPublicKey(key: Buffer, path: string): void;
     purge(name: string, stateDir?: string | null): Promise<void>;
+    bridgeAt(line: string, address: string): string;
+    answerLookup(id: number, addresses: string[], failure?: string | null): void;
     isOnionAddress(host: string): boolean;
     addressOfPublicKey(key: Buffer): string;
 }
@@ -1466,6 +1496,7 @@ export default dns;
 ## errors
 
 ```ts
+import type { BridgeStage, NoBridgesReason } from "./reach.ts";
 export interface UnderneathError extends Error {
     code: string;
     errno?: number;
@@ -1475,6 +1506,8 @@ export interface UnderneathError extends Error {
     port?: number;
     path?: string;
     exposure?: string;
+    stage?: BridgeStage;
+    reason?: NoBridgesReason;
 }
 export declare function errnoOf(code: string): number | undefined;
 export interface ErrorContext {
@@ -1487,7 +1520,7 @@ export interface ErrorContext {
 export declare function codedError(code: string, message: string, context?: ErrorContext): UnderneathError;
 export declare function fromNative(failure: unknown, context?: ErrorContext): UnderneathError;
 export declare function invalidArgType(name: string, expected: string, actual: unknown, secret?: boolean): UnderneathError;
-export declare function invalidArgValue(name: string, value: unknown, reason: string): UnderneathError;
+export declare function invalidArgValue(name: string, value: unknown, reason: string, secret?: boolean): UnderneathError;
 export declare function outOfRange(name: string, range: string, value: unknown): UnderneathError;
 export declare function abortError(signal: AbortSignal): Error;
 ```
@@ -1809,9 +1842,12 @@ export default https;
 import { isNetworkLocked, restoreDefaults, useForDefaults, usingDefaults, watch } from "./defaults.ts";
 import { BodyReadable, DispatchController, Dispatcher, fetch } from "./fetch.ts";
 import * as onionKeys from "./onion-namespace.ts";
+import { bridgeAt } from "./reach.ts";
 import { defaultSession, purge, Session } from "./session.ts";
 export { defaultSession, purge, Session } from "./session.ts";
-export type { Exposure, ExposureEvent, OfflineReason, PurgeOptions, ReadyEvent, ScopeOptions, SessionEventMap, SessionInterface, SessionOptions, Transport, } from "./session.ts";
+export { bridgeAt } from "./reach.ts";
+export type { AutomaticReach, BridgeAddress, BridgeLookup, BridgeRequest, BridgesReach, BridgeStage, NoBridgesReason, Reach, Way, } from "./reach.ts";
+export type { CheckBridgeOptions, Exposure, ExposureEvent, FetchBridgesOptions, OfflineReason, PurgeOptions, ReadyEvent, ScopeOptions, SessionEventMap, SessionInterface, SessionOptions, Transport, } from "./session.ts";
 export type { UnderneathError } from "./errors.ts";
 export * as onion from "./onion-namespace.ts";
 export { BodyReadable, DispatchController, Dispatcher, fetch } from "./fetch.ts";
@@ -1828,6 +1864,7 @@ export interface UnderneathModule {
     Session: typeof Session;
     defaultSession: typeof defaultSession;
     purge: typeof purge;
+    bridgeAt: typeof bridgeAt;
     onion: typeof onionKeys;
     fetch: typeof fetch;
     Dispatcher: typeof Dispatcher;
@@ -1862,8 +1899,9 @@ export declare function auditing(execArgv: readonly string[], nodeOptions: strin
 ## memory
 
 ```ts
-import type { NativeAddress, NativeCallback, NativeDatagram, NativeClientKey, NativeEvent, NativeListener, NativeListenerAddress, NativeOnionKey, NativeOnionOptions, NativeScope, NativeSession, NativeSessionOptions, NativeStream, NativeUdpSocket } from "./binding.ts";
-import type { Exposure } from "./session.ts";
+import type { NativeAddress, NativeCallback, NativeDatagram, NativeBridgeRequest, NativeClientKey, NativeEvent, NativeListener, NativeListenerAddress, NativeOnionKey, NativeOnionOptions, NativeScope, NativeSession, NativeReach, NativeSessionOptions, NativeStream, NativeUdpSocket } from "./binding.ts";
+import type { BridgeStage, NoBridgesReason, Way } from "./reach.ts";
+import type { Exposure, OfflineReason } from "./session.ts";
 export type Fault = {
     kind: "refused";
 } | {
@@ -1877,6 +1915,8 @@ export type Fault = {
 } | {
     kind: "torUnreachable";
 } | {
+    kind: "wayChanged";
+} | {
     kind: "gate";
     exposure: Exposure;
 } | {
@@ -1887,6 +1927,11 @@ export type Deliver = (end: MemoryStream, onion: boolean) => void;
 export interface Bootstrap {
     delay: number;
     fails: boolean;
+    notReached: Readonly<Partial<Record<Way, OfflineReason>>>;
+}
+export interface Bridges {
+    fetched: readonly string[] | NoBridgesReason;
+    failing: Readonly<Record<string, BridgeStage>>;
 }
 export declare class MemoryStream implements NativeStream {
     #private;
@@ -1981,9 +2026,15 @@ export declare class MemorySession implements NativeSession {
     route(target: string, deliver: Deliver | undefined): void;
     lookupsOf(name: string, addresses: readonly string[]): void;
     set bootstrap(bootstrap: Bootstrap);
+    set bridges(bridges: Bridges);
     failNext(fault: Fault): void;
     failRoute(target: string, fault: Fault | undefined): void;
     inject(event: NativeEvent): void;
+    get way(): string | null;
+    setReach(reach: NativeReach): Promise<void>;
+    endCall(id: number): void;
+    checkBridge(line: string, id: number): Promise<number>;
+    fetchBridges(request: NativeBridgeRequest, id: number): Promise<string[]>;
     get started(): boolean;
     subscribe(sink: (event: NativeEvent) => void): void;
     start(): Promise<void>;
@@ -2262,6 +2313,49 @@ export declare function isOnionAddress(host: string): boolean;
 export declare function addressOf(publicKey: Uint8Array): string;
 ```
 
+## reach
+
+```ts
+import { type NativeBridgeRequest, type NativeLookup, type NativeReach } from "./binding.ts";
+export type Way = "relays" | "bridges" | "kept" | "fetched";
+export type BridgeStage = "connection" | "transport" | "handshake" | "identity" | "other";
+export type NoBridgesReason = "unreachable" | "refused" | "noneForCountry" | "countryUnknown" | "tooOften" | "other";
+export interface BridgeAddress {
+    address: string;
+    port: number;
+}
+export interface BridgeRequest {
+    country?: string;
+    defaults?: boolean;
+    address?: BridgeAddress;
+    through?: readonly string[];
+    direct?: boolean;
+}
+export interface BridgesReach {
+    mode: "bridges";
+    bridges: readonly string[];
+}
+export interface AutomaticReach {
+    mode: "automatic";
+    prefer?: readonly string[];
+    relays?: boolean;
+    direct?: boolean;
+    fetchBridges?: boolean | BridgeRequest;
+}
+export type Reach = "direct" | "automatic" | BridgesReach | AutomaticReach;
+export type BridgeLookup = (name: string, options: {
+    signal: AbortSignal;
+}) => readonly string[] | Promise<readonly string[]>;
+export declare function isStrings(value: unknown): value is string[];
+export declare function checkLines(lines: unknown, name: string): asserts lines is readonly string[];
+export declare function requestOf(request: unknown, name: string, more?: readonly string[]): NativeBridgeRequest;
+export declare function reachOf(reach: unknown, name: string): NativeReach;
+export declare function checkLookup(lookup: unknown, name: string): asserts lookup is boolean | BridgeLookup | undefined;
+export declare function lookupName(lookup: BridgeLookup): string;
+export declare function lookupSink(lookup: BridgeLookup): (question: NativeLookup) => void;
+export declare function bridgeAt(line: string, address: BridgeAddress): string;
+```
+
 ## serve
 
 ```ts
@@ -2288,8 +2382,9 @@ export declare function serve<T extends NodeServer>(server: T, session: Session 
 
 ```ts
 import { EventEmitter } from "node:events";
-import { type NativeClientKey, type NativeSession, type NativeSessionOptions } from "./binding.ts";
+import { type NativeClientKey, type NativeLookup, type NativeSession, type NativeSessionOptions } from "./binding.ts";
 import { ClientKey, type OnionKey } from "./onion.ts";
+import { type BridgeLookup, type BridgeRequest, type Reach, type Way } from "./reach.ts";
 export type Exposure = "loopback" | "localNetwork" | "unixSocket" | "namedPipe" | "pluggableTransport";
 export interface Transport {
     path: string;
@@ -2302,7 +2397,9 @@ export interface SessionOptions {
     strict?: boolean;
     refuse?: readonly Exposure[];
     hostsFile?: string | false;
+    reach?: Reach;
     bridges?: readonly string[];
+    bridgeLookup?: boolean | BridgeLookup;
     transports?: readonly Transport[];
     requireLock?: boolean;
     stateDir?: string;
@@ -2330,12 +2427,24 @@ export interface ExposureEvent {
     to: string;
 }
 export interface ReadyEvent {
+    way: Way;
     fromKeptState: boolean;
     took: number;
 }
-export type OfflineReason = "noNetwork" | "filtered" | "torUnreachable" | "clockSkewed" | "noRelayList" | "other";
+export type OfflineReason = "noNetwork" | "filtered" | "torUnreachable" | "clockSkewed" | "noRelayList" | "serverNotFound" | "other";
 export interface SessionEventMap {
     starting: [
+    ];
+    trying: [
+        event: {
+            way: Way;
+        }
+    ];
+    notReached: [
+        event: {
+            way: Way;
+            reason: OfflineReason;
+        }
     ];
     ready: [
         event: ReadyEvent
@@ -2386,9 +2495,16 @@ export interface SessionEventMap {
         }
     ];
 }
+export interface CheckBridgeOptions {
+    signal?: AbortSignal;
+}
+export interface FetchBridgesOptions extends BridgeRequest {
+    signal?: AbortSignal;
+}
 export interface SessionInterface extends EventEmitter {
     readonly name: string;
     readonly started: boolean;
+    readonly way: Way | null;
     readonly closed: boolean;
     ready(): Promise<void>;
     close(): Promise<void>;
@@ -2400,6 +2516,9 @@ export interface SessionInterface extends EventEmitter {
     resume(): void;
     networkChanged(): void;
     reconnect(): Promise<void>;
+    setReach(reach: Reach): Promise<void>;
+    checkBridge(line: string, options?: CheckBridgeOptions): Promise<number>;
+    fetchBridges(request?: FetchBridgesOptions): Promise<string[]>;
     with(options: ScopeOptions): Session;
     setHost(name: string, addresses: readonly string[]): void;
     deleteHost(name: string): boolean;
@@ -2414,7 +2533,7 @@ export interface SessionInterface extends EventEmitter {
     prependListener<K extends keyof SessionEventMap>(event: K, listener: (...args: SessionEventMap[K]) => void): this;
     prependOnceListener<K extends keyof SessionEventMap>(event: K, listener: (...args: SessionEventMap[K]) => void): this;
 }
-type Opener = (options: NativeSessionOptions, clientKeys: NativeClientKey[]) => NativeSession;
+type Opener = (options: NativeSessionOptions, clientKeys: NativeClientKey[], lookup?: (question: NativeLookup) => void) => NativeSession;
 export declare function openWith(session: Session, opener: Opener): void;
 export declare function openEveryWith(opener: ((options: NativeSessionOptions) => NativeSession) | undefined): void;
 export declare function closeWith(session: Session, holder: {
@@ -2425,6 +2544,7 @@ export declare class Session extends EventEmitter implements SessionInterface {
     readonly name: string;
     constructor(options?: SessionOptions);
     get started(): boolean;
+    get way(): Way | null;
     get closed(): boolean;
     on<K extends keyof SessionEventMap>(event: K, listener: (...args: SessionEventMap[K]) => void): this;
     once<K extends keyof SessionEventMap>(event: K, listener: (...args: SessionEventMap[K]) => void): this;
@@ -2443,6 +2563,9 @@ export declare class Session extends EventEmitter implements SessionInterface {
     resume(): void;
     networkChanged(): void;
     reconnect(): Promise<void>;
+    setReach(reach: Reach): Promise<void>;
+    checkBridge(line: string, options?: CheckBridgeOptions): Promise<number>;
+    fetchBridges(request?: FetchBridgesOptions): Promise<string[]>;
     with(options: ScopeOptions): Session;
     setHost(name: string, addresses: readonly string[]): void;
     deleteHost(name: string): boolean;
@@ -2466,12 +2589,14 @@ import type { Server as NodeServer } from "node:net";
 import { type Fault } from "./memory.ts";
 import type { Server, Socket } from "./net.ts";
 import type { ClientKey } from "./onion.ts";
-import { type Exposure, Session, type SessionEventMap, type SessionInterface } from "./session.ts";
+import { type BridgeStage, type NoBridgesReason, type Reach, type Way } from "./reach.ts";
+import { type Exposure, type OfflineReason, type ReadyEvent, Session, type SessionEventMap, type SessionInterface } from "./session.ts";
 export type { Fault };
 export type RouteHandler = ((socket: Socket) => void) | NodeServer | Server;
 export interface BootstrapOptions {
     delay?: number;
     fails?: boolean;
+    notReached?: Readonly<Partial<Record<Way, OfflineReason>>>;
 }
 export interface TestSessionOptions {
     name?: string;
@@ -2480,16 +2605,25 @@ export interface TestSessionOptions {
     routes?: Readonly<Record<string, RouteHandler>>;
     lookups?: Readonly<Record<string, readonly string[]>>;
     bootstrap?: BootstrapOptions;
+    reach?: Reach;
+    bridges?: readonly string[];
+    fetchedBridges?: readonly string[] | NoBridgesReason;
+    failingBridges?: Readonly<Record<string, BridgeStage>>;
     hosts?: Readonly<Record<string, readonly string[]>>;
     clientKeys?: readonly ClientKey[];
 }
+export type TriggerEventMap = Omit<SessionEventMap, "ready"> & {
+    ready: [
+        event: Omit<ReadyEvent, "way"> & Partial<Pick<ReadyEvent, "way">>
+    ];
+};
 export declare class TestSession extends Session implements SessionInterface {
     #private;
     constructor(options?: TestSessionOptions);
     route(target: string, handler: RouteHandler | null): this;
     failNext(fault: Fault): this;
     failRoute(target: string, fault: Fault | null): this;
-    trigger<K extends keyof SessionEventMap>(event: K, ...args: SessionEventMap[K]): void;
+    trigger<K extends keyof SessionEventMap>(event: K, ...args: TriggerEventMap[K]): void;
 }
 export interface TestingModule {
     TestSession: typeof TestSession;

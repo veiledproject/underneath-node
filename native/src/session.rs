@@ -4,18 +4,22 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, Hash as _, Hasher as _, RandomState};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError};
+use std::task::{Context, Poll, Waker};
 
-use napi::bindgen_prelude::{Buffer, Unknown};
+use napi::Env;
+use napi::bindgen_prelude::{Buffer, PromiseRaw, Unknown, within_runtime_if_available};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
-use underneath::bridge::{Bridge, Transport};
+use tokio::sync::oneshot;
+use underneath::bridge::{Lookup, Transport};
 use underneath::onion::{ClientKey, Defences};
-use underneath::{Blockage, Config, Event, IpVersion, Keep, Net, Session};
+use underneath::{Blockage, Config, ErrorKind, Event, IpVersion, Keep, Net, Reach, Session};
 
 use crate::datagram::NativeUdpSocket;
 use crate::error::{closed, coded, exposure_name, exposure_named, failure, invalid};
 use crate::listener::{NativeListener, OnionLease};
 use crate::onion::{NativeClientKey, NativeOnionKey, public_key_of};
+use crate::reach::{LookupSink, NativeBridgeRequest, NativeReach, bridge_of, lookup_of, way_name};
 use crate::stream::NativeStream;
 
 /// A pluggable transport, as the TypeScript layer passes it.
@@ -44,8 +48,12 @@ pub struct NativeSessionOptions {
     pub hosts_file: Option<String>,
     /// Reads no hosts file at all.
     pub no_hosts_file: bool,
-    /// Bridge lines.
-    pub bridges: Vec<String>,
+    /// By the relays if there is none, or as the session of the name that
+    /// was opened without one goes by now.
+    pub reach: Option<NativeReach>,
+    /// Who looks up the names that reaching Tor takes: `system`,
+    /// `application`, for the function given to `open`, or `refused`.
+    pub bridge_lookup: String,
     pub transports: Vec<NativeTransport>,
     /// The folder the state is kept in, in place of the user's cache folder.
     pub state_dir: Option<String>,
@@ -55,9 +63,10 @@ pub struct NativeSessionOptions {
     pub identity: Option<Buffer>,
     /// The addresses the session gives names, as a hosts file would.
     pub hosts: Option<Vec<NativeHost>>,
-    /// A digest of the names above and of the client keys the session is
-    /// opened with, so that a second opening of the name with others fails
-    /// as it does for the options above.
+    /// A digest of the names above, of the client keys the session is opened
+    /// with and of which function its `bridge_lookup` is, so that a second
+    /// opening of the name with others fails as it does for the options
+    /// above.
     pub given: Option<String>,
 }
 
@@ -157,6 +166,8 @@ pub struct NativeEvent {
     pub address: Option<String>,
     pub lacking: Option<String>,
     pub reason: Option<String>,
+    /// For `trying`, `notReached` and `ready`: the way to the Tor network.
+    pub way: Option<String>,
     /// For `ready`: whether the client started from the kept state.
     pub from_kept_state: Option<bool>,
     /// For `ready`: how long the start took, in milliseconds.
@@ -198,6 +209,12 @@ struct Shared {
     /// The options it was opened with, so a second opening of the name with
     /// other options fails rather than silently getting these.
     options: u64,
+    /// How it may reach the Tor network now, which `set_reach` changes: a
+    /// second opening that asks for another way fails too, as it would get
+    /// more than it asked for, or less.
+    reach: u64,
+    /// Whether it was opened without a `reach`.
+    any_reach: bool,
     listeners: Arc<Mutex<Listeners>>,
     onions: Onions,
     /// The handles open on it; the last to close closes the session.
@@ -276,7 +293,7 @@ fn fingerprint(options: &NativeSessionOptions) -> u64 {
         refuse,
         &options.hosts_file,
         options.no_hosts_file,
-        &options.bridges,
+        &options.bridge_lookup,
         &options.state_dir,
         &options.work_dir,
         &options.given,
@@ -295,9 +312,16 @@ fn fingerprint(options: &NativeSessionOptions) -> u64 {
     hasher.finish()
 }
 
+/// Returns `reach` as one comparable value, a keyed hash as [`fingerprint`]
+/// is.
+fn reach_fingerprint(reach: &NativeReach) -> u64 {
+    FINGERPRINTS.hash_one(reach)
+}
+
 /// Builds the core's configuration from the options.
 fn config(
     options: &NativeSessionOptions,
+    lookup: Lookup,
     listeners: Arc<Mutex<Listeners>>,
 ) -> napi::Result<Config> {
     let keep = match options.persist.as_str() {
@@ -306,7 +330,13 @@ fn config(
         "nothing" => Keep::Nothing,
         other => return Err(invalid(format!("persist cannot be {other:?}"))),
     };
-    let mut config = Config::new(&options.name).keep(keep);
+    let mut config = Config::new(&options.name)
+        .keep(keep)
+        .reach(match &options.reach {
+            Some(reach) => reach.reach()?,
+            None => Reach::direct(),
+        })
+        .bridge_lookup(lookup);
     if options.strict {
         config = config.strict();
     }
@@ -319,13 +349,6 @@ fn config(
         config = config.without_hosts_file();
     } else if let Some(path) = &options.hosts_file {
         config = config.hosts_file(path);
-    }
-    for (index, line) in options.bridges.iter().enumerate() {
-        // The line is a secret: the error names it by its place alone.
-        let bridge: Bridge = line
-            .parse()
-            .map_err(|why| invalid(format!("bridge {index} cannot be used: {why}")))?;
-        config = config.bridge(bridge);
     }
     for transport in &options.transports {
         let made = Transport::new(&transport.path, &transport.protocols).map_err(|why| {
@@ -366,13 +389,24 @@ fn flatten(event: &Event) -> Option<NativeEvent> {
     };
     Some(match event {
         Event::Starting => plain("starting"),
+        Event::Trying { way, .. } => NativeEvent {
+            way: Some(way_name(*way).to_owned()),
+            ..plain("trying")
+        },
+        Event::NotReached { way, why, .. } => NativeEvent {
+            way: Some(way_name(*way).to_owned()),
+            reason: Some(blockage_name(*why).to_owned()),
+            ..plain("notReached")
+        },
         Event::StateDiscarded => plain("stateDiscarded"),
         Event::StateNotKept => plain("stateNotKept"),
         Event::Ready {
+            way,
             from_kept_state,
             took,
             ..
         } => NativeEvent {
+            way: Some(way_name(*way).to_owned()),
             from_kept_state: Some(*from_kept_state),
             took: Some(took.as_secs_f64() * 1000.0),
             ..plain("ready")
@@ -419,17 +453,11 @@ fn flatten(event: &Event) -> Option<NativeEvent> {
 /// Returns whether `event` concerns the whole session rather than what
 /// one handle did.
 fn session_wide(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::Starting
-            | Event::StateDiscarded
-            | Event::StateNotKept
-            | Event::Ready { .. }
-            | Event::Online
-            | Event::Outdated { .. }
-            | Event::Obsolete { .. }
-            | Event::Offline { .. }
-    )
+    startup(event)
+        || matches!(
+            event,
+            Event::Online | Event::Outdated { .. } | Event::Obsolete { .. } | Event::Offline { .. }
+        )
 }
 
 /// Returns whether `event` concerns starting the client, which the handle
@@ -437,7 +465,12 @@ fn session_wide(event: &Event) -> bool {
 fn startup(event: &Event) -> bool {
     matches!(
         event,
-        Event::Starting | Event::StateDiscarded | Event::StateNotKept | Event::Ready { .. }
+        Event::Starting
+            | Event::Trying { .. }
+            | Event::NotReached { .. }
+            | Event::StateDiscarded
+            | Event::StateNotKept
+            | Event::Ready { .. }
     )
 }
 
@@ -455,6 +488,7 @@ fn blockage_name(why: Blockage) -> &'static str {
         Blockage::TorUnreachable => "torUnreachable",
         Blockage::ClockSkewed => "clockSkewed",
         Blockage::NoRelayList => "noRelayList",
+        Blockage::ServerNotFound => "serverNotFound",
         _ => "other",
     }
 }
@@ -480,25 +514,58 @@ pub struct NativeSession {
     /// The client key a scope's connections to its onion service use,
     /// held by the core only while they are made.
     client_key: Option<ClientKey>,
+    /// What ends each trial of a bridge and request for bridges under way,
+    /// by the number the TypeScript layer gave the call.
+    calls: Calls,
+}
+
+/// The calls of a handle that can be ended, by number.
+type Calls = Arc<Mutex<HashMap<u32, oneshot::Sender<()>>>>;
+
+/// A call that can be ended, which leaves its handle's list as it ends.
+struct Call {
+    calls: Calls,
+    id: u32,
+    ended: oneshot::Receiver<()>,
+}
+
+impl Call {
+    /// Runs `work` until it is done or the call is ended.
+    async fn run<T>(mut self, work: impl Future<Output = napi::Result<T>>) -> napi::Result<T> {
+        tokio::select! {
+            done = work => done,
+            _ = &mut self.ended => Err(coded("ABORT_ERR", "the call was aborted")),
+        }
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        lock(&self.calls).remove(&self.id);
+    }
 }
 
 #[napi]
 impl NativeSession {
     /// Opens a handle on the session of `options.name`, starting the
     /// session, with its names and `client_keys`, if no handle in the
-    /// process has it open.
+    /// process has it open. `lookup` is asked for the names that reaching
+    /// Tor takes, if `options.bridge_lookup` is `application`.
     #[napi(factory)]
     pub fn open(
         mut options: NativeSessionOptions,
         client_keys: Option<Vec<&NativeClientKey>>,
+        #[napi(ts_arg_type = "(question: NativeLookup) => void")] lookup: Option<LookupSink>,
     ) -> napi::Result<Self> {
         // The core folds the name to lower case, so the registry does too:
         // `App` and `app` are one application, with one state folder.
         options.name = options.name.to_ascii_lowercase();
         let wanted = fingerprint(&options);
+        let reach = options.reach.as_ref().map(reach_fingerprint);
         let mut sessions = settled(&options.name);
         if let Some(shared) = sessions.get_mut(&options.name) {
-            if shared.options != wanted {
+            let agrees = reach.map_or(shared.any_reach, |reach| reach == shared.reach);
+            if shared.options != wanted || !agrees {
                 return Err(coded(
                     "ERR_UNDERNEATH_SESSION_CONFLICT",
                     format!(
@@ -516,6 +583,7 @@ impl NativeSession {
                 own: None,
                 onions: Arc::clone(&shared.onions),
                 client_key: None,
+                calls: Calls::default(),
             });
         }
         let hosts = options
@@ -525,8 +593,9 @@ impl NativeSession {
             .map(|host| Ok((host.name.as_str(), addresses_of(&host.addresses)?)))
             .collect::<napi::Result<Vec<_>>>()?;
         let listeners = Arc::new(Mutex::new(Listeners::default()));
-        let session =
-            Session::new(config(&options, Arc::clone(&listeners))?).map_err(|e| failure(&e))?;
+        let lookup = lookup_of(&options.bridge_lookup, lookup)?;
+        let session = Session::new(config(&options, lookup, Arc::clone(&listeners))?)
+            .map_err(|e| failure(&e))?;
         // The session gets its names and client keys before it is in the
         // registry: a handle of the name opened in another worker meanwhile
         // must never find it without them.
@@ -549,6 +618,8 @@ impl NativeSession {
             Shared {
                 session: session.clone(),
                 options: wanted,
+                reach: reach.unwrap_or_else(|| reach_fingerprint(&NativeReach::direct())),
+                any_reach: reach.is_none(),
                 listeners,
                 onions: Arc::clone(&onions),
                 handles: 1,
@@ -563,6 +634,7 @@ impl NativeSession {
             own: None,
             onions,
             client_key: None,
+            calls: Calls::default(),
         })
     }
 
@@ -658,6 +730,7 @@ impl NativeSession {
             client_key: client_key
                 .map(|key| key.key().clone())
                 .or_else(|| self.client_key.clone()),
+            calls: Calls::default(),
         })
     }
 
@@ -1026,6 +1099,117 @@ impl NativeSession {
     pub async fn reconnect(&self) -> napi::Result<()> {
         let session = self.session()?;
         session.reconnect().await.map_err(|e| failure(&e))
+    }
+
+    /// The way the session reaches the Tor network by, once it has started.
+    #[napi(getter)]
+    pub fn way(&self) -> Option<String> {
+        let way = lock(&self.session).as_ref().and_then(Session::way)?;
+        Some(way_name(way).to_owned())
+    }
+
+    /// Changes how the session reaches the Tor network.
+    // The change is in place before this returns, so that calls hold in the
+    // order they are made in, and nothing after them goes by the old way.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn set_reach<'env>(
+        &self,
+        env: &'env Env,
+        reach: NativeReach,
+    ) -> napi::Result<PromiseRaw<'env, ()>> {
+        let session = self.session()?;
+        let wanted = reach.reach()?;
+        let mut change = Box::pin(async move { session.set_reach(wanted).await });
+        // Held over the first look, so that two threads cannot leave the
+        // registry with the way of one and the session with the other's.
+        let mut sessions = sessions();
+        // The core takes the new way up at the first look, or refuses it.
+        let first = within_runtime_if_available(|| {
+            change
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+        });
+        let refused = matches!(&first, Poll::Ready(Err(error))
+            if underneath::Error::of(error).map(underneath::Error::kind)
+                == Some(ErrorKind::InvalidConfig));
+        if !refused && let Some(shared) = sessions.get_mut(&self.name) {
+            shared.reach = reach_fingerprint(&reach);
+        }
+        drop(sessions);
+        env.spawn_future(async move {
+            match first {
+                Poll::Ready(done) => done,
+                Poll::Pending => change.await,
+            }
+            .map_err(|e| failure(&e))
+        })
+    }
+
+    /// Returns the call `id`, which `end_call` ends.
+    fn call(&self, id: u32) -> Call {
+        let (end, ended) = oneshot::channel();
+        lock(&self.calls).insert(id, end);
+        Call {
+            calls: Arc::clone(&self.calls),
+            id,
+            ended,
+        }
+    }
+
+    /// Ends the trial of a bridge or the request for bridges `id`, which
+    /// then fails with `ABORT_ERR`. Does nothing once it is done.
+    #[napi]
+    pub fn end_call(&self, id: u32) {
+        if let Some(end) = lock(&self.calls).remove(&id) {
+            let _ = end.send(());
+        }
+    }
+
+    /// Tries the bridge of `line`, and returns how long it took to reach,
+    /// in milliseconds.
+    // The call is in the list before this returns, so an `end_call` that
+    // follows at once finds it.
+    #[napi(ts_return_type = "Promise<number>")]
+    pub fn check_bridge<'env>(
+        &self,
+        env: &'env Env,
+        line: String,
+        id: u32,
+    ) -> napi::Result<PromiseRaw<'env, f64>> {
+        let session = self.session()?;
+        let bridge = bridge_of(&line, "the bridge line")?;
+        let call = self.call(id);
+        env.spawn_future(call.run(async move {
+            session
+                .check_bridge(&bridge)
+                .await
+                .map(|took| took.as_secs_f64() * 1000.0)
+                .map_err(|e| failure(&e))
+        }))
+    }
+
+    /// Returns the lines of the bridges the Tor Project gives, in the order
+    /// to try them.
+    #[napi(ts_return_type = "Promise<string[]>")]
+    pub fn fetch_bridges<'env>(
+        &self,
+        env: &'env Env,
+        request: NativeBridgeRequest,
+        id: u32,
+    ) -> napi::Result<PromiseRaw<'env, Vec<String>>> {
+        let session = self.session()?;
+        let request = request.request()?;
+        let call = self.call(id);
+        env.spawn_future(call.run(async move {
+            let bridges = session
+                .fetch_bridges(&request)
+                .await
+                .map_err(|e| failure(&e))?;
+            Ok(bridges
+                .iter()
+                .map(|bridge| bridge.line().to_owned())
+                .collect())
+        }))
     }
 
     /// Closes this handle. The last handle of a session closes it, sealing

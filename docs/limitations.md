@@ -73,8 +73,8 @@ servers and clients produce them unchanged.
   service folder written there takes the permissions of the folder it is
   written in, and key files are not checked for being private when
   read.
-- **A pluggable transport is a program the application trusts.** It
-  makes its own connections, outside the gate, and runs as the user with
+- **A transport given in `transports` is a program the application trusts.**
+  It makes its own connections, outside the gate, and runs as the user with
   the process's environment. It is not stopped when the session closes,
   only when it next writes or the process exits.
 

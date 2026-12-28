@@ -26,7 +26,9 @@ hosts file gives a private address, a Unix socket, a named pipe, or a
 bridge's pluggable transport. Each such step passes the session's gate,
 which emits an `'exposure'` event for it. The connections that the
 Tor client makes itself, to relays or bridges, are how it reaches Tor,
-and emit none:
+and emit none. Nor do the lookup of a bridge's server and a request for
+bridges. The session's `reach` and `bridgeLookup` decide those, as
+[Reaching the Tor network](reaching-tor.md#what-the-network-can-see) shows:
 
 ```ts
 import { Session } from 'underneath';

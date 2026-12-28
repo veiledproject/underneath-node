@@ -32,6 +32,9 @@ function holds<T extends true>(): T | undefined {
 holds<Same<own.NativeAddress, made.NativeAddress>>();
 holds<Same<own.NativeListenerAddress, made.NativeListenerAddress>>();
 holds<Same<own.NativeEvent, made.NativeEvent>>();
+holds<Same<own.NativeReach, made.NativeReach>>();
+holds<Same<own.NativeBridgeRequest, made.NativeBridgeRequest>>();
+holds<Same<own.NativeLookup, made.NativeLookup>>();
 holds<Same<own.NativeTransport, made.NativeTransport>>();
 holds<Same<own.NativeSessionOptions, made.NativeSessionOptions>>();
 holds<Same<own.NativeHost, made.NativeHost>>();

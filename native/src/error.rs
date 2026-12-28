@@ -4,12 +4,15 @@
 use underneath::ErrorKind;
 use underneath::gate::Exposure;
 
+use crate::reach::{not_fetched_name, stage_name};
+
 /// Separates a failure's code from its message.
 ///
 /// napi-rs gives every error from an async call the same `code`, so the
 /// code travels at the start of the message, before this character, and
 /// the TypeScript layer splits it off. A refusal by the gate carries the
-/// exposure after a colon, as in `ERR_UNDERNEATH_REFUSED:loopback`.
+/// exposure after a colon, as in `ERR_UNDERNEATH_REFUSED:loopback`, a
+/// bridge that failed its stage, and a request for bridges its reason.
 const SEPARATOR: char = '\u{1f}';
 
 /// A failure of a native call.
@@ -26,6 +29,17 @@ pub fn coded(code: &str, message: impl std::fmt::Display) -> Failure {
 /// Returns the failure for an error of the core or the system.
 pub fn failure(error: &std::io::Error) -> Failure {
     coded(&code_of(error), error)
+}
+
+/// Returns the failure of a stream that was open. One that ended because
+/// the session changed its way to Tor is a connection that was reset, as
+/// one whose circuit is lost: what was sent on it may have arrived, so
+/// nothing may say that the call can be made again.
+pub fn stream_failure(error: &std::io::Error) -> Failure {
+    match underneath::Error::of(error).map(underneath::Error::kind) {
+        Some(ErrorKind::WayChanged) => coded("ECONNRESET", error),
+        _ => failure(error),
+    }
 }
 
 /// Returns the failure for an argument the TypeScript layer passed on
@@ -47,6 +61,13 @@ fn code_of(error: &std::io::Error) -> String {
             ErrorKind::Refused(exposure) => {
                 return format!("ERR_UNDERNEATH_REFUSED:{}", exposure_name(exposure));
             }
+            ErrorKind::Bridge(stage) => {
+                return format!("ERR_UNDERNEATH_BRIDGE_FAILED:{}", stage_name(stage));
+            }
+            ErrorKind::NoBridges(why) => {
+                return format!("ERR_UNDERNEATH_NO_BRIDGES:{}", not_fetched_name(why));
+            }
+            ErrorKind::WayChanged => "ERR_UNDERNEATH_WAY_CHANGED",
             ErrorKind::ConnectionRefused | ErrorKind::ExitRefused => "ECONNREFUSED",
             ErrorKind::TimedOut => "ETIMEDOUT",
             ErrorKind::NameNotFound => "ENOTFOUND",

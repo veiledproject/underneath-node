@@ -43,7 +43,9 @@ const nothingMissing: [Missing] extends [never] ? true : false = true;
 /** Every event of a session, with arguments of the kind the core sends. */
 const EVENTS: { [K in keyof SessionEventMap]: SessionEventMap[K] } = {
   starting: [],
-  ready: [{ fromKeptState: true, took: 1200 }],
+  trying: [{ way: 'relays' }],
+  notReached: [{ way: 'relays', reason: 'filtered' }],
+  ready: [{ way: 'bridges', fromKeptState: true, took: 1200 }],
   stateDiscarded: [],
   stateNotKept: [],
   exposure: [{ exposure: 'loopback', to: '127.0.0.1:80' }],
@@ -165,9 +167,9 @@ describe('a test session', () => {
     assert.equal(session.started, true);
     assert.deepEqual(
       seen.map(([name]) => name),
-      ['starting', 'ready'],
+      ['starting', 'trying', 'ready'],
     );
-    const [ready] = seen[1]?.[1] as [{ fromKeptState: boolean; took: number }];
+    const [ready] = seen[2]?.[1] as [{ fromKeptState: boolean; took: number }];
     assert.equal(ready.fromKeptState, false);
     assert.ok(ready.took >= 0);
     // Through Tor, the far end is the host as given, and this end has none.
