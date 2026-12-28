@@ -402,7 +402,7 @@ describe('bridgeLookup', () => {
   // Each ends while its lookup is still asked, and must not wait for it, or
   // bring the process down.
   const program = `
-    import { Session } from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)};
+    import { Session } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
     const session = new Session({
       name: 'underneath-node-test-lookup-' + process.pid,
       persist: false,
