@@ -110,7 +110,7 @@
     "build:native:debug": "napi build --manifest-path native/Cargo.toml --platform --output-dir dist/native --no-js --dts ../../native/target/napi.d.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "typecheck:types": "tsc -p test/tsconfig.types.json && tsc -p test/tsconfig.binding.json && tsc -p examples/tsconfig.json && tsc -p proof/programs/tsconfig.json",
+    "typecheck:types": "tsc -p test/tsconfig.types.json && tsc -p test/tsconfig.binding.json && tsc -p test/tsconfig.dom.json && tsc -p examples/tsconfig.json && tsc -p proof/programs/tsconfig.json",
     "typecheck:next": "node node_modules/typescript7/bin/tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",

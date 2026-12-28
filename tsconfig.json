@@ -25,6 +25,7 @@
   "exclude": [
     "test/types.ts",
     "test/types-migration.ts",
+    "test/types-dom.ts",
     "test/binding-types.ts",
     "test/binding-sinks.d.ts",
     "proof/programs"

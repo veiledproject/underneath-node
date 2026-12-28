@@ -49,6 +49,8 @@ Built on Underneath 0.2.6.
 
 ### Fixed
 
+- The types compile in a TypeScript project whose `lib` holds the DOM, as it
+  does by default, with no need for `skipLibCheck`.
 - An option that the object given to `new Session()` inherits, such as
   `strict: true` from a class or a prototype, applies. It was ignored.
 - A bridge given at another address, or by another transport, than in an

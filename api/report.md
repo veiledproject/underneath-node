@@ -1619,7 +1619,7 @@ export interface DispatcherLike {
 }
 export interface FetchInit extends Omit<RequestInit, "dispatcher"> {
     session?: Session;
-    dispatcher?: Dispatcher | DispatcherLike | NonNullable<RequestInit["dispatcher"]>;
+    dispatcher?: Dispatcher | DispatcherLike;
 }
 export declare function fetch(input: string | URL | Request, init?: FetchInit): Promise<Response>;
 ```

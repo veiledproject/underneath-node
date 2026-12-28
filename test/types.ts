@@ -4,6 +4,7 @@
 // It imports the package by its name, as users do, so it checks the built
 // declarations, not the source.
 
+import type { Agent, MockAgent } from 'undici';
 import type { Server as NodeHttpServer } from 'node:http';
 import type { Http2SecureServer as NodeHttp2SecureServer } from 'node:http2';
 import type { Server as NodeHttpsServer } from 'node:https';
@@ -210,4 +211,11 @@ export async function checks(): Promise<void> {
   void asSession;
   // @ts-expect-error: a route's handler is a function or a server
   new TestSession({ routes: { 'example.com:80': 'nowhere' } });
+}
+
+// `fetch` takes undici's own dispatchers, and options typed as Node's.
+export async function fetchWith(agent: Agent, mock: MockAgent, init: RequestInit): Promise<void> {
+  await fetch('https://example.com/', { dispatcher: agent });
+  await fetch('https://example.com/', { dispatcher: mock });
+  await fetch('https://example.com/', init);
 }

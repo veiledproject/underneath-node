@@ -96,6 +96,7 @@ export default tseslint.config(
     files: [
       'test/types.ts',
       'test/types-migration.ts',
+      'test/types-dom.ts',
       'test/binding-types.ts',
       'test/binding-sinks.d.ts',
       'examples/*.ts',
@@ -106,6 +107,7 @@ export default tseslint.config(
         project: [
           './test/tsconfig.types.json',
           './test/tsconfig.binding.json',
+          './test/tsconfig.dom.json',
           './examples/tsconfig.json',
         ],
       },

@@ -610,10 +610,10 @@ export interface FetchInit extends Omit<RequestInit, 'dispatcher'> {
   session?: Session;
   /**
    * The dispatcher to use: this package's, or any other, such as undici's
-   * `MockAgent` in a test, which the standard `RequestInit` names.
+   * `MockAgent` in a test.
    * Default: the session's.
    */
-  dispatcher?: Dispatcher | DispatcherLike | NonNullable<RequestInit['dispatcher']>;
+  dispatcher?: Dispatcher | DispatcherLike;
 }
 
 // Node's own fetch as it was when the package loaded. Code that replaces
