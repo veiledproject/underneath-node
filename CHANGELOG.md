@@ -9,7 +9,7 @@ with the version of Underneath the release is built on.
 
 ## [0.2.7] - Unreleased
 
-Built on Underneath 0.2.6.
+Built on Underneath 0.2.7.
 
 ### Added
 
@@ -32,7 +32,8 @@ Built on Underneath 0.2.6.
 - The session option `bridgeLookup` says who looks up the server of a
   webtunnel or meek bridge: the system, a function of the application's, or
   nobody. `bridgeAt()` puts an address into a bridge line, so that no lookup
-  is needed.
+  is needed. A session remembers, in memory alone, the addresses the system's
+  resolver last gave, for when a later lookup fails.
 - The events `'trying'` and `'notReached'`, the field `way` of `'ready'`, and
   the reason `'serverNotFound'`.
 - `TestSession` takes `reach`, `bridges`, `fetchedBridges`, `failingBridges`,

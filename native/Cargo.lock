@@ -5135,9 +5135,9 @@ dependencies = [
 
 [[package]]
 name = "underneath"
-version = "0.2.6"
+version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a28c0ad2b9c9aebcee752c6501df5a40c99053da997cc9403e58cdd2e584e8cc"
+checksum = "43891586ae61afd2f08451072f7b37eed157a3d5cdb2a3a8ae29364de49804a8"
 dependencies = [
  "arti-client",
  "aws-lc-rs",
@@ -5192,9 +5192,9 @@ dependencies = [
 
 [[package]]
 name = "underneath-system"
-version = "0.2.6"
+version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "617634b60b849348dce2f363294b0b8f280a44e5e10bfe853cadf2591252a59a"
+checksum = "79e7d0d53d271e54904283b6c2c6dbe03a30a616d40faa4b986ba3306dcfc9b7"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
@@ -5202,9 +5202,9 @@ dependencies = [
 
 [[package]]
 name = "underneath-transports"
-version = "0.2.6"
+version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ca62709a52a1e746e8066b6cb1973c59643a1d50e3196c70b40e2c765fe7e7a"
+checksum = "058244cc1a0cbda61b945ec8e6f8977b906bbb4c602a4afc52883c857e540eb2"
 dependencies = [
  "aws-lc-rs",
  "bytes",

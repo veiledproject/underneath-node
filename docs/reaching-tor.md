@@ -161,14 +161,14 @@ A scope hears the events of a start that its own call began. If no way is left,
 the call that started the session fails with
 `ERR_UNDERNEATH_TOR_UNREACHABLE`. The last `reason` says what helps:
 
-| `reason`           | What it means                            | What helps                                                    |
-| ------------------ | ---------------------------------------- | ------------------------------------------------------------- |
-| `'noNetwork'`      | the machine has no network               | connect it to one                                             |
-| `'filtered'`       | the network seems to block Tor           | bridges; check the clock too                                  |
-| `'torUnreachable'` | no connection is made, or it is too slow | bridges, or another network                                   |
-| `'clockSkewed'`    | the machine's clock is wrong             | set the clock                                                 |
-| `'noRelayList'`    | the list of relays cannot be had         | try later                                                     |
-| `'serverNotFound'` | no bridge's server could be looked up    | give the address with `bridgeAt()`, or another `bridgeLookup` |
+| `reason`           | What it means                                                       | What helps                                                    |
+| ------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `'noNetwork'`      | the machine has no network                                          | connect it to one                                             |
+| `'filtered'`       | the network seems to block Tor                                      | bridges; check the clock too                                  |
+| `'torUnreachable'` | no connection is made, or it is too slow                            | bridges, or another network                                   |
+| `'clockSkewed'`    | the machine's clock is wrong                                        | set the clock                                                 |
+| `'noRelayList'`    | the list of relays cannot be had                                    | try later                                                     |
+| `'serverNotFound'` | no bridge's server could be looked up, and no address is remembered | give the address with `bridgeAt()`, or another `bridgeLookup` |
 
 | Step                          | Takes at most                                                     |
 | ----------------------------- | ----------------------------------------------------------------- |
@@ -324,6 +324,10 @@ there is no way through Tor yet. `bridgeLookup` says who does it:
 | `true`, the default | the system's resolver                                                                                                                       | nearly always                                                      |
 | a function          | your function, and never the system                                                                                                         | with a name server of your own, or in a VPN                        |
 | `false`             | nobody: such a bridge is refused, and the Tor Project is asked only at an `address` you give, or through a meek bridge that needs no lookup | when the name must not be seen; give the address with `bridgeAt()` |
+
+With `true`, a session remembers, in memory alone, the addresses the system's
+resolver last gave for each server. It uses them if a later lookup fails or has
+no answer within two seconds. It remembers nothing your function returned.
 
 **No name your application connects to ever comes here.** Those are looked
 up by the exit relay.

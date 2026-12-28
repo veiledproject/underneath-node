@@ -121,7 +121,8 @@ export interface SessionOptions {
   /**
    * Who looks up the names that reaching Tor takes, which is done outside
    * Tor: those of a webtunnel or meek bridge's server, and of the service
-   * that gives bridges. `true` asks the system's resolver, a function is
+   * that gives bridges. `true` asks the system's resolver, whose last answers
+   * the session remembers in memory for when a lookup fails; a function is
    * asked in its place, and `false` has nobody asked: a bridge that needs a
    * lookup is then refused, on first use. No name the application connects to
    * or looks up is ever among them. Another `Session` of the name must give

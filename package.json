@@ -86,7 +86,7 @@
     "node": "^22.19.0 || >=24"
   },
   "underneath": {
-    "core": "0.2.6"
+    "core": "0.2.7"
   },
   "napi": {
     "binaryName": "underneath",
