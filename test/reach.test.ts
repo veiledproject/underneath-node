@@ -365,16 +365,23 @@ describe('bridgeLookup', () => {
 
   it('refuses a bridge that needs a lookup where nobody may be asked', async () => {
     const session = testSession({ bridges: [WEBTUNNEL], bridgeLookup: false });
+    const says = (error: unknown, remedy: RegExp): void => {
+      assert.equal((error as UnderneathError).code, 'ERR_UNDERNEATH_INVALID_CONFIG');
+      // In the package's own terms, not those of the core.
+      assert.match((error as UnderneathError).message, remedy);
+    };
     assert.throws(
       () => {
         open(session);
       },
-      { code: 'ERR_UNDERNEATH_INVALID_CONFIG' },
+      (error) => {
+        says(error, /with bridgeAt\(\)$/);
+        return true;
+      },
     );
     await using none = testSession({ bridgeLookup: false });
-    for (const failing of [none.checkBridge(WEBTUNNEL), none.fetchBridges()]) {
-      assert.equal((await failureOf(failing)).code, 'ERR_UNDERNEATH_INVALID_CONFIG');
-    }
+    says(await failureOf(none.checkBridge(WEBTUNNEL)), /with bridgeAt\(\)$/);
+    says(await failureOf(none.fetchBridges()), /as the request's address$/);
     // One that needs none is taken.
     await none.setReach({ mode: 'bridges', bridges: [OBFS4] });
   });

@@ -26,9 +26,20 @@ pub fn coded(code: &str, message: impl std::fmt::Display) -> Failure {
     )
 }
 
+/// What the core's messages tell a Rust program to call, and what a program
+/// for Node.js does instead.
+const REMEDIES: [(&str, &str); 2] = [
+    ("with Bridge::with_addr", "with bridgeAt()"),
+    ("with Request::at", "as the request's address"),
+];
+
 /// Returns the failure for an error of the core or the system.
 pub fn failure(error: &std::io::Error) -> Failure {
-    coded(&code_of(error), error)
+    let mut message = error.to_string();
+    for (rust, node) in REMEDIES {
+        message = message.replace(rust, node);
+    }
+    coded(&code_of(error), message)
 }
 
 /// Returns the failure of a stream that was open. One that ended because
