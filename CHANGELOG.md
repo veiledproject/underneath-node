@@ -7,6 +7,22 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.9] - Unreleased
+
+Built on Underneath 0.2.9.
+
+### Fixed
+
+- On Windows, open connections outlast a short outage as on the other systems,
+  for up to a minute. The system ended them after about 20 seconds. One could
+  also be given up a moment before the system would have sent on it again.
+- After an outage of ten seconds or more early in a session, connections no
+  longer keep failing for up to a minute.
+- Lookups, and connections to onion services, no longer fail with
+  `EHOSTUNREACH` where no exit relay allows both ports 80 and 443, as on a
+  private Tor network.
+- On Linux on 32-bit ARM, a ramfs is used as memory for the working folder.
+
 ## [0.2.8] - 2026-12-29
 
 Built on Underneath 0.2.8.

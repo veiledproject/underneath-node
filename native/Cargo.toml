@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 napi = { version = "3.18", default-features = false, features = ["napi9", "async"] }
 napi-derive = "3"
 tokio = { version = "1", features = ["io-util", "macros", "sync", "time"] }
-underneath = { version = "=0.2.8", default-features = false, features = [
+underneath = { version = "=0.2.9", default-features = false, features = [
     "static-sqlite",
     # Every platform's addon has the built-in transports and can fetch
     # bridges: an automatic session depends on them.

@@ -423,7 +423,7 @@ export type Condition = 'notStarted' | 'starting' | 'online' | 'stalled' | 'offl
 export interface Metrics {
   /** What the session's way into the Tor network is like. */
   condition: Condition;
-  /** How many connections to relays are open now. One is usual. */
+  /** How many connections to relays are open now. One or two are usual. */
   relayConnections: number;
   /**
    * How long data takes to the first relay and back, as the system last

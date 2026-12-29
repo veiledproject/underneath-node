@@ -170,7 +170,7 @@ by.
 
 | Figure                                             | What it says                                                                                                                | Kind                  |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `relayConnections`                                 | connections to relays that are open; one is usual                                                                           | now                   |
+| `relayConnections`                                 | connections to relays that are open; one or two are usual                                                                   | now                   |
 | `relayRoundTrip`                                   | how long data takes to the first relay and back; `null` where the system does not say, and behind a program of `transports` | last known            |
 | `circuitsReady`, `circuitsBuilding`                | circuits to exit relays built and not used yet, and being built                                                             | now                   |
 | `circuitsBuilt`, `circuitsFailed`                  | circuits to exit relays that were built, and that could not be                                                              | total                 |
@@ -526,7 +526,7 @@ its own for a connection that is slow to open.
 | A connection is opened                                       | it mostly begins at once, on a circuit built ahead                                                          |
 | An exit relay fails, or does not answer within a few seconds | the connection or lookup is tried on another circuit, up to four times in all; one made with `early` is not |
 | The first relay goes silent                                  | new connections wait while it and others are tried                                                          |
-| The network is gone for a short time                         | open connections are kept for up to a minute, on Windows mostly for some 20 seconds                         |
+| The network is gone for a short time                         | open connections are kept for up to a minute                                                                |
 | The machine moves to another network                         | new connections go on within seconds; those open on an address the machine no longer has fail               |
 
 A server may see more than one connection for one call, of which all but
