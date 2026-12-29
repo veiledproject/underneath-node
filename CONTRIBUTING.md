@@ -147,8 +147,10 @@ settings that lead nowhere. A scenario fails on:
   socket, or to port 53 anywhere but a relay;
 - reading a file of the user database more than once;
 - binding a socket to a public address, to every interface, or to a
-  private address it did not name, and listening on anything but a bound
-  private address;
+  private address it did not name, and listening on anything but a private
+  address it named. A TCP socket bound at port 0 to one address passes until
+  it listens or connects, since it reaches nothing: Underneath binds one to
+  learn whether the machine still has a connection's address;
 - an `io_uring` instance, whose operations `strace` cannot see;
 - starting a program;
 - a call or a line the reader cannot parse, a stream socket that is not

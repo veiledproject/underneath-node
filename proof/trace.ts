@@ -105,6 +105,12 @@ export type Call =
   | { kind: 'run'; program: string }
   /** A socket bound to an IP address. */
   | { kind: 'bind'; address: string }
+  /**
+   * A TCP socket bound to an address at any port, which reaches nothing
+   * until it listens or connects. Underneath binds one to learn whether the
+   * machine still has the address of a connection.
+   */
+  | { kind: 'claim'; address: string }
   /** A socket listened on, with the IP address it was bound to, if any. */
   | { kind: 'listen'; address: string | null }
   | { kind: 'open'; path: string }
@@ -293,7 +299,13 @@ export function calls(log: string): Call[] {
           bound.set(socket, address ?? null);
         }
         if (address !== undefined) {
-          found.push({ kind: 'bind', address });
+          const { bytes, port } = partsOf(address);
+          const claim =
+            port === 0 &&
+            !isUnspecified(bytes) &&
+            socket !== undefined &&
+            streams.get(socket) === true;
+          found.push({ kind: claim ? 'claim' : 'bind', address });
         } else if (!['AF_UNIX', 'AF_NETLINK'].includes(family(rest))) {
           // Not a Unix socket's path or a netlink address.
           found.push({ kind: 'unread', line: shown(name, rest) });
@@ -654,6 +666,9 @@ export function leaks(
   const datagrams = allowed.datagrams ?? [];
   const programs = allowed.programs ?? [];
   const transport = allowed.transport ?? false;
+  const isNamed = (address: string): boolean =>
+    (transport && isLoopback(partsOf(address).bytes)) ||
+    [...connections, ...datagrams].some((named) => sameIp(named, address));
   // The loopback addresses the system gave this run's sockets. A
   // transport's program reads the one it listens on, to tell the Tor client
   // where to connect.
@@ -722,10 +737,7 @@ export function leaks(
             wrong.push(`bound a socket to every interface, at ${call.address}`);
           }
         } else if (isPrivate(bytes)) {
-          const named =
-            (transport && isLoopback(bytes)) ||
-            [...connections, ...datagrams].some((address) => sameIp(address, call.address));
-          if (!named) {
+          if (!isNamed(call.address)) {
             wrong.push(`bound a socket to ${call.address}, a private address it was not asked for`);
           }
         } else {
@@ -733,13 +745,17 @@ export function leaks(
         }
         break;
       }
+      case 'claim':
+        // What the socket then does is checked where it listens or connects.
+        break;
       case 'listen':
         if (call.address === null) {
           wrong.push('listened on a socket bound to no address, which is every interface');
         } else if (!isPrivate(partsOf(call.address).bytes)) {
           wrong.push(`listened on ${call.address}, which is no private address`);
+        } else if (!isNamed(call.address)) {
+          wrong.push(`listened on ${call.address}, a private address it was not asked for`);
         }
-        // A private address was checked when it was bound.
         break;
       case 'ioUring':
         wrong.push('an io_uring instance, which strace cannot see into');

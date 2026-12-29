@@ -137,6 +137,35 @@ describe('the record', () => {
     assert.equal(leaks(read.slice(1), new Set(), none).length, 1);
   });
 
+  it('allows a TCP socket bound at any port, and checks what it then does', () => {
+    const relays = new Set(['198.51.100.7:9001']);
+    const stream = '300 socket(AF_INET, SOCK_STREAM|SOCK_CLOEXEC, IPPROTO_TCP) = 3\n';
+    const at = (address: string, port: number): string =>
+      `300 bind(3, {sa_family=AF_INET, sin_port=htons(${String(port)}), sin_addr=inet_addr("${address}")}, 16) = 0\n`;
+    const claimed = calls(`${stream}${at('172.17.0.2', 0)}`);
+    assert.deepEqual(claimed, [{ kind: 'claim', address: '172.17.0.2:0' }]);
+    assert.deepEqual(leaks(claimed, relays, none), []);
+    const to = (address: string): string =>
+      `300 connect(3, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("${address}")}, 16) = 0\n`;
+    for (const leak of [
+      // It listens, or connects outside Tor.
+      `${stream}${at('172.17.0.2', 0)}300 listen(3, 128) = 0\n`,
+      `${stream}${at('203.0.113.1', 0)}300 listen(3, 128) = 0\n`,
+      `${stream}${at('172.17.0.2', 0)}${to('203.0.113.1')}`,
+      `${stream}${at('172.17.0.2', 0)}${to('172.17.0.3')}`,
+      // A port of its own, every interface, or a socket not seen made.
+      `${stream}${at('172.17.0.2', 8080)}`,
+      `${stream}${at('0.0.0.0', 0)}`,
+      at('172.17.0.2', 0),
+    ]) {
+      assert.equal(leaks(calls(leak), relays, none).length, 1, leak);
+    }
+    // A datagram socket is no claim.
+    const datagram = stream.replace('SOCK_STREAM', 'SOCK_DGRAM').replace('IPPROTO_TCP', '0');
+    const probe = calls(`${datagram}${at('172.17.0.2', 0)}`);
+    assert.equal(leaks(probe, relays, none).length, 2);
+  });
+
   it('keeps a send to an address it could not read, and it fails', () => {
     const read = calls(`
 300 sendto(9, "x", 1, 0, 0x7ffc1234, 16) = 1
@@ -243,6 +272,7 @@ describe('what leaks', () => {
       { kind: 'listen', address: null },
       { kind: 'listen', address: '0.0.0.0:8080' },
       { kind: 'listen', address: '203.0.113.1:8080' },
+      { kind: 'listen', address: '127.0.0.1:8080' },
     ] satisfies Call[]) {
       assert.equal(leaks([leak], relays, none).length, 1, JSON.stringify(leak));
     }
