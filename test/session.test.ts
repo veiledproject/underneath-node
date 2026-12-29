@@ -183,6 +183,47 @@ describe('the further options and calls of the core', () => {
   });
 });
 
+describe('metrics()', () => {
+  const none = {
+    condition: 'notStarted',
+    relayConnections: 0,
+    relayRoundTrip: null,
+    circuitsReady: 0,
+    circuitsBuilding: 0,
+    circuitsBuilt: 0,
+    circuitsFailed: 0,
+    circuitBuildTime: null,
+    connectionsOpened: 0,
+    connectionsFailed: 0,
+    connectionsRetried: 0,
+    connectTime: null,
+    onionConnectionsOpened: 0,
+    onionConnectionsFailed: 0,
+    onionConnectionsRetried: 0,
+    onionConnectTime: null,
+    bytesReceived: 0,
+    bytesSent: 0,
+  };
+
+  it('gives every figure before the session has opened, once it has, and after it closes', async () => {
+    const session = testSession();
+    assert.deepEqual(session.metrics(), none);
+    // Opens the addon's session, and connects outside Tor, which counts nowhere.
+    const { server, port } = await echoServer(session);
+    const socket = connect({ port, host: '127.0.0.1', session });
+    await once(socket, 'connect');
+    socket.destroy();
+    const scope = session.with({ strict: true });
+    assert.deepEqual(session.metrics(), none);
+    assert.deepEqual(scope.metrics(), none);
+    assert.equal(session.started, false);
+    await scope.close();
+    await server[Symbol.asyncDispose]();
+    await session.close();
+    assert.deepEqual(session.metrics(), none);
+  });
+});
+
 describe('an onion key’s secret', () => {
   it('exports as 64 bytes and imports to the same address, and the import clears what it was given', () => {
     const key = onion.generateKey();

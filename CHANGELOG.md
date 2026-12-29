@@ -7,6 +7,37 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.8] - Unreleased
+
+Built on Underneath 0.2.8.
+
+### Added
+
+- `session.metrics()` says how a session's connections fare, for an
+  application that shows it: its `condition`, the circuits ready and built,
+  how long circuits and connections take, those to onion services apart from
+  the others, how far away the first relay is, and the bytes moved. Nothing
+  is sent to measure, and no figure names a server or a relay.
+- `TestSession` gives its condition and counts its connections in
+  `metrics()`, and `setMetrics()` sets any figure.
+
+### Changed
+
+- A connection mostly begins at once, on a circuit built ahead.
+- A connection or lookup whose exit relay fails or does not answer is tried
+  on another circuit, up to four times in all. A server may see more than one
+  connection for one call.
+- Connections go on within seconds of an outage or a change of network, and
+  open ones outlast a short outage: up to a minute, on Windows mostly some 20
+  seconds.
+- `'offline'` comes within about 20 seconds of a network going silent, and
+  `'online'` within about a second of the first connection that works again.
+
+### Fixed
+
+- A session that closes no longer leaves its working folder behind in rare
+  cases.
+
 ## [0.2.7] - 2026-12-28
 
 Built on Underneath 0.2.7.

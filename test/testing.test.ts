@@ -21,6 +21,7 @@ import {
   useForDefaults,
 } from '../src/index.ts';
 import { connect, createServer, type Server, type Socket } from '../src/net.ts';
+import { MemorySession } from '../src/memory.ts';
 import { nativeSession, openWith } from '../src/session.ts';
 import testing, { TestSession } from '../src/testing.ts';
 import type { NativeEvent, NativeSession, NativeStream } from '../src/binding.ts';
@@ -109,7 +110,7 @@ describe('a test session, against a real one', () => {
       assert.equal(theirs.get(name), kind, `${name} differs`);
     }
     const extra = [...theirs.keys()].filter((name) => !ours.has(name)).sort();
-    assert.deepEqual(extra, ['failNext', 'failRoute', 'route', 'trigger']);
+    assert.deepEqual(extra, ['failNext', 'failRoute', 'route', 'setMetrics', 'trigger']);
     assert.ok(test instanceof Session);
     assert.equal(testing.TestSession, TestSession);
     await test.close();
@@ -125,6 +126,7 @@ describe('a test session, against a real one', () => {
         sinks.push(sink);
       },
       start: () => Promise.resolve(),
+      metrics: () => new MemorySession().metrics(),
       close: () => Promise.resolve(),
       closeSync: () => undefined,
     };
@@ -748,6 +750,71 @@ describe('a test session', () => {
     assert.equal(await readAll(connect({ host: key.address, port: 80, session })), 'again');
     server.close();
     await once(server, 'close');
+  });
+
+  it('gives its condition and counts its connections through Tor in metrics()', async () => {
+    const session = new TestSession({
+      routes: { 'api.example.com:80': (socket: Socket) => socket.resume().end('ok') },
+    });
+    assert.equal(session.metrics().condition, 'notStarted');
+    const ready = session.ready();
+    assert.equal(session.metrics().condition, 'starting');
+    await ready;
+    assert.equal(session.metrics().condition, 'online');
+
+    await readAll(connect({ host: 'api.example.com', port: 80, session }));
+    session.failNext({ kind: 'refused' });
+    await once(connect({ host: 'api.example.com', port: 80, session }), 'error');
+    await once(connect({ host: '192.0.2.9', port: 80, session }), 'error');
+    await once(connect({ host: `${'a'.repeat(56)}.onion`, port: 80, session }), 'error');
+    // Outside Tor, which counts nowhere.
+    await once(connect({ host: '127.0.0.1', port: 9, session }), 'error');
+    const early = connect({ host: 'api.example.com', port: 80, session, early: true });
+    await readAll(early);
+    const metrics = session.metrics();
+    assert.equal(metrics.connectionsOpened, 2);
+    assert.equal(metrics.connectionsFailed, 2);
+    assert.equal(metrics.onionConnectionsOpened, 0);
+    assert.equal(metrics.onionConnectionsFailed, 1);
+    assert.equal(metrics.onionConnectTime, null);
+    assert.ok(metrics.connectTime !== null && metrics.connectTime >= 0);
+
+    session.suspend();
+    assert.equal(session.metrics().condition, 'suspended');
+    await readAll(connect({ host: 'api.example.com', port: 80, session }));
+    assert.equal(session.metrics().condition, 'online');
+    session.trigger('offline', { reason: 'noNetwork' });
+    assert.equal(session.metrics().condition, 'offline');
+    session.trigger('online');
+    assert.equal(session.metrics().condition, 'online');
+
+    await session.close();
+    assert.equal(session.metrics().condition, 'notStarted');
+    assert.equal(session.metrics().connectionsOpened, 3);
+  });
+
+  it('gives the figures a test sets in metrics(), and refuses what is none', async () => {
+    const session = new TestSession();
+    session.setMetrics({ condition: 'stalled', relayRoundTrip: 80.5, bytesSent: 1024 });
+    const { condition, relayRoundTrip, bytesSent, bytesReceived } = session.metrics();
+    assert.deepEqual(
+      [condition, relayRoundTrip, bytesSent, bytesReceived],
+      ['stalled', 80.5, 1024, 0],
+    );
+    session.setMetrics({ relayRoundTrip: null });
+    assert.equal(session.metrics().relayRoundTrip, null);
+    assert.equal(session.metrics().condition, 'notStarted');
+    for (const wrong of [
+      { condition: 'lost' },
+      { bytesSent: null },
+      { bytesSent: 0.5 },
+      { relayRoundTrip: -1 },
+      { toString: 1 },
+    ]) {
+      assert.throws(() => session.setMetrics(wrong as never), { code: 'ERR_INVALID_ARG_VALUE' });
+    }
+    assert.throws(() => session.setMetrics(null as never), { code: 'ERR_INVALID_ARG_TYPE' });
+    await session.close();
   });
 
   it('takes hosts and clientKeys as a session does', async () => {

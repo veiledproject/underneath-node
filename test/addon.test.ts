@@ -35,6 +35,7 @@ type Covers<T, List extends readonly PropertyKey[]> =
 const session = [
   'started',
   'way',
+  'metrics',
   'setReach',
   'checkBridge',
   'fetchBridges',

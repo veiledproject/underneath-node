@@ -1,5 +1,5 @@
 // underneath/net, connecting by name through Tor, and with `early`, writing
-// before the connection is made.
+// before the connection is made; then the session's figures.
 
 import { Session } from 'underneath';
 import net from 'underneath/net';
@@ -27,6 +27,19 @@ const early = await retried(session, 'net.connect early', async () => {
 });
 if (!early.startsWith('HTTP/')) {
   throw new Error(`not an HTTP answer to an early write: ${JSON.stringify(early)}`);
+}
+const metrics = session.metrics();
+console.log(`metrics: ${JSON.stringify(metrics)}`);
+if (
+  metrics.condition !== 'online' ||
+  metrics.relayConnections < 1 ||
+  metrics.circuitsBuilt < 1 ||
+  metrics.connectionsOpened < 2 ||
+  metrics.connectTime === null ||
+  metrics.bytesReceived === 0 ||
+  metrics.bytesSent === 0
+) {
+  throw new Error('the figures do not show the connections made');
 }
 await session.close();
 passed('net');

@@ -24,6 +24,7 @@ import type {
   NativeEvent,
   NativeListener,
   NativeListenerAddress,
+  NativeMetrics,
   NativeOnionKey,
   NativeOnionOptions,
   NativeScope,
@@ -36,7 +37,7 @@ import type {
 import { binding } from './binding.ts';
 import { isIP } from './ip.ts';
 import type { BridgeStage, NoBridgesReason, Way } from './reach.ts';
-import type { Exposure, OfflineReason } from './session.ts';
+import type { Exposure, Metrics, OfflineReason } from './session.ts';
 
 /** A failure a test session produces on demand, in place of what the Tor network or the destination would do. */
 export type Fault =
@@ -1465,6 +1466,44 @@ const STARTUP = new Set([
 const FIRST_PORT = 49152;
 const PORTS = 65536 - FIRST_PORT;
 
+/** The connections through Tor of one kind: to servers beyond an exit relay, or to onion services. */
+class Tally {
+  opened = 0;
+  failed = 0;
+  // How long the last ones took to open, in milliseconds.
+  times: number[] = [];
+
+  /**
+   * Counts the connection `opening` makes, which gives `undefined` where
+   * nothing takes it. An `early` one counts as opened at once, as in the
+   * core, and its time does not count.
+   */
+  async count<T>(early: boolean, opening: () => Promise<T | undefined>): Promise<T | undefined> {
+    if (early) {
+      this.opened += 1;
+      return opening();
+    }
+    const began = performance.now();
+    let opened: T | undefined;
+    try {
+      opened = await opening();
+    } finally {
+      if (opened === undefined) {
+        this.failed += 1;
+      } else {
+        this.opened += 1;
+        this.times = [...this.times.slice(-31), performance.now() - began];
+      }
+    }
+    return opened;
+  }
+
+  /** The median of the last times. */
+  get time(): number | undefined {
+    return this.times.toSorted((a, b) => a - b)[Math.floor(this.times.length / 2)];
+  }
+}
+
 /** What every handle on one test session shares: its routes, names, listeners, keys and client. */
 class World {
   routes = new Map<string, Deliver>();
@@ -1489,6 +1528,14 @@ class World {
   // The datagram sockets, by the address and port they are bound to.
   datagrams = new Map<string, MemoryUdpSocket>();
   started = false;
+  // Whether `trigger('offline')` took the Tor network away, and whether the
+  // client is put to sleep.
+  offline = false;
+  suspended = false;
+  exits = new Tally();
+  services = new Tally();
+  // The figures a test sets in place of the session's own.
+  figures: Partial<Metrics> = {};
   starting: Promise<void> | undefined;
   // The last handle has closed: the client is stopped for good.
   closed = false;
@@ -1704,9 +1751,13 @@ export class MemorySession implements NativeSession {
     if (event.kind === 'ready') {
       const way = (event.way as Way | undefined) ?? this.#ways()[0] ?? 'relays';
       this.#world.started = true;
+      this.#world.offline = false;
       this.#world.way = way;
       this.#emit({ ...event, way });
       return;
+    }
+    if (event.kind === 'offline' || event.kind === 'online') {
+      this.#world.offline = event.kind === 'offline';
     }
     this.#emit(event);
   }
@@ -1714,6 +1765,45 @@ export class MemorySession implements NativeSession {
   /** The way the session reaches the Tor network by, or `null` before it has started. */
   get way(): string | null {
     return this.started ? (this.#world.way ?? null) : null;
+  }
+
+  /** Sets figures `metrics` gives in place of the session's own. */
+  set figures(figures: Partial<Metrics>) {
+    this.#world.figures = figures;
+  }
+
+  /** The session's condition and its connections, with no relay or circuit, and the figures a test set. */
+  metrics(): NativeMetrics {
+    const { started } = this;
+    const { starting, offline, suspended, exits, services, figures } = this.#world;
+    const given = Object.entries(figures).map(([name, figure]) => [name, figure ?? undefined]);
+    return {
+      condition: started
+        ? suspended
+          ? 'suspended'
+          : offline
+            ? 'offline'
+            : 'online'
+        : starting === undefined
+          ? 'notStarted'
+          : 'starting',
+      relayConnections: 0,
+      circuitsReady: 0,
+      circuitsBuilding: 0,
+      circuitsBuilt: 0,
+      circuitsFailed: 0,
+      connectionsOpened: exits.opened,
+      connectionsFailed: exits.failed,
+      connectionsRetried: 0,
+      ...(exits.time === undefined ? {} : { connectTime: exits.time }),
+      onionConnectionsOpened: services.opened,
+      onionConnectionsFailed: services.failed,
+      onionConnectionsRetried: 0,
+      ...(services.time === undefined ? {} : { onionConnectTime: services.time }),
+      bytesReceived: 0,
+      bytesSent: 0,
+      ...(Object.fromEntries(given) as Partial<NativeMetrics>),
+    };
   }
 
   /** Throws as the addon does for a `reach` that no session could use. */
@@ -1891,8 +1981,9 @@ export class MemorySession implements NativeSession {
    * through an exit relay before its connection is made, as the addon does.
    */
   async connectEarly(host: string, port: number): Promise<NativeStream> {
-    const made = this.#dial(host, port, false);
-    if (!this.#throughExit(host)) {
+    const early = this.#throughExit(host);
+    const made = this.#dial(host, port, false, early);
+    if (!early) {
       return made;
     }
     // A failure is the stream's to report, or that of the start below.
@@ -1920,7 +2011,7 @@ export class MemorySession implements NativeSession {
    * whose peer is the address as given, in its own family, as the core
    * records it.
    */
-  async #dial(host: string, port: number, beside: boolean): Promise<NativeStream> {
+  async #dial(host: string, port: number, beside: boolean, early = false): Promise<NativeStream> {
     this.#check();
     const name = this.#hostOf(host);
     const target = endpoint(name, port);
@@ -1929,7 +2020,7 @@ export class MemorySession implements NativeSession {
       await delay(fault.ms);
       fault = undefined;
     }
-    const opened = await this.#connect(name, port, target, fault, beside ? host : undefined);
+    const opened = await this.#connect(name, port, target, fault, early, beside ? host : undefined);
     if (fault?.kind === 'reset') {
       opened.resetAfter(fault.afterBytes ?? 0);
     }
@@ -2445,19 +2536,22 @@ export class MemorySession implements NativeSession {
     return answered;
   }
 
-  /** Does nothing: there is no Tor client to put to sleep. */
+  /** Only marks the session as asleep, since there is no Tor client. */
   suspend(): void {
     this.#check();
+    this.#world.suspended = this.#world.started;
   }
 
-  /** Does nothing: there is no Tor client to wake. */
+  /** Marks the session as awake. */
   resume(): void {
     this.#check();
+    this.#world.suspended = false;
   }
 
-  /** Does nothing: there are no circuits to set aside. */
+  /** Marks the session as awake: there are no circuits to set aside. */
   networkChanged(): void {
     this.#check();
+    this.#world.suspended = false;
   }
 
   /**
@@ -2735,6 +2829,8 @@ export class MemorySession implements NativeSession {
     if (this.#world.closed) {
       return Promise.reject(closed());
     }
+    // What needs Tor wakes a client that was put to sleep.
+    this.#world.suspended = false;
     if (this.#world.started) {
       return Promise.resolve();
     }
@@ -2784,6 +2880,7 @@ export class MemorySession implements NativeSession {
         world.kept = this.#offered();
       }
       world.started = true;
+      world.offline = false;
       world.way = way;
       // A test session keeps nothing between runs.
       this.#emit(
@@ -2975,6 +3072,7 @@ export class MemorySession implements NativeSession {
     port: number,
     target: string,
     fault: Fault | undefined,
+    early: boolean,
     given?: string,
   ): Promise<MemoryStream> {
     if (fault?.kind === 'gate' || fault?.kind === 'torUnreachable') {
@@ -2982,42 +3080,13 @@ export class MemorySession implements NativeSession {
     }
     if (isOnion(name)) {
       await this.#tor();
-      if (fault !== undefined) {
-        await this.#before(fault, true, target);
+      const made = await this.#world.services.count(false, () =>
+        this.#toService(name, port, target, fault),
+      );
+      if (made !== undefined) {
+        return made;
       }
-      // Tor reads the service from the address's last two labels.
-      const service = onionService(name);
-      if (service === undefined) {
-        throw failure('ERR_UNDERNEATH_INVALID_ONION', 'not a valid onion address');
-      }
-      // As in the core, the handle's key is held before the service is
-      // reached, until the connection is made or fails.
-      const release = this.#lease(service);
-      try {
-        if (this.#world.unpublished.has(service)) {
-          throw failure('ERR_UNDERNEATH_ONION_NOT_FOUND', 'the onion service could not be found');
-        }
-        this.#authorize(service);
-        const at = endpoint(service, port);
-        const listener = this.#world.listeners.get(at);
-        const route = this.#routeFor(at);
-        const opened = await this.#open(
-          listener === undefined
-            ? route === undefined
-              ? undefined
-              : { to: { route, onion: true } }
-            : { to: { listener } },
-        );
-        if (opened !== undefined) {
-          return opened;
-        }
-        if (this.#serves(service)) {
-          throw connectionRefused();
-        }
-        throw failure('ERR_UNDERNEATH_ONION_NOT_FOUND', 'the onion service could not be found');
-      } finally {
-        release();
-      }
+      throw failure('ERR_UNDERNEATH_ONION_NOT_FOUND', 'the onion service could not be found');
     }
     let addresses: string[];
     if (isIP(name) === 0) {
@@ -3026,9 +3095,6 @@ export class MemorySession implements NativeSession {
         // Only the exit relay can resolve the name: it goes to Tor as a
         // name, and the client learns no address for it.
         await this.#tor();
-        if (fault !== undefined) {
-          await this.#before(fault, true, target);
-        }
         // A scope of one family asks the exit relay for that family alone,
         // and finds nothing where the relay has only the other.
         const exit = this.#exit(name) ?? [];
@@ -3038,9 +3104,12 @@ export class MemorySession implements NativeSession {
           answered
             .map((address) => this.#world.routes.get(endpoint(address, port)))
             .find((found) => found !== undefined);
-        const opened = await this.#open(
-          route === undefined ? undefined : { to: { route, onion: false } },
-        );
+        const opened = await this.#world.exits.count(early, async () => {
+          if (fault !== undefined) {
+            await this.#before(fault, true, target);
+          }
+          return this.#open(route === undefined ? undefined : { to: { route, onion: false } });
+        });
         if (opened !== undefined) {
           return opened;
         }
@@ -3065,19 +3134,21 @@ export class MemorySession implements NativeSession {
         this.#world.routes.get(target) ?? this.#world.routes.get(at) ?? this.#routeFor(target);
       if (exposure === undefined) {
         await this.#tor();
-        if (faulted !== undefined) {
-          const pending = faulted;
-          faulted = undefined;
-          await this.#before(pending, true, target);
-        }
+        const pending = faulted;
+        faulted = undefined;
         // The core records the address it sent to Tor, in one form, as the
         // client's peer; beside another connection, the address as given.
         const peer = given === undefined ? canonical(address) : ipText(given);
-        const opened = await this.#open(
-          route === undefined
-            ? undefined
-            : { to: { route, onion: false }, peer: { address: peer, port } },
-        );
+        const opened = await this.#world.exits.count(early, async () => {
+          if (pending !== undefined) {
+            await this.#before(pending, true, target);
+          }
+          return this.#open(
+            route === undefined
+              ? undefined
+              : { to: { route, onion: false }, peer: { address: peer, port } },
+          );
+        });
         if (opened !== undefined) {
           return opened;
         }
@@ -3115,6 +3186,54 @@ export class MemorySession implements NativeSession {
       last = connectionRefused();
     }
     throw last;
+  }
+
+  /**
+   * Connects to the onion service `name` names, once the session is
+   * connected to the Tor network; `undefined` if there is no such service.
+   */
+  async #toService(
+    name: string,
+    port: number,
+    target: string,
+    fault: Fault | undefined,
+  ): Promise<MemoryStream | undefined> {
+    if (fault !== undefined) {
+      await this.#before(fault, true, target);
+    }
+    // Tor reads the service from the address's last two labels.
+    const service = onionService(name);
+    if (service === undefined) {
+      throw failure('ERR_UNDERNEATH_INVALID_ONION', 'not a valid onion address');
+    }
+    // As in the core, the handle's key is held before the service is
+    // reached, until the connection is made or fails.
+    const release = this.#lease(service);
+    try {
+      if (this.#world.unpublished.has(service)) {
+        throw failure('ERR_UNDERNEATH_ONION_NOT_FOUND', 'the onion service could not be found');
+      }
+      this.#authorize(service);
+      const at = endpoint(service, port);
+      const listener = this.#world.listeners.get(at);
+      const route = this.#routeFor(at);
+      const opened = await this.#open(
+        listener === undefined
+          ? route === undefined
+            ? undefined
+            : { to: { route, onion: true } }
+          : { to: { listener } },
+      );
+      if (opened !== undefined) {
+        return opened;
+      }
+      if (this.#serves(service)) {
+        throw connectionRefused();
+      }
+      return undefined;
+    } finally {
+      release();
+    }
   }
 
   /** Whether any route, listener or name of the session serves `host`, on any port. */

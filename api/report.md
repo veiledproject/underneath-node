@@ -466,6 +466,26 @@ export interface NativeEvent {
     fromKeptState?: boolean;
     took?: number;
 }
+export interface NativeMetrics {
+    condition: string;
+    relayConnections: number;
+    relayRoundTrip?: number;
+    circuitsReady: number;
+    circuitsBuilding: number;
+    circuitsBuilt: number;
+    circuitsFailed: number;
+    circuitBuildTime?: number;
+    connectionsOpened: number;
+    connectionsFailed: number;
+    connectionsRetried: number;
+    connectTime?: number;
+    onionConnectionsOpened: number;
+    onionConnectionsFailed: number;
+    onionConnectionsRetried: number;
+    onionConnectTime?: number;
+    bytesReceived: number;
+    bytesSent: number;
+}
 export interface NativeBridgeRequest {
     country?: string;
     defaults: boolean;
@@ -534,6 +554,7 @@ export interface NativeSession {
     readonly started: boolean;
     subscribe(sink: (event: NativeEvent) => void): void;
     readonly way: string | null;
+    metrics(): NativeMetrics;
     setReach(reach: NativeReach): Promise<void>;
     checkBridge(line: string, id: number): Promise<number>;
     fetchBridges(request: NativeBridgeRequest, id: number): Promise<string[]>;
@@ -1847,7 +1868,7 @@ import { defaultSession, purge, Session } from "./session.ts";
 export { defaultSession, purge, Session } from "./session.ts";
 export { bridgeAt } from "./reach.ts";
 export type { AutomaticReach, BridgeAddress, BridgeLookup, BridgeRequest, BridgesReach, BridgeStage, NoBridgesReason, Reach, Way, } from "./reach.ts";
-export type { CheckBridgeOptions, Exposure, ExposureEvent, FetchBridgesOptions, OfflineReason, PurgeOptions, ReadyEvent, ScopeOptions, SessionEventMap, SessionInterface, SessionOptions, Transport, } from "./session.ts";
+export type { CheckBridgeOptions, Condition, Exposure, ExposureEvent, FetchBridgesOptions, Metrics, OfflineReason, PurgeOptions, ReadyEvent, ScopeOptions, SessionEventMap, SessionInterface, SessionOptions, Transport, } from "./session.ts";
 export type { UnderneathError } from "./errors.ts";
 export * as onion from "./onion-namespace.ts";
 export { BodyReadable, DispatchController, Dispatcher, fetch } from "./fetch.ts";
@@ -1899,9 +1920,9 @@ export declare function auditing(execArgv: readonly string[], nodeOptions: strin
 ## memory
 
 ```ts
-import type { NativeAddress, NativeCallback, NativeDatagram, NativeBridgeRequest, NativeClientKey, NativeEvent, NativeListener, NativeListenerAddress, NativeOnionKey, NativeOnionOptions, NativeScope, NativeSession, NativeReach, NativeSessionOptions, NativeStream, NativeUdpSocket } from "./binding.ts";
+import type { NativeAddress, NativeCallback, NativeDatagram, NativeBridgeRequest, NativeClientKey, NativeEvent, NativeListener, NativeListenerAddress, NativeMetrics, NativeOnionKey, NativeOnionOptions, NativeScope, NativeSession, NativeReach, NativeSessionOptions, NativeStream, NativeUdpSocket } from "./binding.ts";
 import type { BridgeStage, NoBridgesReason, Way } from "./reach.ts";
-import type { Exposure, OfflineReason } from "./session.ts";
+import type { Exposure, Metrics, OfflineReason } from "./session.ts";
 export type Fault = {
     kind: "refused";
 } | {
@@ -2031,6 +2052,8 @@ export declare class MemorySession implements NativeSession {
     failRoute(target: string, fault: Fault | undefined): void;
     inject(event: NativeEvent): void;
     get way(): string | null;
+    set figures(figures: Partial<Metrics>);
+    metrics(): NativeMetrics;
     setReach(reach: NativeReach): Promise<void>;
     endCall(id: number): void;
     checkBridge(line: string, id: number): Promise<number>;
@@ -2495,6 +2518,27 @@ export interface SessionEventMap {
         }
     ];
 }
+export type Condition = "notStarted" | "starting" | "online" | "stalled" | "offline" | "suspended";
+export interface Metrics {
+    condition: Condition;
+    relayConnections: number;
+    relayRoundTrip: number | null;
+    circuitsReady: number;
+    circuitsBuilding: number;
+    circuitsBuilt: number;
+    circuitsFailed: number;
+    circuitBuildTime: number | null;
+    connectionsOpened: number;
+    connectionsFailed: number;
+    connectionsRetried: number;
+    connectTime: number | null;
+    onionConnectionsOpened: number;
+    onionConnectionsFailed: number;
+    onionConnectionsRetried: number;
+    onionConnectTime: number | null;
+    bytesReceived: number;
+    bytesSent: number;
+}
 export interface CheckBridgeOptions {
     signal?: AbortSignal;
 }
@@ -2505,6 +2549,7 @@ export interface SessionInterface extends EventEmitter {
     readonly name: string;
     readonly started: boolean;
     readonly way: Way | null;
+    metrics(): Metrics;
     readonly closed: boolean;
     ready(): Promise<void>;
     close(): Promise<void>;
@@ -2545,6 +2590,7 @@ export declare class Session extends EventEmitter implements SessionInterface {
     constructor(options?: SessionOptions);
     get started(): boolean;
     get way(): Way | null;
+    metrics(): Metrics;
     get closed(): boolean;
     on<K extends keyof SessionEventMap>(event: K, listener: (...args: SessionEventMap[K]) => void): this;
     once<K extends keyof SessionEventMap>(event: K, listener: (...args: SessionEventMap[K]) => void): this;
@@ -2590,7 +2636,7 @@ import { type Fault } from "./memory.ts";
 import type { Server, Socket } from "./net.ts";
 import type { ClientKey } from "./onion.ts";
 import { type BridgeStage, type NoBridgesReason, type Reach, type Way } from "./reach.ts";
-import { type Exposure, type OfflineReason, type ReadyEvent, Session, type SessionEventMap, type SessionInterface } from "./session.ts";
+import { type Exposure, type Metrics, type OfflineReason, type ReadyEvent, Session, type SessionEventMap, type SessionInterface } from "./session.ts";
 export type { Fault };
 export type RouteHandler = ((socket: Socket) => void) | NodeServer | Server;
 export interface BootstrapOptions {
@@ -2623,6 +2669,7 @@ export declare class TestSession extends Session implements SessionInterface {
     route(target: string, handler: RouteHandler | null): this;
     failNext(fault: Fault): this;
     failRoute(target: string, fault: Fault | null): this;
+    setMetrics(metrics: Partial<Metrics>): this;
     trigger<K extends keyof SessionEventMap>(event: K, ...args: TriggerEventMap[K]): void;
 }
 export interface TestingModule {

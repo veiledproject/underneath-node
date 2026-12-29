@@ -14,6 +14,7 @@ import {
   type NativeClientKey,
   type NativeEvent,
   type NativeLookup,
+  type NativeMetrics,
   type NativeReach,
   type NativeScope,
   type NativeSession,
@@ -395,6 +396,83 @@ export interface SessionEventMap {
   ];
 }
 
+/**
+ * What a session's way into the Tor network is like, in `Metrics`.
+ *
+ * - `notStarted`: the session has not started, or has closed, or a change
+ *   of its way failed and nothing tries again until the next connection.
+ * - `starting`: it is connecting to the Tor network.
+ * - `online`: it carries traffic, as far as it knows.
+ * - `stalled`: the relay it enters by has gone silent, and the session is
+ *   finding out whether the relay or the network is gone. New connections
+ *   wait, for a few seconds mostly.
+ * - `offline`: it cannot carry traffic, and keeps trying.
+ * - `suspended`: `suspend()` put it to sleep, and the next connection wakes
+ *   it.
+ */
+export type Condition = 'notStarted' | 'starting' | 'online' | 'stalled' | 'offline' | 'suspended';
+
+/**
+ * How a session's connections fare at one moment, from `session.metrics()`.
+ *
+ * The totals begin with the session and only grow, so the difference of two
+ * readings is what happened between them. Times are in milliseconds, and
+ * `null` until there is something to go by. Connections outside Tor are in
+ * none of the figures.
+ */
+export interface Metrics {
+  /** What the session's way into the Tor network is like. */
+  condition: Condition;
+  /** How many connections to relays are open now. One is usual. */
+  relayConnections: number;
+  /**
+   * How long data takes to the first relay and back, as the system last
+   * measured it. `null` where the system does not say, while no relay is
+   * connected, and where a program of `transports` carries the connection.
+   */
+  relayRoundTrip: number | null;
+  /** How many circuits to exit relays are built and not used yet. */
+  circuitsReady: number;
+  /** How many circuits to exit relays are being built. */
+  circuitsBuilding: number;
+  /** How many circuits to exit relays were built, in total. */
+  circuitsBuilt: number;
+  /** How many circuits to exit relays could not be built, in total. */
+  circuitsFailed: number;
+  /** How long a circuit to an exit relay takes to build: the median of the last ones. */
+  circuitBuildTime: number | null;
+  /**
+   * How many connections through an exit relay were opened, in total. One
+   * made with `early` counts at once, whatever becomes of it. Lookups are
+   * not counted.
+   */
+  connectionsOpened: number;
+  /**
+   * How many connections through an exit relay failed to open, in total.
+   * Each address that is tried counts for itself.
+   */
+  connectionsFailed: number;
+  /** How often a connection or a lookup was tried on another circuit, in total. */
+  connectionsRetried: number;
+  /**
+   * How long a connection through an exit relay takes to open, with all its
+   * tries: the median of the last ones, without those made with `early`.
+   */
+  connectTime: number | null;
+  /** How many connections to onion services were opened, in total. */
+  onionConnectionsOpened: number;
+  /** How many connections to onion services failed to open, in total. */
+  onionConnectionsFailed: number;
+  /** How often an onion service that had not answered was asked again, in total. */
+  onionConnectionsRetried: number;
+  /** How long a connection to an onion service takes to open: the median of the last ones. */
+  onionConnectTime: number | null;
+  /** How many bytes came from relays, in total, with all that Tor itself sends. */
+  bytesReceived: number;
+  /** How many bytes went to relays, in total, counted as those received are. */
+  bytesSent: number;
+}
+
 /** The options of `session.checkBridge()`. */
 export interface CheckBridgeOptions {
   /** Ends the trial, which then fails with an `AbortError`. */
@@ -419,6 +497,8 @@ export interface SessionInterface extends EventEmitter {
   readonly started: boolean;
   /** The way the session reaches the Tor network by, or `null` before it has started. */
   readonly way: Way | null;
+  /** Returns how the session's connections fare now. */
+  metrics(): Metrics;
   /** Whether `close()` has been called. */
   readonly closed: boolean;
   /** Connects to the Tor network, if the session has not, and resolves once it can make connections through Tor. */
@@ -647,6 +727,8 @@ export class Session extends EventEmitter implements SessionInterface {
   #native: NativeSession | undefined;
   #closed = false;
   #closing: Promise<void> | undefined;
+  // The last figures, once the session has closed.
+  #final: Metrics | undefined;
   // The exit rule this session or scope sets, which its scopes keep.
   #exit: ExitMode | undefined;
   // The number of the last call that a signal can end.
@@ -685,6 +767,45 @@ export class Session extends EventEmitter implements SessionInterface {
    */
   get way(): Way | null {
     return (this.#native?.way ?? null) as Way | null;
+  }
+
+  /**
+   * Returns how the session's connections fare now, for an application that
+   * shows it. It reads what the session knows, starts nothing and sends
+   * nothing, so it can be called every second. A scope gives the figures of
+   * its session, not of its own connections. After `close()`, the totals and
+   * times stay as they were when it was called.
+   *
+   * No figure names a server or a relay. Kept over time, they still show
+   * when the application was in use and how much it moved, so treat what you
+   * store of them as you would a log.
+   *
+   * @example
+   * ```ts
+   * import { Session } from 'underneath';
+   *
+   * const session = new Session({ name: 'my-app' });
+   * const { condition, circuitsReady, connectTime } = session.metrics();
+   * console.log(`${condition}, ${String(circuitsReady)} circuits ready`);
+   * if (connectTime !== null) {
+   *   console.log(`a connection takes ${connectTime.toFixed()} ms to open`);
+   * }
+   * ```
+   */
+  metrics(): Metrics {
+    return this.#final === undefined ? metricsOf(this.#native?.metrics()) : { ...this.#final };
+  }
+
+  // Keeps the figures of a session that is about to close.
+  #finish(): void {
+    this.#final = {
+      ...this.metrics(),
+      condition: 'notStarted',
+      relayConnections: 0,
+      relayRoundTrip: null,
+      circuitsReady: 0,
+      circuitsBuilding: 0,
+    };
   }
 
   /** Whether `close()` has been called. */
@@ -786,6 +907,7 @@ export class Session extends EventEmitter implements SessionInterface {
     if (this.#closed) {
       return Promise.resolve();
     }
+    this.#finish();
     this.#closed = true;
     open.delete(this);
     letGo(this);
@@ -810,6 +932,7 @@ export class Session extends EventEmitter implements SessionInterface {
     if (this.#closed) {
       return;
     }
+    this.#finish();
     this.#closed = true;
     open.delete(this);
     letGo(this);
@@ -1668,6 +1791,30 @@ function checkLabel(label: unknown): void {
   if (label === '' || Buffer.byteLength(label) > 255) {
     throw invalidArgValue('label', label, 'must be 1 to 255 bytes long');
   }
+}
+
+/** Returns the addon's figures as `metrics()` gives them; those of a session not opened for `undefined`. */
+function metricsOf(native: NativeMetrics | undefined): Metrics {
+  return {
+    condition: (native?.condition ?? 'notStarted') as Condition,
+    relayConnections: native?.relayConnections ?? 0,
+    relayRoundTrip: native?.relayRoundTrip ?? null,
+    circuitsReady: native?.circuitsReady ?? 0,
+    circuitsBuilding: native?.circuitsBuilding ?? 0,
+    circuitsBuilt: native?.circuitsBuilt ?? 0,
+    circuitsFailed: native?.circuitsFailed ?? 0,
+    circuitBuildTime: native?.circuitBuildTime ?? null,
+    connectionsOpened: native?.connectionsOpened ?? 0,
+    connectionsFailed: native?.connectionsFailed ?? 0,
+    connectionsRetried: native?.connectionsRetried ?? 0,
+    connectTime: native?.connectTime ?? null,
+    onionConnectionsOpened: native?.onionConnectionsOpened ?? 0,
+    onionConnectionsFailed: native?.onionConnectionsFailed ?? 0,
+    onionConnectionsRetried: native?.onionConnectionsRetried ?? 0,
+    onionConnectTime: native?.onionConnectTime ?? null,
+    bytesReceived: native?.bytesReceived ?? 0,
+    bytesSent: native?.bytesSent ?? 0,
+  };
 }
 
 /** Where `purge()` looks for the state. */

@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, Hash as _, Hasher as _, RandomState};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use napi::Env;
 use napi::bindgen_prelude::{Buffer, PromiseRaw, Unknown, within_runtime_if_available};
@@ -13,7 +14,9 @@ use napi_derive::napi;
 use tokio::sync::oneshot;
 use underneath::bridge::{Lookup, Transport};
 use underneath::onion::{ClientKey, Defences};
-use underneath::{Blockage, Config, ErrorKind, Event, IpVersion, Keep, Net, Reach, Session};
+use underneath::{
+    Blockage, Condition, Config, ErrorKind, Event, IpVersion, Keep, Metrics, Net, Reach, Session,
+};
 
 use crate::datagram::NativeUdpSocket;
 use crate::error::{closed, coded, exposure_name, exposure_named, failure, invalid};
@@ -172,6 +175,73 @@ pub struct NativeEvent {
     pub from_kept_state: Option<bool>,
     /// For `ready`: how long the start took, in milliseconds.
     pub took: Option<f64>,
+}
+
+/// How a session's connections fare. Times are in milliseconds, absent while
+/// there is nothing to go by. A count is a float, which holds every whole
+/// number up to 2^53.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct NativeMetrics {
+    pub condition: String,
+    pub relay_connections: f64,
+    pub relay_round_trip: Option<f64>,
+    pub circuits_ready: f64,
+    pub circuits_building: f64,
+    pub circuits_built: f64,
+    pub circuits_failed: f64,
+    pub circuit_build_time: Option<f64>,
+    pub connections_opened: f64,
+    pub connections_failed: f64,
+    pub connections_retried: f64,
+    pub connect_time: Option<f64>,
+    pub onion_connections_opened: f64,
+    pub onion_connections_failed: f64,
+    pub onion_connections_retried: f64,
+    pub onion_connect_time: Option<f64>,
+    pub bytes_received: f64,
+    pub bytes_sent: f64,
+}
+
+/// Returns the name the TypeScript layer knows `condition` by.
+fn condition_name(condition: Condition) -> &'static str {
+    match condition {
+        Condition::NotStarted => "notStarted",
+        Condition::Starting => "starting",
+        Condition::Stalled => "stalled",
+        Condition::Offline => "offline",
+        Condition::Suspended => "suspended",
+        // The core's version is pinned, so `Online` is the only one left.
+        _ => "online",
+    }
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "JavaScript's numbers are exact up to 2^53, which no count reaches"
+)]
+fn metrics_of(metrics: &Metrics) -> NativeMetrics {
+    let millis = |time: Option<Duration>| time.map(|time| time.as_secs_f64() * 1000.0);
+    NativeMetrics {
+        condition: condition_name(metrics.condition).to_owned(),
+        relay_connections: metrics.relay_connections as f64,
+        relay_round_trip: millis(metrics.relay_round_trip),
+        circuits_ready: metrics.circuits_ready as f64,
+        circuits_building: metrics.circuits_building as f64,
+        circuits_built: metrics.circuits_built as f64,
+        circuits_failed: metrics.circuits_failed as f64,
+        circuit_build_time: millis(metrics.circuit_build_time),
+        connections_opened: metrics.streams_opened as f64,
+        connections_failed: metrics.streams_failed as f64,
+        connections_retried: metrics.streams_retried as f64,
+        connect_time: millis(metrics.stream_open_time),
+        onion_connections_opened: metrics.onion_streams_opened as f64,
+        onion_connections_failed: metrics.onion_streams_failed as f64,
+        onion_connections_retried: metrics.onion_streams_retried as f64,
+        onion_connect_time: millis(metrics.onion_stream_open_time),
+        bytes_received: metrics.bytes_received as f64,
+        bytes_sent: metrics.bytes_sent as f64,
+    }
 }
 
 /// A JavaScript listener for a session's events. It never keeps the event
@@ -1106,6 +1176,12 @@ impl NativeSession {
     pub fn way(&self) -> Option<String> {
         let way = lock(&self.session).as_ref().and_then(Session::way)?;
         Some(way_name(way).to_owned())
+    }
+
+    /// How the session's connections fare now. Starts nothing.
+    #[napi]
+    pub fn metrics(&self) -> napi::Result<NativeMetrics> {
+        Ok(metrics_of(&self.session()?.metrics()))
     }
 
     /// Changes how the session reaches the Tor network.

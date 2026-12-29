@@ -221,10 +221,16 @@ export function explain(error: unknown): string {
 ```
 
 `ETIMEDOUT`, `UND_ERR_CONNECT_TIMEOUT`, `EHOSTUNREACH` and `ECONNRESET`
-happen now and then through Tor. A few retries with a delay are
-reasonable. `fetch` allows 10 seconds to connect once the session has
+happen now and then through Tor. The session already tries other paths
+before a connection fails; a few retries with a delay are reasonable
+after that. `fetch` allows 10 seconds to connect once the session has
 started; for slow servers, pass
 `dispatcher: new Dispatcher({ session, connectTimeout: 60_000 })`.
+
+To show the user how the connections fare, read `session.metrics()`, every
+second if need be: `condition`, the bytes moved, how long connections take
+to open, and more. The totals only grow, so a rate is the difference of two
+readings. Don't open connections to measure with.
 
 ## Keep users apart
 

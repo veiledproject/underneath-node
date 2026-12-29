@@ -104,6 +104,9 @@ application takes them, the session drops some, and the `'exposure'`
 events of UDP have limits of their own, which
 [the guide to `underneath/dgram`](modules.md#how-a-datagram-socket-differs) gives.
 
+`'offline'` comes within about 20 seconds of a network going silent, and
+`'online'` within about a second of the first connection that works again.
+
 ```ts
 import { once } from 'node:events';
 import { Session } from 'underneath';
@@ -122,6 +125,76 @@ After `'obsolete'`, every connection through Tor fails with
 `ERR_UNDERNEATH_OBSOLETE` until the application is updated; direct
 connections keep working, and the process keeps running so the
 application can say so in its own words.
+
+## Metrics
+
+`session.metrics()` returns how the session's connections fare at that
+moment, for an application that shows it. It starts nothing and sends
+nothing, so it can be called every second. Before the session is used, it
+gives `'notStarted'` and no figures.
+
+```ts
+import { Session } from 'underneath';
+
+const session = new Session({ name: 'my-app' });
+let before = session.metrics();
+
+function show(): void {
+  const now = session.metrics();
+  const state = {
+    notStarted: 'not connected',
+    starting: 'connecting',
+    online: 'connected',
+    stalled: 'connection lost, trying again',
+    offline: 'connection lost, trying again',
+    suspended: 'asleep',
+  }[now.condition];
+  console.log(`${state}: ${String(now.bytesReceived - before.bytesReceived)} bytes received`);
+  before = now;
+}
+
+setInterval(show, 1000).unref();
+```
+
+| `condition`    | What it means                                                                                                                                        |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'notStarted'` | the session has not started, or has closed, or a change of its way failed and nothing tries again until the next connection                          |
+| `'starting'`   | it is connecting to the Tor network                                                                                                                  |
+| `'online'`     | it carries traffic, as far as it knows                                                                                                               |
+| `'stalled'`    | the first relay went silent, and the session is finding out whether the relay or the network is gone; new connections wait, for a few seconds mostly |
+| `'offline'`    | it cannot carry traffic, and keeps trying                                                                                                            |
+| `'suspended'`  | `suspend()` put it to sleep; the next connection wakes it                                                                                            |
+
+Every time is in milliseconds, and `null` until there is something to go
+by.
+
+| Figure                                             | What it says                                                                                                                | Kind                  |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `relayConnections`                                 | connections to relays that are open; one is usual                                                                           | now                   |
+| `relayRoundTrip`                                   | how long data takes to the first relay and back; `null` where the system does not say, and behind a program of `transports` | last known            |
+| `circuitsReady`, `circuitsBuilding`                | circuits to exit relays built and not used yet, and being built                                                             | now                   |
+| `circuitsBuilt`, `circuitsFailed`                  | circuits to exit relays that were built, and that could not be                                                              | total                 |
+| `circuitBuildTime`                                 | how long such a circuit takes to build                                                                                      | median of the last 32 |
+| `connectionsOpened`, `connectionsFailed`           | connections through an exit relay that opened, and that failed to, one for each address tried; not lookups                  | total                 |
+| `connectionsRetried`                               | how often a connection or a lookup was tried on another circuit                                                             | total                 |
+| `connectTime`                                      | how long a connection takes to open, with all its tries; not one made with `early`                                          | median of the last 32 |
+| `onionConnectionsOpened`, `onionConnectionsFailed` | the same of connections to onion services                                                                                   | total                 |
+| `onionConnectionsRetried`                          | how often an onion service that had not answered was asked again                                                            | total                 |
+| `onionConnectTime`                                 | how long a connection to an onion service takes to open                                                                     | median of the last 32 |
+| `bytesReceived`, `bytesSent`                       | what came from relays and went to them, with all that Tor itself sends                                                      | total                 |
+
+- A total only grows while the session is open: for a rate, take the
+  difference of two readings. After `close()`, the totals and times stay
+  as they were.
+- A scope gives the figures of its session, and sessions of one name in a
+  process share theirs.
+- Connections outside Tor are in none of the figures.
+- `'stalled'` has no event: it mostly passes before a user would notice.
+  For the other changes, use [the events](#events).
+
+No figure names a server or a relay. Kept over time, they still show when
+the application was used and how much it moved, so treat what you store or
+send of them as you would a log.
 
 ## The gate
 
@@ -442,6 +515,23 @@ After `renewCircuits()`:
   circuits: close them, or use a new scope;
 - a connection opened `beside` a socket still goes on that socket's
   circuit.
+
+## Slow relays and lost networks
+
+The session handles these by itself. An application needs no retries of
+its own for a connection that is slow to open.
+
+| What happens                                                 | What the session does                                                                                       |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| A connection is opened                                       | it mostly begins at once, on a circuit built ahead                                                          |
+| An exit relay fails, or does not answer within a few seconds | the connection or lookup is tried on another circuit, up to four times in all; one made with `early` is not |
+| The first relay goes silent                                  | new connections wait while it and others are tried                                                          |
+| The network is gone for a short time                         | open connections are kept for up to a minute, on Windows mostly for some 20 seconds                         |
+| The machine moves to another network                         | new connections go on within seconds; those open on an address the machine no longer has fail               |
+
+A server may see more than one connection for one call, of which all but
+one close at once. An answer of the server's own, such as a refused
+connection, ends the call at once.
 
 ## State between runs
 

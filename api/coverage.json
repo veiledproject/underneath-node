@@ -38,6 +38,9 @@
         "a scope's own events (session.with())"
       ]
     },
+    "metrics": {
+      "offered": ["session.metrics()"]
+    },
     "errors": {
       "offered": [
         "errors with a code: Node's own where one fits, ERR_UNDERNEATH_* otherwise, and exposure on a refusal"
@@ -211,6 +214,34 @@
     "Blockage::description": {
       "omitted": "the 'offline' event gives its reason as a name for code to act on; what a person reads is the application's to write.",
       "digest": "853963297551cd17"
+    },
+    "Condition": {
+      "offered": "the type Condition",
+      "digest": "7c5c89b2660d6146"
+    },
+    "Condition::NotStarted": {
+      "offered": "the condition 'notStarted'",
+      "digest": "295457c4ad7c55d3"
+    },
+    "Condition::Offline": {
+      "offered": "the condition 'offline'",
+      "digest": "295457c4ad7c55d3"
+    },
+    "Condition::Online": {
+      "offered": "the condition 'online'",
+      "digest": "295457c4ad7c55d3"
+    },
+    "Condition::Stalled": {
+      "offered": "the condition 'stalled'",
+      "digest": "295457c4ad7c55d3"
+    },
+    "Condition::Starting": {
+      "offered": "the condition 'starting'",
+      "digest": "295457c4ad7c55d3"
+    },
+    "Condition::Suspended": {
+      "offered": "the condition 'suspended'",
+      "digest": "295457c4ad7c55d3"
     },
     "Config": {
       "offered": "new Session(options): the options object",
@@ -532,6 +563,10 @@
       "offered": "persist: 'freshGuards'",
       "digest": "2c0978bf514898db"
     },
+    "Metrics": {
+      "offered": "the type Metrics, whose streams are Node's connections: connectionsOpened, connectTime and the like",
+      "digest": "bce1904de64169d8"
+    },
     "Net": {
       "offered": "Session: a session, and each scope session.with() gives, is the handle every module takes as { session }",
       "digest": "58399b1b1b16ed3b"
@@ -663,6 +698,10 @@
     "Session::keep_onion_key": {
       "offered": "session.keepOnionKey()",
       "digest": "7826ae5c709a1fc9"
+    },
+    "Session::metrics": {
+      "offered": "session.metrics()",
+      "digest": "dfde82af4f1a0097"
     },
     "Session::net": {
       "offered": "the session itself, passed as { session } to every module",

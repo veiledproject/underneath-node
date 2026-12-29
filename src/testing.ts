@@ -40,7 +40,9 @@ import {
   type Way,
 } from './reach.ts';
 import {
+  type Condition,
   type Exposure,
+  type Metrics,
   nativeSession,
   type OfflineReason,
   openWith,
@@ -348,6 +350,33 @@ export class TestSession extends Session implements SessionInterface {
   }
 
   /**
+   * Makes `metrics()` give the figures of `metrics` in place of the
+   * session's own, until it is called again: the figures an earlier call
+   * gave are dropped, so `{}` leaves none. By itself, a test session knows
+   * its condition and its connections, and has no relay, circuit or byte to
+   * count.
+   *
+   * @example
+   * ```ts
+   * import { TestSession } from 'underneath/testing';
+   *
+   * const session = new TestSession();
+   * session.setMetrics({ condition: 'stalled', relayRoundTrip: 80 });
+   * console.log(session.metrics().condition); // stalled
+   * ```
+   *
+   * @throws `ERR_INVALID_ARG_TYPE` or `ERR_INVALID_ARG_VALUE` for a figure
+   *   that `metrics()` could not give.
+   */
+  setMetrics(metrics: Partial<Metrics>): this {
+    const figures = figuresOf(metrics);
+    // A session gives figures once it is opened.
+    nativeSession(this);
+    this.#memory.figures = figures;
+    return this;
+  }
+
+  /**
    * Makes the session emit `event` with `args`, on a later turn of the
    * event loop, as a real session emits what the core reports. A
    * `'ready'` also marks the session as connected to the Tor network.
@@ -469,6 +498,57 @@ function faultOf(fault: unknown): Fault {
     throw invalidArgValue('fault', fault, 'is not a fault');
   }
   return { ...given } as Fault;
+}
+
+/** The figures `metrics()` gives, and whether each can be `null`. */
+const FIGURES: Readonly<Record<Exclude<keyof Metrics, 'condition'>, boolean>> = {
+  relayConnections: false,
+  relayRoundTrip: true,
+  circuitsReady: false,
+  circuitsBuilding: false,
+  circuitsBuilt: false,
+  circuitsFailed: false,
+  circuitBuildTime: true,
+  connectionsOpened: false,
+  connectionsFailed: false,
+  connectionsRetried: false,
+  connectTime: true,
+  onionConnectionsOpened: false,
+  onionConnectionsFailed: false,
+  onionConnectionsRetried: false,
+  onionConnectTime: true,
+  bytesReceived: false,
+  bytesSent: false,
+};
+
+const CONDITIONS: readonly Condition[] = [
+  'notStarted',
+  'starting',
+  'online',
+  'stalled',
+  'offline',
+  'suspended',
+];
+
+/** Returns the figures a test gives, checked, without those that are `undefined`. */
+function figuresOf(metrics: unknown): Partial<Metrics> {
+  if (typeof metrics !== 'object' || metrics === null) {
+    throw invalidArgType('metrics', 'of type object', metrics);
+  }
+  const given = Object.entries(metrics).filter(([, figure]) => figure !== undefined);
+  for (const [name, figure] of given) {
+    const valid =
+      name === 'condition'
+        ? CONDITIONS.includes(figure as Condition)
+        : Object.hasOwn(FIGURES, name) &&
+          (FIGURES[name as keyof typeof FIGURES]
+            ? figure === null || nonNegative(figure)
+            : count(figure));
+    if (!valid) {
+      throw invalidArgValue(`metrics.${name}`, figure, 'is not a figure of metrics()');
+    }
+  }
+  return Object.fromEntries(given);
 }
 
 /** Whether `value` is absent or an object whose keys and values are among those given. */

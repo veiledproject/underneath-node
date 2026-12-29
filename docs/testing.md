@@ -250,6 +250,24 @@ session.trigger('offline', { reason: 'noNetwork' });
 assert.deepEqual(await offline, [{ reason: 'noNetwork' }]);
 ```
 
+## Metrics
+
+`metrics()` of a test session gives its condition, which follows
+`trigger()` and `suspend()`, and counts its connections through Tor.
+`setMetrics()` sets any figure, such as those of relays, circuits and
+bytes, which a test session does not have:
+
+```ts
+import assert from 'node:assert/strict';
+import { TestSession } from 'underneath/testing';
+
+const session = new TestSession();
+session.setMetrics({ condition: 'stalled', bytesReceived: 4096 });
+assert.equal(session.metrics().condition, 'stalled');
+session.setMetrics({}); // its own figures again
+assert.equal(session.metrics().condition, 'notStarted');
+```
+
 ## Onion services
 
 `listen({ onion: { key } })` on a test session listens on the key's

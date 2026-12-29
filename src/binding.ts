@@ -57,6 +57,28 @@ export interface NativeEvent {
   took?: number;
 }
 
+/** How a session's connections fare: times in milliseconds, absent while unknown. */
+export interface NativeMetrics {
+  condition: string;
+  relayConnections: number;
+  relayRoundTrip?: number;
+  circuitsReady: number;
+  circuitsBuilding: number;
+  circuitsBuilt: number;
+  circuitsFailed: number;
+  circuitBuildTime?: number;
+  connectionsOpened: number;
+  connectionsFailed: number;
+  connectionsRetried: number;
+  connectTime?: number;
+  onionConnectionsOpened: number;
+  onionConnectionsFailed: number;
+  onionConnectionsRetried: number;
+  onionConnectTime?: number;
+  bytesReceived: number;
+  bytesSent: number;
+}
+
 /** A request to the Tor Project for bridges, as the addon takes it. */
 export interface NativeBridgeRequest {
   country?: string;
@@ -153,6 +175,7 @@ export interface NativeSession {
   subscribe(sink: (event: NativeEvent) => void): void;
   /** The way to the Tor network, once the session has started. */
   readonly way: string | null;
+  metrics(): NativeMetrics;
   setReach(reach: NativeReach): Promise<void>;
   /** Resolves to the milliseconds it took; `endCall(id)` ends it. */
   checkBridge(line: string, id: number): Promise<number>;

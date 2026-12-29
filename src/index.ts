@@ -41,9 +41,11 @@ export type {
 } from './reach.ts';
 export type {
   CheckBridgeOptions,
+  Condition,
   Exposure,
   ExposureEvent,
   FetchBridgesOptions,
+  Metrics,
   OfflineReason,
   PurgeOptions,
   ReadyEvent,
