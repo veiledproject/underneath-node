@@ -146,7 +146,7 @@ export function serve<T extends NodeServer>(server: T, session: Session | undefi
     highWaterMark?: number;
   };
   const secure = server instanceof TlsServer;
-  const listener: Server = createServer({
+  const listener = createServer({
     ...(session === undefined ? {} : { session }),
     ...(allowHalfOpen === undefined ? {} : { allowHalfOpen }),
     ...(pauseOnConnect === undefined ? {} : { pauseOnConnect }),

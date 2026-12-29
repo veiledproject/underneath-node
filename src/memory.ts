@@ -3121,7 +3121,7 @@ export class MemorySession implements NativeSession {
     } else {
       addresses = [name];
     }
-    let last: Error = failure('EINVAL', 'could not resolve to any address');
+    let last = failure('EINVAL', 'could not resolve to any address');
     let faulted = fault;
     for (const address of addresses) {
       const at = endpoint(address, port);

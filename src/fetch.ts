@@ -337,7 +337,7 @@ export class Dispatcher extends EventEmitter {
     this.#engine = new Engine({
       session: chosen,
       tls,
-      maxCachedSessions: cache ?? undefined,
+      maxCachedSessions: cache,
       connectTimeout: numberOption(given, 'connectTimeout', tlsTimeout ?? 10_000),
       headersTimeout: numberOption(given, 'headersTimeout', 300_000),
       bodyTimeout: numberOption(given, 'bodyTimeout', 300_000),

@@ -64,7 +64,7 @@ const EVENTS: { [K in keyof SessionEventMap]: SessionEventMap[K] } = {
 function members(object: object): Map<string, string> {
   const found = new Map<string, string>();
   for (
-    let prototype: object | null = Object.getPrototypeOf(object) as object | null;
+    let prototype = Object.getPrototypeOf(object) as object | null;
     prototype !== null &&
     prototype !== Object.prototype &&
     prototype.constructor.name !== 'EventEmitter';

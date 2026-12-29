@@ -113,7 +113,10 @@ export default tseslint.config(
       },
     },
     rules: {
-      // Values here exist for their types, and misuse is the point.
+      // Values here exist for their types, an annotation is an assertion, and
+      // misuse is the point.
+      '@typescript-eslint/no-unnecessary-type-annotations': 'off',
+      '@typescript-eslint/no-base-to-string': 'off',
       '@typescript-eslint/no-unused-vars': 'off',
       '@typescript-eslint/no-meaningless-void-operator': 'off',
       '@typescript-eslint/no-unnecessary-type-parameters': 'off',
