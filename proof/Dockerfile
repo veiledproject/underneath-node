@@ -3,7 +3,7 @@
 # strace. Each by its digest, so that a moved tag changes nothing unseen;
 # Dependabot proposes their updates.
 FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node
-FROM rust:1.100.1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
+FROM rust:1.101.0@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af954b2fb31be
 # strace records the scenarios' system calls. The distribution's package is
 # whatever is current when the image is built; its version is printed, so a
 # change shows in the build log. The list of relays is fetched by the
