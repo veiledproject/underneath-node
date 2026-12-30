@@ -339,12 +339,21 @@ export class TestSession extends Session implements SessionInterface {
   /**
    * Makes every connection to `target` fail with `fault`, until it is
    * called again with `null`. `target` is a `'host:port'`, a path, or a
-   * host alone, which covers every port of the host and its lookups.
+   * host alone, which covers every port of the host and its lookups. It
+   * takes no wildcard: name each host.
    *
    * @throws `ERR_INVALID_ARG_VALUE` for a target or fault that cannot be used.
    */
   failRoute(target: string, fault: Fault | null): this {
     const key = targetOf(target, false, 'target');
+    // Faults go by exact target: one for every host would never apply.
+    if (key === '*' || key.startsWith('*:')) {
+      throw invalidArgValue(
+        'target',
+        target,
+        'must name a host or a path: a fault takes no wildcard',
+      );
+    }
     this.#memory.failRoute(key, fault === null ? undefined : faultOf(fault));
     return this;
   }

@@ -417,6 +417,12 @@ describe('a test session', () => {
     assert.throws(() => session.failNext({ kind: 'sometimes' } as never), {
       code: 'ERR_INVALID_ARG_VALUE',
     });
+    // A wildcard would match no connection, and the test would pass untested.
+    for (const target of ['*', '*:80']) {
+      assert.throws(() => session.failRoute(target, { kind: 'refused' }), {
+        code: 'ERR_INVALID_ARG_VALUE',
+      });
+    }
   });
 
   it('resets a connection mid-stream, and adds latency', async () => {
