@@ -25,7 +25,7 @@ Node.js does not block. Two examples have no counterpart in Rust:
 | [`automatic.ts`](automatic.ts) | Fetches a web page from wherever it runs: by the bridges it is given, Tor's relays or bridges from the Tor Project, whichever works first, and prints each way it tries.                             |
 
 Build the package and its native addon first, as
-[CONTRIBUTING.md](../CONTRIBUTING.md#building) says, then run an example
+[CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/main/CONTRIBUTING.md#building) says, then run an example
 with Node.js 24 or later, which runs TypeScript and `await using` as
 they are:
 

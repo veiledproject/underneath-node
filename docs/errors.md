@@ -98,6 +98,7 @@ pass it to their callback; `pipeline()` destroys its stream with it; and
 | `UND_ERR_SOCKET`                      | The connection closed before the response ended.                                                                                        |
 | `UND_ERR_CLOSED`                      | The dispatcher is closing.                                                                                                              |
 | `UND_ERR_DESTROYED`                   | The dispatcher was destroyed, or has closed.                                                                                            |
+| `ERR_STREAM_PREMATURE_CLOSE`          | The stream given to `stream()` closed before the body was written, with no error of its own.                                            |
 
 ## Node's codes
 
@@ -119,7 +120,8 @@ A direct connection, to a private address, a Unix socket or a named pipe,
 fails with the system's code, as in `node:net`: `ENOENT` for a Unix socket
 that does not exist, `EACCES`, `EADDRINUSE`, `EADDRNOTAVAIL`, `EPIPE` and
 so on. So do the files of the session's state: `keepOnionKey()` fails
-with `EDQUOT` when 64 keys are kept already, and `purge()` with `EACCES`
+with `EDQUOT` when 64 keys are kept already, and with `EIO`, as
+`wipeOnionKey()` does, when the kept keys cannot be opened, and `purge()` with `EACCES`
 for a folder that does not belong to the user alone.
 
 ### Lookups

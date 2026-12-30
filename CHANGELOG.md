@@ -22,7 +22,8 @@ Built on Underneath 0.2.10.
   place.
 - Both work with `strict`, on every platform and with no program to install, and
   an automatic session uses them where the Tor Project gives them. The guide
-  describes their lines, and what each shows to the network.
+  describes their lines, and what each shows to the network. A `bridgeLookup`
+  function is asked for the names in their lines too.
 
 ### Changed
 
@@ -31,6 +32,20 @@ Built on Underneath 0.2.10.
 - webtunnel and meek bridges use less processor time.
 - Uploads through an obfs4 bridge with `iat-mode` 1 or 2 are about a quarter
   faster.
+
+### Fixed
+
+- `blockList` and `onread` are refused with `ERR_INVALID_ARG_VALUE` in every
+  module. They were ignored, so a server let in an address that its
+  `blockList` named. Check a socket's `remoteAddress` instead.
+- `Dispatcher` refuses a function, and a `socketPath`, in its option `connect`.
+  They were ignored, and the request went to the URL's host through the session.
+- `failRoute()` of a test session refuses the wildcards `'*'` and `'*:80'`, which
+  never made anything fail.
+- The callback of a `dgram` send that failed to bind the socket is called once,
+  also where it sends again or closes the socket.
+- The guide says that `useForDefaults()` covers neither `node:http2` nor worker
+  threads, which need a call of their own, and corrects many smaller details.
 
 ## [0.2.9] - 2026-12-29
 

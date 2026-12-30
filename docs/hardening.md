@@ -25,9 +25,10 @@ private address, `localhost`, a name that the session's `hosts` or the
 hosts file gives a private address, a Unix socket, a named pipe, or a
 bridge's pluggable transport. Each such step passes the session's gate,
 which emits an `'exposure'` event for it. The connections that the
-Tor client makes itself, to relays or bridges, are how it reaches Tor,
-and emit none. Nor do the lookup of a bridge's server and a request for
-bridges. The session's `reach` and `bridgeLookup` decide those, as
+Tor client makes itself are how it reaches Tor, and emit none: those to
+relays and bridges, to a dnstt bridge's resolver, and to a snowflake
+bridge's broker, STUN servers and volunteers. Nor do the lookup of a
+bridge's server and a request for bridges. The session's `reach` and `bridgeLookup` decide those, as
 [Reaching the Tor network](reaching-tor.md#what-the-network-can-see) shows:
 
 ```ts
@@ -161,7 +162,9 @@ From then on, these go through the session:
   got and node-fetch, and the undici package's own `request` and `fetch`.
 
 Code that passes an agent or a dispatcher of its own keeps it, and
-`node:net`, `node:tls`, `node:dns` and `node:dgram` are not touched.
+`node:net`, `node:tls`, `node:http2`, `node:dns` and `node:dgram` are not
+touched. Each worker thread has defaults of its own: call
+`useForDefaults()` there too.
 `usingDefaults()` says whether the defaults are still the ones it set,
 none replaced since by other code. [The three levels of
 protection](protection.md#the-defaults-with-one-call) gives exactly what
@@ -239,7 +242,8 @@ const session = new Session({
   requireLock: process.env['NODE_ENV'] === 'production',
 });
 console.log('locked:', isNetworkLocked());
-session.on('exposure', ({ exposure, to }) => console.warn(`outside Tor: ${exposure} to ${to}`));
+// `strict` admits nothing outside Tor, so no 'exposure' event comes: a call
+// that is refused fails with ERR_UNDERNEATH_REFUSED.
 
 // Node's own fetch, HTTP, HTTPS and WebSocket go through the session.
 useForDefaults({ session });

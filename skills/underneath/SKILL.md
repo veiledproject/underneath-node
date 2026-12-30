@@ -75,7 +75,8 @@ console.log(await response.json());
   seconds to a minute. Paths through Tor are slower too, so allow tens of
   seconds. `await session.ready()` waits for the start on its own.
 - An idle session does not keep the process running, and it closes when
-  the process exits. `await session.close()` closes it earlier.
+  the process exits, but not when a signal such as Ctrl-C ends it unhandled.
+  `await session.close()` closes it earlier.
 - Where the user's network may block Tor, pass `reach: 'automatic'`, which
   finds a way by itself, or `bridges` with the lines the user gives. obfs4,
   webtunnel, meek, dnstt and snowflake are built in. For users at risk, ask
@@ -138,7 +139,8 @@ useForDefaults({ session: new Session({ name: 'my-app' }) });
 ```
 
 That covers only code that names no agent or dispatcher of its own, in the
-thread that calls it. It never covers `node:net`, `node:tls`, `node:dns`,
+thread that calls it: call it in each worker too. It never covers `node:net`,
+`node:tls`, `node:http2`, `node:dns`,
 `node:dgram`, a client with sockets of its own, native addons or child
 processes. A dependency that uses those cannot be used.
 

@@ -74,23 +74,23 @@ A session is an `EventEmitter`. Its events are typed:
 `session.on('exposure', ({ exposure, to }) => …)` checks the listener's
 arguments.
 
-| Event              | Arguments                      | When                                                                                                                                                             |
-| ------------------ | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'starting'`       |                                | The session is connecting to the Tor network.                                                                                                                    |
-| `'trying'`         | `{ way }`                      | It tries a way: `'relays'`, `'bridges'`, `'kept'` or `'fetched'`. See [How a start goes](reaching-tor.md#how-a-start-goes).                                      |
-| `'notReached'`     | `{ way, reason }`              | It could not get through by that way, and has left it.                                                                                                           |
-| `'ready'`          | `{ way, fromKeptState, took }` | The session is connected to the Tor network: by which way, whether it started from what it kept from its last run, and how long the start took, in milliseconds. |
-| `'offline'`        | `{ reason }`                   | The session has lost the Tor network.                                                                                                                            |
-| `'online'`         |                                | The session has the Tor network again.                                                                                                                           |
-| `'exposure'`       | `{ exposure, to }`             | The gate admitted something outside Tor.                                                                                                                         |
-| `'connectFailed'`  | `{ to, from? }`                | A direct connection the gate admitted failed.                                                                                                                    |
-| `'dropped'`        | `{ from }`                     | Something from a public address reached a listener, and was dropped.                                                                                             |
-| `'reachable'`      | `{ address }`                  | An onion address the session listens on is published.                                                                                                            |
-| `'unreachable'`    | `{ address }`                  | An onion address the session listens on cannot be reached.                                                                                                       |
-| `'stateDiscarded'` |                                | What the session kept from its last run could not be used.                                                                                                       |
-| `'stateNotKept'`   |                                | The session was asked to keep its state, but cannot this run.                                                                                                    |
-| `'outdated'`       | `{ lacking }`                  | The Tor network recommends a newer release of the package.                                                                                                       |
-| `'obsolete'`       | `{ lacking }`                  | The Tor network no longer accepts this release.                                                                                                                  |
+| Event              | Arguments                      | When                                                                                                                                         |
+| ------------------ | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'starting'`       |                                | The session is connecting to the Tor network.                                                                                                |
+| `'trying'`         | `{ way }`                      | It tries a way: `'relays'`, `'bridges'`, `'kept'` or `'fetched'`. See [How a start goes](reaching-tor.md#how-a-start-goes).                  |
+| `'notReached'`     | `{ way, reason }`              | It could not get through by that way, and has left it.                                                                                       |
+| `'ready'`          | `{ way, fromKeptState, took }` | Connections can be made: by which way, whether it started from what it kept from its last run, and how long the start took, in milliseconds. |
+| `'offline'`        | `{ reason }`                   | The session has lost the Tor network.                                                                                                        |
+| `'online'`         |                                | The session has the Tor network again.                                                                                                       |
+| `'exposure'`       | `{ exposure, to }`             | The gate admitted something outside Tor.                                                                                                     |
+| `'connectFailed'`  | `{ to, from? }`                | A direct connection the gate admitted failed.                                                                                                |
+| `'dropped'`        | `{ from }`                     | Something from a public address reached a listener, and was dropped.                                                                         |
+| `'reachable'`      | `{ address }`                  | An onion address the session listens on is published.                                                                                        |
+| `'unreachable'`    | `{ address }`                  | An onion address the session listens on cannot be reached.                                                                                   |
+| `'stateDiscarded'` |                                | What the session kept from its last run could not be used.                                                                                   |
+| `'stateNotKept'`   |                                | The session was asked to keep its state, but cannot this run.                                                                                |
+| `'outdated'`       | `{ lacking }`                  | The Tor network recommends a newer release of the package.                                                                                   |
+| `'obsolete'`       | `{ lacking }`                  | The Tor network no longer accepts this release.                                                                                              |
 
 `reason` is one of `'noNetwork'`, `'filtered'`, `'torUnreachable'`,
 `'clockSkewed'`, `'noRelayList'`, `'serverNotFound'` and `'other'`: why the session cannot
@@ -218,8 +218,10 @@ outside Tor's encryption, and they are no exposure: the gate does not
 report them, and `strict` does not refuse them. The same goes for the lookup
 that some bridges need and for a request for bridges. The network sees these
 steps, as [Reaching the Tor network](reaching-tor.md#what-the-network-can-see)
-lists. Only a program that makes the connection
-to a bridge, a pluggable transport, passes the gate.
+lists. Two things about bridges do pass the gate: a program that makes
+the connection to one, a pluggable transport, and a bridge at a private
+address. A session that refuses such a step fails on first use with
+`ERR_UNDERNEATH_INVALID_CONFIG`.
 
 Where a connection goes depends on what the application names. No name of
 the application's is looked up on this machine:

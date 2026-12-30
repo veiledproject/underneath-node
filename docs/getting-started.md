@@ -117,8 +117,10 @@ options.
 
 ## Closing
 
-A session closes when the process exits, with no call needed. Close one
-earlier with `close()`, or with `await using`, which closes it at the end
+A session closes when the process exits, with no call needed. A signal such
+as Ctrl-C ends the process without closing it, unless the application
+handles the signal, as [Sessions](sessions.md#closing-and-exit) shows.
+Close one earlier with `close()`, or with `await using`, which closes it at the end
 of the block:
 
 ```ts
@@ -145,8 +147,9 @@ The repository's
 folder holds small programs that use the package as an application does:
 fetching a page with `underneath/net` and with `fetch`, an echo server,
 and an echo server on an onion address with a client for it, each the
-counterpart of an example of Underneath for Rust; and `hardened.ts`,
-which fetches a page with every level of protection.
+counterpart of an example of Underneath for Rust; `hardened.ts`,
+which fetches a page with every level of protection; and `automatic.ts`,
+which finds a way to Tor from wherever it runs.
 
 ## With a coding agent
 

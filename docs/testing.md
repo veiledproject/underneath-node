@@ -48,14 +48,14 @@ test('reads the latest version', async () => {
 
 `routes` maps where a connection goes to what handles it:
 
-| Key                                                                      | Takes                                                                                     |
-| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| `'api.example.com:80'`                                                   | a host at a port                                                                          |
-| `'[::1]:80'`                                                             | an IPv6 address at a port                                                                 |
-| `'….onion:80'`                                                           | a valid onion address at a port, and its subdomains                                       |
-| `'/run/app.sock'`, `'./app.sock'`, `'../app.sock'`, `'\\\\.\\pipe\\app'` | a Unix socket or named pipe, matched as the file it names; on Windows, a local pipe alone |
-| `'*:443'`                                                                | every host at port 443 that has no route of its own                                       |
-| `'*'`                                                                    | every host at any port that has no route of its own                                       |
+| Key                                                                      | Takes                                                                                                            |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `'api.example.com:80'`                                                   | a host at a port                                                                                                 |
+| `'[::1]:80'`                                                             | an IPv6 address at a port                                                                                        |
+| `'….onion:80'`                                                           | a valid onion address at a port, and its subdomains                                                              |
+| `'/run/app.sock'`, `'./app.sock'`, `'../app.sock'`, `'\\\\.\\pipe\\app'` | a Unix socket or named pipe, matched as the file it names; on Windows, a local pipe alone                        |
+| `'*:443'`                                                                | every host at port 443 that has no route of its own                                                              |
+| `'*'`                                                                    | every host at any port that has no route of its own, an address that a server of the session listens on included |
 
 A handler is either:
 
@@ -109,11 +109,13 @@ runs, and `session.route(target, null)` removes it.
 
 A connection with no route fails as a real one would:
 
-| To                                   | Fails with                       |
-| ------------------------------------ | -------------------------------- |
-| A host or address with no route      | `ECONNREFUSED`                   |
-| A name nothing in the session knows  | `ENOTFOUND`                      |
-| An onion address that nothing serves | `ERR_UNDERNEATH_ONION_NOT_FOUND` |
+| To                                                                                               | Fails with                                                                     |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| An address, or a name the session knows, with no route there                                     | `ECONNREFUSED`                                                                 |
+| A name nothing in the session knows                                                              | `ENOTFOUND`                                                                    |
+| A name of local form, such as `db.internal` or `myhost`, with no address in `lookups` or `hosts` | `ERR_UNDERNEATH_LOCAL_NAME`, as in a real session, even where a route names it |
+| A Unix socket or named pipe that nothing serves                                                  | `ENOENT`                                                                       |
+| An onion address that nothing serves                                                             | `ERR_UNDERNEATH_ONION_NOT_FOUND`                                               |
 
 ## Lookups
 
@@ -154,7 +156,8 @@ The failures an application must handle can be produced on demand.
 `failNext(fault)` fails the next connection or lookup; `failRoute(target,
 fault)` fails every connection to a target until it is called again with
 `null`. A target there may also be a host alone, which covers every port
-of the host and its lookups.
+of the host and its lookups. The wildcards `'*'` and `'*:80'` are refused:
+name each host.
 
 | Fault                            | What the client sees                                                   |
 | -------------------------------- | ---------------------------------------------------------------------- |

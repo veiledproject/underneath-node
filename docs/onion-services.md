@@ -33,17 +33,19 @@ machine, or for the session's `identity` wherever it runs.
 A key lost with the state cannot be recovered. For an address that must
 outlast the machine, also keep a copy in a folder or a store.
 
-| About a kept key                               | What holds                                                                                                                       |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| What is kept                                   | the secret alone: give the clients and defences again on each `listen()`                                                         |
-| `wipeOnionKey(label)`                          | wipes the kept copy, and the address is lost for good; running servers go on, and a key already returned or exported still works |
-| [`purge()`](sessions.md#deleting-what-is-kept) | wipes every kept key with the state                                                                                              |
+| About a kept key                                                                     | What holds                                                                                                                       |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| What is kept                                                                         | the secret alone: give the clients and defences again on each `listen()`                                                         |
+| Kept keys that cannot be opened, as after a new user name or with another `identity` | `keepOnionKey()` and `wipeOnionKey()` fail with `EIO`, and the file stays as it is; `purge()` deletes it                         |
+| `wipeOnionKey(label)`                                                                | wipes the kept copy, and the address is lost for good; running servers go on, and a key already returned or exported still works |
+| [`purge()`](sessions.md#deleting-what-is-kept)                                       | wipes every kept key with the state                                                                                              |
 
-| Limit                               | At most | Beyond it                       |
-| ----------------------------------- | ------- | ------------------------------- |
-| Keys a session keeps                | 64      | `EDQUOT`                        |
-| Other onion addresses it listens on | 1024    | `ERR_UNDERNEATH_INVALID_CONFIG` |
-| Keys kept with `persist: false`     | none    | `ERR_UNDERNEATH_UNSUPPORTED`    |
+| Limit                                 | At most   | Beyond it                       |
+| ------------------------------------- | --------- | ------------------------------- |
+| Keys a session keeps                  | 64        | `EDQUOT`                        |
+| Length of a label, which is not empty | 255 bytes | `ERR_INVALID_ARG_VALUE`         |
+| Other onion addresses it listens on   | 1024      | `ERR_UNDERNEATH_INVALID_CONFIG` |
+| Keys kept with `persist: false`       | none      | `ERR_UNDERNEATH_UNSUPPORTED`    |
 
 `onion.generateKey()` makes a key that nothing keeps, for an address
 that lasts as long as the process:
@@ -233,7 +235,7 @@ server.listen({ port: 80, onion: { key, clientAddresses: 'circuit' } });
 | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | an identifier of the client's circuit, in `100::/64`, the block reserved for discarding, which no code trusts as local | the client's address, or a way to reach the client                                |
 | the same for every connection on one circuit, and unrelated between circuits                                           | a client's identity: one client can open many circuits, and so get many addresses |
-| derived with a key of the run, so it cannot be linked across restarts                                                  | a hint about the client                                                           |
+| random, made when the client arrives, so nothing links it to another circuit or run                                    | a hint about the client                                                           |
 
 It lets rate limiters, logs and sessions work per circuit. A rate
 limiter that groups IPv6 addresses by prefix must compare whole

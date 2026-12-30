@@ -14,15 +14,16 @@ them step by step, with the session's gate, in one entry point.
 
 What becomes of a connection at each level:
 
-| Made with                                                                 | The library | The defaults | The lock                                 |
-| ------------------------------------------------------------------------- | ----------- | ------------ | ---------------------------------------- |
-| The package's modules, its `fetch`, its agents and `Dispatcher`           | through Tor | through Tor  | through Tor                              |
-| The global `fetch()` and `WebSocket`                                      | **direct**  | through Tor  | refused, unless the defaults are set too |
-| `http.get`, `https.request` and the like with no agent                    | **direct**  | through Tor  | refused, unless the defaults are set too |
-| A library that uses these                                                 | **direct**  | through Tor  | refused, unless the defaults are set too |
-| An agent or a dispatcher of Node's or undici's, passed by the code        | **direct**  | **direct**   | refused                                  |
-| `node:net`, `node:tls`, `node:dns`, `node:dgram`                          | **direct**  | **direct**   | refused                                  |
-| Another native addon, a child process, or a worker given flags of its own | **direct**  | **direct**   | **direct**                               |
+| Made with                                                                                          | The library | The defaults | The lock                                 |
+| -------------------------------------------------------------------------------------------------- | ----------- | ------------ | ---------------------------------------- |
+| The package's modules, its `fetch`, its agents and `Dispatcher`                                    | through Tor | through Tor  | through Tor                              |
+| The global `fetch()` and `WebSocket`                                                               | **direct**  | through Tor  | refused, unless the defaults are set too |
+| `http.get`, `https.request` and the like with no agent                                             | **direct**  | through Tor  | refused, unless the defaults are set too |
+| A library that uses these                                                                          | **direct**  | through Tor  | refused, unless the defaults are set too |
+| An agent or a dispatcher of Node's or undici's, passed by the code                                 | **direct**  | **direct**   | refused                                  |
+| `node:net`, `node:tls`, `node:http2`, `node:dns`, `node:dgram`                                     | **direct**  | **direct**   | refused                                  |
+| The global `fetch()` and the like in a worker thread that has not called `useForDefaults()` itself | **direct**  | **direct**   | refused                                  |
+| Another native addon, a child process, or a worker given flags of its own                          | **direct**  | **direct**   | **direct**                               |
 
 "Through Tor" is about the internet: what the application sends on purpose
 to this machine or its network goes directly, through the session's
@@ -84,8 +85,10 @@ covers its scope completely.
 What the switch does not cover:
 
 - code that passes an `agent` or a `dispatcher` of its own keeps it;
-- `node:net`, `node:tls`, `node:dns` and `node:dgram`, which have no
-  default to set;
+- `node:net`, `node:tls`, `node:http2`, `node:dns` and `node:dgram`, which
+  have no default to set;
+- **worker threads**: each has defaults of its own, so call
+  `useForDefaults()` in each worker too;
 - libraries that open their own sockets with `node:net` or `node:tls`,
   or bundle an HTTP client of their own;
 - other native addons, and child processes.
@@ -113,6 +116,7 @@ node --permission --allow-addons --allow-fs-read=. app.js
 | `--allow-addons`     | needed, to load the package's native addon                                          |
 | `--allow-fs-read`    | needed, for the application's files and its `node_modules`                          |
 | `--allow-fs-write`   | not needed for the session's state, which the addon writes itself                   |
+| `--allow-worker`     | needed only for worker threads, which stay locked unless given their own `execArgv` |
 | `--allow-net`        | **don't pass it**: it lifts the lock                                                |
 | `--permission-audit` | **don't pass it**, here or in `NODE_OPTIONS`: it only reports what would be refused |
 
@@ -158,7 +162,8 @@ holds for Node's own networking; it does not cover:
   own;
 - child processes, if `--allow-child-process` is given: a child runs
   with the flags it is started with;
-- workers given their own `execArgv`.
+- workers given their own `execArgv`, even an empty list, if
+  `--allow-worker` is given. Without that flag no worker starts.
 
 Within those limits the lock is stricter than anything a library can
 enforce from inside the process, because Node.js itself refuses the

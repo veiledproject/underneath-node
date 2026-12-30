@@ -3,7 +3,7 @@
 // gives it; its links into this repository, which are whole addresses on
 // GitHub, since installers copy the skill out of the package; the error codes
 // it names; and that npm packs the skill, the guide and the examples, with
-// every file the guide links to. The doctests run its code.
+// every file that they link to. The doctests run its code.
 //
 //     npm run skill
 
@@ -108,7 +108,7 @@ for (const file of [path, 'README.md', 'docs/README.md', 'examples/fetch.ts']) {
   }
 }
 for (const file of files) {
-  if (!file.startsWith('docs/')) continue;
+  if (!/^(?:docs\/|examples\/README\.md$)/.test(file)) continue;
   for (const link of links(read(file))) {
     if (/^(?:https?:|#)/.test(link)) continue;
     const target = posix.join(posix.dirname(file), link.split('#')[0] ?? '');

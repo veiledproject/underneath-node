@@ -23,15 +23,13 @@ const url = (args.find((arg) => !arg.startsWith('--')) ?? 'example.com').replace
 
 await using session = new Session({
   name: 'underneath-examples',
-  // Refuses loopback, the local network, Unix sockets and named pipes.
+  // Refuses loopback, the local network, Unix sockets and named pipes: a
+  // call to one fails with ERR_UNDERNEATH_REFUSED, with no 'exposure' event.
   strict: true,
   // Keeps nothing for the next run: the session joins the Tor network
   // afresh. The Tor client's working files last while it runs.
   persist: false,
   requireLock,
-});
-session.on('exposure', ({ exposure, to }) => {
-  console.warn(`outside Tor: ${exposure} to ${to}`);
 });
 console.log(`Node's networking locked: ${String(isNetworkLocked())}`);
 // The session checks the lock as it opens: here, before anything is sent.

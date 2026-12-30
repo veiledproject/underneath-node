@@ -329,7 +329,7 @@ export interface SessionEventMap {
       reason: OfflineReason;
     },
   ];
-  /** The session is connected to the Tor network. */
+  /** Connections can be made. Only an automatic session has connected to the Tor network by then for certain. */
   ready: [event: ReadyEvent];
   /** What the session kept from its last run could not be used, and was discarded. */
   stateDiscarded: [];

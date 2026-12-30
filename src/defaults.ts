@@ -60,8 +60,9 @@ function install(defaults: Defaults): void {
  *
  * Code that uses the defaults then goes through Tor: plain `fetch()`, and
  * `http.get` and `https.get` with no agent of their own. Code that passes
- * an agent or dispatcher of its own keeps it, and Node's `net`, `tls` and
- * `dns` are not touched. These are settings Node.js provides, not patches. Calling it again moves the defaults to another session;
+ * an agent or dispatcher of its own keeps it, and Node's `net`, `tls`,
+ * `http2` and `dns` are not touched. Each worker thread has defaults of its
+ * own: call it there too. These are settings Node.js provides, not patches. Calling it again moves the defaults to another session;
  * `restoreDefaults()` undoes it.
  *
  * @example

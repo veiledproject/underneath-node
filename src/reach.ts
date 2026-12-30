@@ -98,7 +98,7 @@ export interface AutomaticReach {
   direct?: boolean;
   /**
    * Whether the session asks the Tor Project for bridges by itself once
-   * nothing else works, or how it asks. `session.fetchBridges()` goes by its
+   * nothing else works, or how it asks. `false` also uses none it gave before. `session.fetchBridges()` goes by its
    * own options. Default: `true`.
    */
   fetchBridges?: boolean | BridgeRequest;
@@ -341,8 +341,9 @@ export function lookupSink(lookup: BridgeLookup): (question: NativeLookup) => vo
  * Tor. With the server's address in the line, nothing is looked up. The port
  * is that of the line's `url`: 443 if it has none. For a dnstt bridge, give
  * the address and port of the line's first resolver, and for a snowflake
- * bridge those of the website that leads to its broker. Any further resolver
- * and the STUN servers are written into the line as addresses instead.
+ * bridge those of the website that leads to its broker. Any further resolver,
+ * and the STUN servers, are written into the line as addresses instead. Any
+ * further website is still looked up: keep one in `fronts`.
  *
  * @example
  * ```ts

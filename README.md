@@ -38,7 +38,7 @@ the networking library for Rust.
 | Libraries that take an agent    | axios, got, node-fetch and ws                                                                                                      | [Agents](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#libraries-that-take-an-agent)           |
 | Onion services                  | servers reached through Tor with no public address and no open port, for named clients alone if you want                           | [Onion services](https://github.com/veiledproject/underneath-node/blob/main/docs/onion-services.md)                         |
 | Web frameworks                  | Express, Fastify, Koa and Hono on an onion address                                                                                 | [Frameworks](https://github.com/veiledproject/underneath-node/blob/main/docs/frameworks.md)                                 |
-| A gate                          | every step outside Tor is reported or refused                                                                                      | [The gate](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#the-gate)                            |
+| A gate                          | every step of the application's outside Tor is reported or refused                                                                 | [The gate](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#the-gate)                            |
 | Scopes                          | circuits, exit relays and rules for one user or one part of the code                                                               | [Scopes](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#scopes)                                |
 | Metrics                         | how a session's connections fare, for an application that shows it                                                                 | [Metrics](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#metrics)                              |
 | Networks that block Tor         | obfs4, webtunnel, meek, dnstt and snowflake bridges built in, with no program to install, and a session that finds a way by itself | [Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/main/docs/reaching-tor.md)                 |
@@ -47,11 +47,11 @@ the networking library for Rust.
 
 Where a connection goes:
 
-| Destination                                                 | Goes                              |
-| ----------------------------------------------------------- | --------------------------------- |
-| A name or a public address                                  | through Tor                       |
-| An onion address                                            | through Tor, to the onion service |
-| `localhost`, a private address, a Unix socket, a named pipe | directly, if the gate allows it   |
+| Destination                                                                                  | Goes                              |
+| -------------------------------------------------------------------------------------------- | --------------------------------- |
+| A name or a public address                                                                   | through Tor                       |
+| An onion address                                                                             | through Tor, to the onion service |
+| `localhost`, a private address, a name the hosts file gives one, a Unix socket, a named pipe | directly, if the gate allows it   |
 
 How a session reaches Tor, set with its option `reach`:
 
@@ -166,16 +166,19 @@ None is forced, and nothing changes in Node.js until the application asks:
 | Level                       | How                                                                                            | What goes through Tor                                                                | What still goes directly                                                                                    |
 | --------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
 | **The library**, by default | import the package's modules                                                                   | what uses them                                                                       | Node's own modules, and what uses them                                                                      |
-| **The defaults**            | call `useForDefaults()`                                                                        | also the global `fetch()` and `WebSocket`, and `http.get` and the like with no agent | `net`, `tls`, `dns`, and code with an agent of its own                                                      |
+| **The defaults**            | call `useForDefaults()`                                                                        | also the global `fetch()` and `WebSocket`, and `http.get` and the like with no agent | `net`, `tls`, `http2`, `dns`, code with an agent of its own, and worker threads that have not called it     |
 | **The lock**                | start with `node --permission --allow-addons --allow-fs-read=. app.js`, on Node.js 25 or later | the package's connections                                                            | other native addons, child processes, and workers given flags of their own; Node.js refuses the rest itself |
 
-The library, with a session that refuses every step outside Tor:
+The library, with a session that reports every step outside Tor, and one that
+refuses them all with `ERR_UNDERNEATH_REFUSED`:
 
 ```ts
 import { Session } from 'underneath';
 
-const session = new Session({ name: 'my-app', strict: true });
+const session = new Session({ name: 'my-app' });
 session.on('exposure', ({ exposure, to }) => console.warn(`outside Tor: ${exposure} to ${to}`));
+
+const strict = new Session({ name: 'my-strict-app', strict: true });
 ```
 
 The defaults, which patch nothing, and which `restoreDefaults()` puts back:

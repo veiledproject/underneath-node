@@ -18,13 +18,14 @@ chapter says exactly what each covers.
 
 ## What is left out
 
-| Left out                                                                                               | Why, and what that means                                                                                                                                                                            |
-| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| UDP beyond the local network                                                                           | Tor carries no datagrams. `underneath/dgram` reaches private addresses alone, with no broadcast and no multicast.                                                                                   |
-| Proof of work for onion services                                                                       | The package is built without it. A server cannot ask for it, and a client cannot solve it, so a connection to a service that asks for it while under attack may wait or fail until the attack ends. |
-| A blocking interface                                                                                   | Node.js does not block.                                                                                                                                                                             |
-| Socket tuning, such as binding to an interface, packet marks, VLAN priority, Multipath TCP             | A stream through Tor has no socket of its own on this machine.                                                                                                                                      |
-| The options `fd`, `onread` and `blockList`, `listen(handle)`, and `cluster`'s shared listening sockets | They need Node's own socket handle. `listen()` throws `ERR_INVALID_ARG_VALUE` rather than listen somewhere else.                                                                                    |
+| Left out                                                                                   | Why, and what that means                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| UDP beyond the local network                                                               | Tor carries no datagrams. `underneath/dgram` reaches private addresses alone, with no broadcast and no multicast.                                                                                   |
+| Proof of work for onion services                                                           | The package is built without it. A server cannot ask for it, and a client cannot solve it, so a connection to a service that asks for it while under attack may wait or fail until the attack ends. |
+| A blocking interface                                                                       | Node.js does not block.                                                                                                                                                                             |
+| Socket tuning, such as binding to an interface, packet marks, VLAN priority, Multipath TCP | A stream through Tor has no socket of its own on this machine.                                                                                                                                      |
+| The options `fd`, `onread` and `blockList`, and `listen(handle)`                           | They need Node's own socket handle, and throw `ERR_INVALID_ARG_VALUE`.                                                                                                                              |
+| `cluster`'s shared listening sockets                                                       | They need Node's own socket handle.                                                                                                                                                                 |
 
 Check a socket's `remoteAddress` against a `net.BlockList` of `node:net` in
 the application, in place of the option.
@@ -51,6 +52,11 @@ servers and clients produce them unchanged.
 
 ## On the machine
 
+- **The user is looked up once in each process.** The Tor client asks the
+  system for the user and a group. Where the machine's user database is on
+  a server of the network, such as LDAP or NIS, that lookup reaches the
+  server outside Tor, and tells it that the user started a program
+  that uses Tor.
 - **A killed process leaves files behind.** A process ended by
   `SIGKILL`, or a crash in native code, runs no cleanup. Where the
   system offers no folder in memory, as on macOS and Windows, the Tor
