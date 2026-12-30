@@ -102,7 +102,7 @@ describe('the changelog entry of a release', () => {
       'Built on Underneath 0.0.1.',
     ].join('\n');
 
-  it('passes when dated and opening with the core the package names', () => {
+  it('passes when it opens with the core the package names', () => {
     const changelog = entry(
       '## [0.2.0] - 2027-03-01',
       '',
@@ -130,26 +130,11 @@ describe('the changelog entry of a release', () => {
     assert.match(changelogProblems(twice, '0.2.0', '0.4.1').join(), /names the core twice/);
   });
 
-  it('counts a bare heading as an entry, as the notes would take it', () => {
-    const changelog = entry(
-      '## [0.2.0]',
-      '',
-      'Other notes.',
-      '',
-      '## [0.2.0] - 2027-03-01',
-      '',
-      'Built on Underneath 0.4.1.',
-    );
-    assert.match(changelogProblems(changelog, '0.2.0', '0.4.1').join(), /has 2 entries/);
-  });
-
-  it('fails without an exact core in the manifest, a date, or text', () => {
+  it('fails without an exact core in the manifest, or an entry', () => {
     const changelog = entry('## [0.2.0] - 2027-03-01', '', 'Built on Underneath 0.4.1.');
     assert.match(changelogProblems(changelog, '0.2.0', '^0.4').join(), /no exact version/);
-    const undated = entry('## [0.2.0] - Unreleased', '', 'Built on Underneath 0.4.1.');
-    assert.match(changelogProblems(undated, '0.2.0', '0.4.1').join(), /not dated/);
     const empty = entry('## [0.2.0] - 2027-03-01');
-    assert.match(changelogProblems(empty, '0.2.0', '0.4.1').join(), /is empty/);
+    assert.match(changelogProblems(empty, '0.2.0', '0.4.1').join(), /does not open with/);
     assert.match(changelogProblems(entry(), '0.2.0', '0.4.1').join(), /no entry for 0\.2\.0/);
   });
 
@@ -158,10 +143,7 @@ describe('the changelog entry of a release', () => {
       version: string;
       underneath: { core: string };
     };
-    const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8').replace(
-      `## [${manifest.version}] - Unreleased`,
-      `## [${manifest.version}] - 2026-12-31`,
-    );
+    const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
     assert.deepEqual(changelogProblems(changelog, manifest.version, manifest.underneath.core), []);
   });
 });

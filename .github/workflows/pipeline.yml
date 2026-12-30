@@ -107,6 +107,12 @@ jobs:
           echo "include=$include" >> "$GITHUB_OUTPUT"
         env:
           KIND: ${{ inputs.kind }}
+      # The same list read by the action, which decides nothing yet.
+      - uses: $/.github/actions/platforms
+        continue-on-error: true
+        with:
+          file: ci/platforms.json
+          only: ${{ inputs.kind == 'change' && 'change' || '' }}
 
   # One job for each platform: the addon built as the release builds it,
   # checked, packed into its platform package, and that package installed
@@ -214,6 +220,10 @@ jobs:
       # and, with glibc, needs glibc 2.17 at most.
       - name: The addon needs only the system's libraries
         run: node scripts/linked.ts dist/native/*.node
+      # The same by the other reader, which decides nothing yet.
+      - name: The addon's libraries, read again
+        continue-on-error: true
+        run: python3 checks/release/linked.py dist/native/*.node
       - name: The addon needs glibc 2.17 at most
         if: matrix.build == 'zig' || matrix.build == 'cross'
         run: |
@@ -270,7 +280,7 @@ jobs:
       # runs until the job ends, and its record is printed if the job fails.
       - name: Watch for stuck tests
         if: runner.os == 'macOS' && inputs.kind != 'build' && matrix.test == 'here'
-        run: ci/sample-stuck.sh "$RUNNER_TEMP/stuck.txt" > /dev/null 2>&1 &
+        run: checks/host/stuck.sh node 45 "$RUNNER_TEMP/stuck.txt" > /dev/null 2>&1 &
       - name: The tests on Node.js 26, and under the lock
         if: inputs.kind != 'build' && matrix.test == 'here'
         run: |
@@ -309,7 +319,7 @@ jobs:
       # the installed pack.
       - name: The tests with no network
         if: inputs.kind != 'build' && matrix.platform == 'linux-x64-gnu'
-        run: ci/offline.sh npm test
+        run: checks/networks/offline.sh env UNDERNEATH_TEST_OFFLINE=1 npm test
       - name: Every check that is JavaScript alone
         if: inputs.kind != 'build' && matrix.platform == 'linux-x64-gnu'
         run: npm run check:static
@@ -421,9 +431,7 @@ jobs:
       - run: npm run add-platforms
       - name: The manifest as the release publishes it
         if: inputs.kind == 'release'
-        run: node scripts/release-check.ts --final "$TAG"
-        env:
-          TAG: ${{ inputs.tag }}
+        run: node scripts/release-check.ts --final
       - name: Pack the root package
         run: |
           npm pack --ignore-scripts --pack-destination packs
@@ -454,6 +462,20 @@ jobs:
                   console.log(JSON.stringify(version));
                 "'
           done
+        env:
+          KIND: ${{ inputs.kind }}
+      # The same installs by the script, which decide nothing yet.
+      - name: Load on the oldest glibc and Node.js, and on musl, by the script
+        continue-on-error: true
+        run: |
+          load='import { loadNative, version } from "underneath"; loadNative(); console.log(JSON.stringify(version));'
+          root=$(ls packs/underneath-[0-9]*.tgz)
+          python3 checks/release/installs.py --image underneath-node-glibc --libc 2.31 --engines \
+            --load "$load" "$root" packs/veiledproject-underneath-linux-x64-gnu-*.tgz
+          if [ "$KIND" != change ]; then
+            python3 checks/release/installs.py --image underneath-node-alpine --libc musl --engines \
+              --load "$load" "$root" packs/veiledproject-underneath-linux-x64-musl-*.tgz
+          fi
         env:
           KIND: ${{ inputs.kind }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

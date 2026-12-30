@@ -28,5 +28,4 @@ read-only, and each script works on a copy.
 runner and how it is built and tested; `change` marks those a pull request
 runs on.
 
-`build.sh` builds the musl addons in the `musl` image for the release, and
-`offline.sh` runs the tests with loopback alone.
+`build.sh` builds the musl addons in the `musl` image for the release.

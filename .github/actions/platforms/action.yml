@@ -1,0 +1,41 @@
+# Reads the platforms of a run from one list, a file of JSON such as
+#
+#     [{ "platform": "linux-x64", "runner": "ubuntu-26.04", "change": true },
+#      { "platform": "linux-arm64", "runner": "ubuntu-26.04-arm" }]
+#
+# for the matrix of a later job, `include: ${{ fromJSON(…outputs.include) }}`. The
+# repository has to be checked out. A run of a branch may take only those that a
+# key marks, one for each system, and a release takes all.
+name: Platforms
+description: Read the platforms of a run from one list
+inputs:
+  file:
+    description: The list, from the repository's root.
+    default: .github/platforms.json
+  only:
+    description: Take only the platforms where this key is true.
+    default: ""
+outputs:
+  include:
+    description: The platforms, as JSON for a matrix.
+    value: ${{ steps.list.outputs.include }}
+runs:
+  using: composite
+  steps:
+    - name: Read the list
+      id: list
+      shell: bash
+      env:
+        FILE: ${{ inputs.file }}
+        ONLY: ${{ inputs.only }}
+      run: |
+        # A key that is nowhere in the list is a slip, and so is an empty matrix,
+        # which GitHub would skip without a word.
+        include=$(jq -ce --arg only "$ONLY" '
+          if any(.[]; (.platform | type) != "string" or (.runner | type) != "string")
+            then error("a platform has no name or no runner") else . end
+          | if (map(.platform) | unique | length) != length then error("a platform is there twice") else . end
+          | map(select($only == "" or .[$only] == true))
+          | if length > 0 then . else error("no platform") end' "$FILE")
+        jq -r '.[] | "\(.platform) on \(.runner)"' <<< "$include"
+        echo "include=$include" >> "$GITHUB_OUTPUT"

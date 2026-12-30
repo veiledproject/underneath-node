@@ -1,0 +1,17 @@
+{
+  "packages": [
+    "package.json",
+    "npm/darwin-arm64/package.json",
+    "npm/darwin-x64/package.json",
+    "npm/linux-arm-gnueabihf/package.json",
+    "npm/linux-arm64-gnu/package.json",
+    "npm/linux-arm64-musl/package.json",
+    "npm/linux-ppc64-gnu/package.json",
+    "npm/linux-s390x-gnu/package.json",
+    "npm/linux-x64-gnu/package.json",
+    "npm/linux-x64-musl/package.json",
+    "npm/win32-arm64-msvc/package.json",
+    "npm/win32-x64-msvc/package.json"
+  ],
+  "documents": ["README.md", "docs/getting-started.md"]
+}

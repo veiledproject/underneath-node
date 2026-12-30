@@ -1,12 +1,13 @@
-// Fails unless the tag can be released: `v` and the package's version, an
-// entry for it in CHANGELOG.md dated as released and opening with the
-// version of Underneath the addon is built on (see `changelogProblems`),
-// and every manifest as the release needs it (see `manifestProblems`). The release lists the platform
-// packages as the root's optional dependencies (scripts/add-platforms.ts),
-// then runs this again on the manifest it publishes.
+// Fails unless the package can be released, by what only this package knows:
+// every platform package is the one the loader asks for and ships what it
+// needs (see `manifestProblems`), and the changelog's entry opens with the
+// version of Underneath the addon is built on (see `changelogProblems`).
+// checks/release/ready.py has what holds for any package: the versions, the
+// dates and the dependencies. The release lists the platform packages as the
+// root's optional dependencies (scripts/add-platforms.ts) before both.
 //
-//     node scripts/release-check.ts vX.Y.Z
-//     node scripts/release-check.ts --final vX.Y.Z   # the manifest as published
+//     node scripts/release-check.ts
+//     node scripts/release-check.ts --final   # the manifest as published
 //     node scripts/release-check.ts --packs vX.Y.Z <folder>   # the packs a release publishes
 
 import { execFileSync } from 'node:child_process';
@@ -144,57 +145,33 @@ export function manifestProblems(root: string, final = false): string[] {
   return problems;
 }
 
-/** Returns what keeps `tag` from being released from `root`. */
-function tagProblems(root: string, tag: string): string[] {
-  const { version, underneath } = read(join(root, 'package.json'));
-  const problems: string[] = [];
-  if (tag !== `v${version}`) {
-    problems.push(`the tag ${tag} is not v${version}, the package's version`);
-  }
-  const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
-  return [...problems, ...changelogProblems(changelog, version, underneath?.core ?? '')];
-}
-
 /**
- * Returns what keeps the entry for `version` in `changelog` from being
- * released: there must be one entry, dated, whose first line is exactly
- * "Built on Underneath `core`.", so every release says which core it
- * ships, and no other line of it names another.
+ * Returns what keeps the entry for `version` in `changelog` from naming the
+ * core: its first line must be exactly "Built on Underneath `core`.", so
+ * every release says which core it ships, and no other line of it may name
+ * another.
  */
 export function changelogProblems(changelog: string, version: string, core: string): string[] {
-  const problems: string[] = [];
-  const heading = `## [${version}]`;
+  if (!/^\d+\.\d+\.\d+$/.test(core)) {
+    return ['package.json names no exact version of Underneath under underneath.core'];
+  }
   const lines = changelog.split('\n');
-  // A bare heading counts as an entry too, so the notes, which take the
-  // first heading of the version, are always the entry checked here.
-  const entries = lines.filter((line) => line === heading || line.startsWith(`${heading} `));
-  const date = /^## \[[^\]]+\] - (\d{4})-(\d{2})-(\d{2})$/.exec(entries[0] ?? '');
-  if (entries.length === 0) {
+  const start = lines.findIndex((line) => line.startsWith(`## [${version}]`));
+  if (start < 0) {
     return [`CHANGELOG.md has no entry for ${version}`];
   }
-  if (entries.length > 1) {
-    return [`CHANGELOG.md has ${String(entries.length)} entries for ${version}`];
-  }
-  if (date === null || !realDate(Number(date[1]), Number(date[2]), Number(date[3]))) {
-    problems.push(`the CHANGELOG.md entry for ${version} is not dated: ${entries[0] ?? ''}`);
-  }
-  // The entry's text is the release's notes (scripts/release-notes.ts).
-  const start = lines.indexOf(entries[0] ?? '');
-  const end = lines.findIndex((line, at) => at > start && /^## |^\[[^\]]+\]: /.test(line));
+  const end = lines.findIndex((line, at) => at > start && line.startsWith('## '));
   const text = lines
     .slice(start + 1, end < 0 ? undefined : end)
     .filter((line) => line.trim() !== '');
   const expected = `Built on Underneath ${core}.`;
-  if (text.length === 0) {
-    problems.push(`the CHANGELOG.md entry for ${version} is empty`);
-  } else if (!/^\d+\.\d+\.\d+$/.test(core)) {
-    problems.push(`package.json names no exact version of Underneath under underneath.core`);
-  } else if (text[0] !== expected) {
-    problems.push(`the CHANGELOG.md entry for ${version} does not open with "${expected}"`);
-  } else if (text.slice(1).some((line) => line.includes('Built on Underneath'))) {
-    problems.push(`the CHANGELOG.md entry for ${version} names the core twice`);
+  if (text[0] !== expected) {
+    return [`the CHANGELOG.md entry for ${version} does not open with "${expected}"`];
   }
-  return problems;
+  if (text.slice(1).some((line) => line.includes('Built on Underneath'))) {
+    return [`the CHANGELOG.md entry for ${version} names the core twice`];
+  }
+  return [];
 }
 
 /** A pack, by its file name, and the manifest inside it. */
@@ -261,25 +238,19 @@ function packedManifest(pack: string): Manifest {
   ) as Manifest;
 }
 
-/** Whether a year, month and day name a day of the calendar. */
-function realDate(year: number, month: number, day: number): boolean {
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-  );
-}
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = join(import.meta.dirname, '..');
   const mode = process.argv[2];
-  const final = mode === '--final';
-  const packs = mode === '--packs';
-  const tag = process.argv[final || packs ? 3 : 2] ?? '';
-  const problems = packs
-    ? [...tagProblems(root, tag), ...packsProblems(tag, packsIn(process.argv[4] ?? '.'))]
-    : [...tagProblems(root, tag), ...manifestProblems(root, final)];
+  const { version, underneath } = read(join(root, 'package.json'));
+  const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
+  const problems = [
+    ...changelogProblems(changelog, version, underneath?.core ?? ''),
+    ...(mode === '--packs'
+      ? packsProblems(process.argv[3] ?? '', packsIn(process.argv[4] ?? '.'))
+      : manifestProblems(root, mode === '--final')),
+  ];
   if (problems.length > 0) {
-    console.error(`The tag cannot be released:\n  ${problems.join('\n  ')}`);
+    console.error(`The package cannot be released:\n  ${problems.join('\n  ')}`);
     process.exitCode = 1;
   }
 }
