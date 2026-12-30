@@ -367,6 +367,8 @@ jobs:
             }
             console.log(JSON.stringify(version));
           ' "$version"
+      - uses: $/.github/actions/docker-mirror
+        if: runner.os == 'Linux'
       - name: Install and load with musl
         if: runner.os == 'Linux'
         run: | # zizmor: ignore[adhoc-packages]

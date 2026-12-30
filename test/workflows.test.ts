@@ -1,9 +1,9 @@
 // The workflows refer only to what GitHub can run: an action pinned by its
-// full commit, or a workflow of this repository that other workflows may
-// call, named in GitHub's self-repository form (`$/`), which resolves to the
-// commit that runs rather than to files in the workspace. A reference GitHub
-// cannot resolve fails only when the workflow runs, which for the release is
-// when a version is tagged. The versions of the tools the workflows and
+// full commit, an action of this repository, or a workflow of it that other
+// workflows may call. The last two are named in GitHub's self-repository form
+// (`$/`), which resolves to the commit that runs rather than to files in the
+// workspace. A reference GitHub cannot resolve fails only when the workflow
+// runs, which for the release is when a version is tagged. The versions of the tools the workflows and
 // images name agree with the one place each is set, since Dependabot
 // updates some of those places and not the others.
 
@@ -43,9 +43,15 @@ function problems(name: string, text: string): string[] {
         ? []
         : [`${where} is not an action pinned by its full commit`];
     }
+    const action = /^\$\/(\.github\/actions\/[\w-]+)$/.exec(target)?.[1];
+    if (action !== undefined) {
+      return existsSync(join(folder, '..', '..', action, 'action.yml'))
+        ? []
+        : [`${where} names no action`];
+    }
     const local = /^\$\/\.github\/workflows\/([\w.-]+\.ya?ml)$/.exec(target)?.[1];
     if (local === undefined) {
-      return [`${where} is not a workflow of this repository`];
+      return [`${where} is not an action or a workflow of this repository`];
     }
     const called = join(folder, local);
     if (!existsSync(called)) {
@@ -56,7 +62,7 @@ function problems(name: string, text: string): string[] {
 }
 
 describe('the workflows', () => {
-  it('use actions pinned by commit, and workflows of this repository that may be called', () => {
+  it('use actions pinned by commit, and actions and callable workflows of this repository', () => {
     assert.ok(workflows.includes('release.yml'));
     for (const name of workflows) {
       assert.deepEqual(problems(name, readFileSync(join(folder, name), 'utf8')), []);
@@ -66,6 +72,7 @@ describe('the workflows', () => {
   it('would fail on a reference GitHub cannot resolve', () => {
     assert.equal(problems('x.yml', '    uses: ./.github/workflows/pipeline.yml\n').length, 1);
     assert.equal(problems('x.yml', '    uses: $/.github/workflows/none.yml\n').length, 1);
+    assert.equal(problems('x.yml', '      - uses: $/.github/actions/none\n').length, 1);
     assert.equal(problems('x.yml', '      - uses: actions/checkout@v7\n').length, 1);
     assert.deepEqual(problems('x.yml', '    uses: $/.github/workflows/pipeline.yml\n'), []);
     assert.ok(!callable('on:\n  push:\n\njobs:\n  workflow_call:\n'));
