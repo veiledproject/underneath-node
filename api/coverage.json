@@ -2064,7 +2064,7 @@
       "digest": "d6928250f367778f"
     },
     "net::windows::named_pipe::Account": {
-      "offered": "the SIDs of listen({ path, admit }) and socket.clientAccount",
+      "offered": "the accounts of listen({ path, admit }), and socket.clientAccount",
       "digest": "790fe8b505b30af4"
     },
     "net::windows::named_pipe::Account::of_this_process": {
@@ -2072,7 +2072,7 @@
       "digest": "29c211eaf51ed559"
     },
     "net::windows::named_pipe::Account::parse": {
-      "offered": "listen({ path, admit }), whose SIDs the addon parses",
+      "offered": "listen({ path, admit }), whose accounts the addon parses",
       "digest": "8c38d83b3c45be4a"
     },
     "net::windows::named_pipe::Account::sid": {

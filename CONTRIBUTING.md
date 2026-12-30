@@ -15,7 +15,8 @@ line, or 24 or later. Development needs Node.js 26: `npm run check` runs
 the examples and the guide's code as they are, `await using` among them,
 and the development tools need a recent Node.js.
 
-You need Node.js 26, npm, the Rust toolchain that
+You need Node.js 26, npm, Python 3.11 or later, which some of the checks
+are written in, the Rust toolchain that
 `rust-toolchain.toml` names, which `rustup` installs by itself, and a C
 compiler and linker for the platform, for the C code the addon's
 dependencies build, SQLite and liblzma among them: Xcode's command line
@@ -48,21 +49,21 @@ built for that platform, and the others once, as `npm run check:static`. A
 pull request is built and tested on one platform for each of Linux, macOS
 and Windows, and `main` on every platform. The steps of `npm run check`:
 
-| Step                          | What it does                                                                      |
-| ----------------------------- | --------------------------------------------------------------------------------- |
-| `format:check`                | Prettier                                                                          |
-| `build`                       | the package's JavaScript and declarations                                         |
-| `lint`                        | ESLint with typescript-eslint's strict, type-aware rules, and the package's own   |
-| `typecheck`, `typecheck:next` | TypeScript 6, the project's compiler, and TypeScript 7 as a second check          |
-| `typecheck:types`             | the type tests, the examples and the proof's programs, against the build          |
-| `api:check`                   | `api/report.md` against the interface the build gives; `npm run api` rewrites it  |
-| `coverage`                    | `api/coverage.json` against the interface the core publishes, if it publishes one |
-| `test`                        | the tests, with coverage                                                          |
-| `doctest`                     | every example typechecked, and run in memory unless it is marked `no-run`         |
-| `skill`                       | the skill's form and links, and that npm packs it, the guide and the examples     |
-| `docs`                        | the API reference, which fails on an export without a doc comment                 |
-| `package:check`               | publint and "Are the types wrong", on the package as npm receives it              |
-| `unused`                      | Knip: unused files, exports and dependencies                                      |
+| Step                          | What it does                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| `format:check`                | Prettier                                                                                          |
+| `build`                       | the package's JavaScript and declarations                                                         |
+| `lint`                        | ESLint with typescript-eslint's strict, type-aware rules, and the package's own                   |
+| `typecheck`, `typecheck:next` | TypeScript 6, the project's compiler, and TypeScript 7 as a second check                          |
+| `typecheck:types`             | the type tests, the examples and the proof's programs, against the build                          |
+| `api:check`                   | `api/report.md` against the interface the build gives; `npm run api` rewrites it                  |
+| `coverage`                    | `api/coverage.json` against the interface the core publishes, and its names against the package's |
+| `test`                        | the tests, with coverage                                                                          |
+| `doctest`                     | every example typechecked, and run in memory unless it is marked `no-run`                         |
+| `skill`                       | the skill's form and links, and that npm packs it, the guide and the examples                     |
+| `docs`                        | the API reference, which fails on an export without a doc comment                                 |
+| `package:check`               | publint and "Are the types wrong", on the package as npm receives it                              |
+| `unused`                      | Knip: unused files, exports and dependencies                                                      |
 
 A change to the interface changes `api/report.md`: run `npm run api` and
 commit the report with the change, which review then sees.
@@ -89,9 +90,11 @@ need, and the `digest` of the item when that decision was last reviewed.
 
 `npm run coverage` checks the file against the `interface.json` of
 exactly the core version the addon is built on, which Cargo downloads.
-`node scripts/coverage.ts <interface.json>`
-checks against another file, such as one from the core's development. It
-lists the planned entries, and fails when the core:
+`python3 checks/source/interface.py binding api/coverage.json <interface.json>`
+checks against another file, such as one from the core's development, and
+`python3 checks/source/interface.py changes <old> <new>` lists what differs
+between two. The check lists the planned entries, and fails when an entry
+says that the package offers a name that it does not have, or when the core:
 
 - adds a group, or an item to an offered or planned group: the group or
   item has no entry;
@@ -107,9 +110,9 @@ After taking a core release whose check fails:
 2. Decide each item. Adapt the package where the change reaches it, or
    write why not. Give a new item its entry; delete the entry of an item
    that is gone, and any part of the package that served only it.
-3. Write the item's new digest with
-   `node scripts/coverage.ts <interface.json> --accept <path>...`, which
-   takes the digest from the core's file. It writes only entries that
+3. Write the item's new digest with `python3 checks/source/interface.py
+binding api/coverage.json crate:underneath:native/Cargo.toml --accept
+<path>...`, which takes the digest from the core's file. It writes only entries that
    already hold a decision, and refuses the rest. Name each item you
    reviewed: no command accepts every item at once, since each digest
    stands for a review.

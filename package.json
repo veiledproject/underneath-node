@@ -126,7 +126,7 @@
     "skill": "node scripts/skill.ts",
     "api": "node scripts/api-report.ts",
     "api:check": "node scripts/api-report.ts --check",
-    "coverage": "node scripts/coverage.ts",
+    "coverage": "python3 checks/source/interface.py binding api/coverage.json crate:underneath:native/Cargo.toml --names api/report.md native/src/error.rs native/src/onion.rs",
     "link:native": "node scripts/link-native.ts",
     "release-check": "node scripts/release-check.ts",
     "add-platforms": "node scripts/add-platforms.ts",
