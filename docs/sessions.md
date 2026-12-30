@@ -37,23 +37,23 @@ Every option has a default. An option of the wrong type or value throws
 What only the Tor client can check, such as the syntax of a bridge line
 or a name in `hosts`, fails on first use.
 
-| Option         | What it does                                                                                                                                                                                    | Default                 |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `name`         | The application's name, which keeps its state apart from other applications'.                                                                                                                   | `'default'`             |
-| `persist`      | What is kept between runs: `true`, `'freshGuards'` or `false`. See [State](#state-between-runs).                                                                                                | `true`                  |
-| `strict`       | Refuses every exposure. See [The gate](#the-gate).                                                                                                                                              | `false`                 |
-| `refuse`       | The exposures to refuse.                                                                                                                                                                        | none                    |
-| `requireLock`  | Refuses to start unless Node's permission model locks Node's own networking.                                                                                                                    | `false`                 |
-| `hostsFile`    | The hosts file to read in place of the system's, or `false` to read none.                                                                                                                       | the system's            |
-| `reach`        | How the session may reach the Tor network: `'direct'`, `'automatic'` or an object. See [Reaching the Tor network](reaching-tor.md).                                                             | `'direct'`              |
-| `bridges`      | Bridge lines, as Tor gives them out: short for `reach: { mode: 'bridges', bridges }`.                                                                                                           | none                    |
-| `bridgeLookup` | Who looks up the server of a webtunnel or meek bridge, outside Tor: `true` for the system, `false` for nobody, or a function. See [the lookup](reaching-tor.md#the-lookup-of-a-bridges-server). | `true`                  |
-| `transports`   | The programs of transports that are not built in: `{ path, protocols, args }`.                                                                                                                  | none                    |
-| `stateDir`     | The folder the state and its onion keys are kept in, a full path.                                                                                                                               | the user's cache folder |
-| `workDir`      | The folder, a full path that exists, that the session's working folder is made in.                                                                                                              | chosen by the session   |
-| `identity`     | The identity the state and its onion keys are sealed for, 16 bytes to 1 KiB.                                                                                                                    | detected                |
-| `clientKeys`   | Keys for onion services that require client authorization. One a service: two different keys for one service throw `ERR_INVALID_ARG_VALUE`. See [Onion services](onion-services.md).            | none                    |
-| `hosts`        | Addresses for names, as a hosts file gives them. See [Names given in code](#names-given-in-code).                                                                                               | none                    |
+| Option         | What it does                                                                                                                                                                             | Default                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `name`         | The application's name, which keeps its state apart from other applications'.                                                                                                            | `'default'`             |
+| `persist`      | What is kept between runs: `true`, `'freshGuards'` or `false`. See [State](#state-between-runs).                                                                                         | `true`                  |
+| `strict`       | Refuses every exposure. See [The gate](#the-gate).                                                                                                                                       | `false`                 |
+| `refuse`       | The exposures to refuse.                                                                                                                                                                 | none                    |
+| `requireLock`  | Refuses to start unless Node's permission model locks Node's own networking.                                                                                                             | `false`                 |
+| `hostsFile`    | The hosts file to read in place of the system's, or `false` to read none.                                                                                                                | the system's            |
+| `reach`        | How the session may reach the Tor network: `'direct'`, `'automatic'` or an object. See [Reaching the Tor network](reaching-tor.md).                                                      | `'direct'`              |
+| `bridges`      | Bridge lines, as Tor gives them out: short for `reach: { mode: 'bridges', bridges }`.                                                                                                    | none                    |
+| `bridgeLookup` | Who looks up the servers a bridge's line names, outside Tor: `true` for the system, `false` for nobody, or a function. See [the lookup](reaching-tor.md#the-lookup-of-a-bridges-server). | `true`                  |
+| `transports`   | The programs of transports that are not built in: `{ path, protocols, args }`.                                                                                                           | none                    |
+| `stateDir`     | The folder the state and its onion keys are kept in, a full path.                                                                                                                        | the user's cache folder |
+| `workDir`      | The folder, a full path that exists, that the session's working folder is made in.                                                                                                       | chosen by the session   |
+| `identity`     | The identity the state and its onion keys are sealed for, 16 bytes to 1 KiB.                                                                                                             | detected                |
+| `clientKeys`   | Keys for onion services that require client authorization. One a service: two different keys for one service throw `ERR_INVALID_ARG_VALUE`. See [Onion services](onion-services.md).     | none                    |
+| `hosts`        | Addresses for names, as a hosts file gives them. See [Names given in code](#names-given-in-code).                                                                                        | none                    |
 
 ### The name
 
@@ -485,7 +485,8 @@ connections fail. None does anything before the session has connected.
 laptop back on a cable while its Wi-Fi stays up: the Tor client would
 otherwise stay on the old one. It also ends the connections that agents
 and dispatchers keep alive, and servers on onion addresses are reached
-again once the client has set them up anew. The session never does this by
+again once the client has set them up anew. A connection by a snowflake bridge,
+or by a dnstt bridge with `udp`, stays as it is. The session never does this by
 itself, so call it when the application can bear the cut:
 
 ```ts
@@ -613,6 +614,7 @@ way by itself:
 | Find out whether a bridge works       | `session.checkBridge(line)` |
 | Ask the Tor Project for bridges       | `session.fetchBridges()`    |
 
-obfs4, webtunnel and meek are built in, with no program to install.
+obfs4, webtunnel, meek, dnstt and snowflake are built in, with no program to
+install.
 [Reaching the Tor network](reaching-tor.md) has every choice, transport,
 event and limit.

@@ -29,6 +29,10 @@ const MEEK = `meek_lite 192.0.2.3:80 ${PRINT} url=https://meek.example.com/ fron
 const OBFS4 =
   `obfs4 192.0.2.7:443 ${PRINT} iat-mode=0 ` +
   'cert=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNA';
+const DNSTT =
+  `dnstt 192.0.2.4:80 ${PRINT} doh=https://dns.example.com/dns-query ` +
+  `pubkey=${'0a'.repeat(32)} domain=t.example.com`;
+const SNOWFLAKE = `snowflake 192.0.2.3:80 ${PRINT} url=https://broker.example.com/ front=www.example.com`;
 const PLAIN = `192.0.2.8:9001 ${PRINT}`;
 const automatic = { mode: 'automatic' } as const;
 
@@ -52,7 +56,7 @@ describe('reach', () => {
     const forms: Reach[] = [
       'direct',
       'automatic',
-      { mode: 'bridges', bridges: [OBFS4, WEBTUNNEL, MEEK, PLAIN] },
+      { mode: 'bridges', bridges: [OBFS4, WEBTUNNEL, MEEK, DNSTT, SNOWFLAKE, PLAIN] },
       automatic,
       { ...automatic, prefer: [OBFS4] },
       { ...automatic, relays: false },
@@ -287,7 +291,7 @@ describe('bridgeLookup', () => {
 
   it('is asked for the names of bridges’ servers, and its private answers lead nowhere', async () => {
     const asked: string[] = [];
-    for (const line of [WEBTUNNEL, MEEK]) {
+    for (const line of [WEBTUNNEL, MEEK, DNSTT, SNOWFLAKE]) {
       const error = await tried((name, { signal }) => {
         assert.ok(signal instanceof AbortSignal && !signal.aborted);
         asked.push(name);
@@ -296,7 +300,10 @@ describe('bridgeLookup', () => {
       assert.equal(error.code, 'ERR_UNDERNEATH_BRIDGE_FAILED');
       assert.equal(error.stage, 'connection');
     }
-    assert.deepEqual(asked, ['bridge.example.com', 'front.example.com']);
+    assert.deepEqual(
+      [...new Set(asked)],
+      ['bridge.example.com', 'front.example.com', 'dns.example.com', 'www.example.com'],
+    );
   });
 
   it('fails that lookup alone when it fails, with its message in the error', async () => {
@@ -469,7 +476,7 @@ describe('checkBridge', () => {
 
   it('follows the gate, and refuses a transport it does not have', async () => {
     await using session = testSession({ strict: true });
-    for (const line of [`127.0.0.1:9 ${PRINT}`, `snowflake 192.0.2.3:80 ${PRINT}`]) {
+    for (const line of [`127.0.0.1:9 ${PRINT}`, `conjure 192.0.2.3:80 ${PRINT}`]) {
       const error = await failureOf(session.checkBridge(line));
       assert.equal(error.code, 'ERR_UNDERNEATH_INVALID_CONFIG');
     }

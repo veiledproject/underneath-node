@@ -7,6 +7,31 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
+## [0.2.10] - Unreleased
+
+Built on Underneath 0.2.10.
+
+### Added
+
+- dnstt bridges are built in, for a network that lets nothing but DNS out. They
+  carry Tor in questions to a DNS resolver, asked over HTTPS, TLS or UDP, and
+  their lines begin with `dnstt`.
+- snowflake bridges are built in. They carry Tor through the machines of
+  volunteers, so there is no address to block, and take the lines that Tor gives
+  out. A program given for `snowflake` in `transports` is still used in its
+  place.
+- Both work with `strict`, on every platform and with no program to install, and
+  an automatic session uses them where the Tor Project gives them. The guide
+  describes their lines, and what each shows to the network.
+
+### Changed
+
+- meek bridges download and upload several times as fast, and answers come back
+  sooner.
+- webtunnel and meek bridges use less processor time.
+- Uploads through an obfs4 bridge with `iat-mode` 1 or 2 are about a quarter
+  faster.
+
 ## [0.2.9] - 2026-12-29
 
 Built on Underneath 0.2.9.

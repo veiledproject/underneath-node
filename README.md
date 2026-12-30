@@ -30,20 +30,20 @@ the networking library for Rust.
 
 ## What it does
 
-| Feature                         | What you get                                                                                                     | Guide                                                                                                                       |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Connections in Node's own shape | `net`, `tls`, `http`, `https`, `http2`, mostly by changing an import                                             | [Moving code over](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md)                              |
-| `fetch`                         | Node's own `fetch`, through Tor, and a `Dispatcher` that takes undici's options                                  | [`fetch`](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#fetch-and-dispatcher)                  |
-| Lookups that stay private       | names are looked up by the exit relay, never on this machine                                                     | [`dns`](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#underneathdns-and-underneathdnspromises) |
-| Libraries that take an agent    | axios, got, node-fetch and ws                                                                                    | [Agents](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#libraries-that-take-an-agent)           |
-| Onion services                  | servers reached through Tor with no public address and no open port, for named clients alone if you want         | [Onion services](https://github.com/veiledproject/underneath-node/blob/main/docs/onion-services.md)                         |
-| Web frameworks                  | Express, Fastify, Koa and Hono on an onion address                                                               | [Frameworks](https://github.com/veiledproject/underneath-node/blob/main/docs/frameworks.md)                                 |
-| A gate                          | every step outside Tor is reported or refused                                                                    | [The gate](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#the-gate)                            |
-| Scopes                          | circuits, exit relays and rules for one user or one part of the code                                             | [Scopes](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#scopes)                                |
-| Metrics                         | how a session's connections fare, for an application that shows it                                               | [Metrics](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#metrics)                              |
-| Networks that block Tor         | obfs4, webtunnel and meek bridges built in, with no program to install, and a session that finds a way by itself | [Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/main/docs/reaching-tor.md)                 |
-| UDP on the local network        | `dgram`, through the gate                                                                                        | [`dgram`](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#underneathdgram)                       |
-| Tests with no network           | a session in memory, with faults on demand                                                                       | [Testing](https://github.com/veiledproject/underneath-node/blob/main/docs/testing.md)                                       |
+| Feature                         | What you get                                                                                                                       | Guide                                                                                                                       |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Connections in Node's own shape | `net`, `tls`, `http`, `https`, `http2`, mostly by changing an import                                                               | [Moving code over](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md)                              |
+| `fetch`                         | Node's own `fetch`, through Tor, and a `Dispatcher` that takes undici's options                                                    | [`fetch`](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#fetch-and-dispatcher)                  |
+| Lookups that stay private       | names are looked up by the exit relay, never on this machine                                                                       | [`dns`](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#underneathdns-and-underneathdnspromises) |
+| Libraries that take an agent    | axios, got, node-fetch and ws                                                                                                      | [Agents](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#libraries-that-take-an-agent)           |
+| Onion services                  | servers reached through Tor with no public address and no open port, for named clients alone if you want                           | [Onion services](https://github.com/veiledproject/underneath-node/blob/main/docs/onion-services.md)                         |
+| Web frameworks                  | Express, Fastify, Koa and Hono on an onion address                                                                                 | [Frameworks](https://github.com/veiledproject/underneath-node/blob/main/docs/frameworks.md)                                 |
+| A gate                          | every step outside Tor is reported or refused                                                                                      | [The gate](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#the-gate)                            |
+| Scopes                          | circuits, exit relays and rules for one user or one part of the code                                                               | [Scopes](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#scopes)                                |
+| Metrics                         | how a session's connections fare, for an application that shows it                                                                 | [Metrics](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#metrics)                              |
+| Networks that block Tor         | obfs4, webtunnel, meek, dnstt and snowflake bridges built in, with no program to install, and a session that finds a way by itself | [Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/main/docs/reaching-tor.md)                 |
+| UDP on the local network        | `dgram`, through the gate                                                                                                          | [`dgram`](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#underneathdgram)                       |
+| Tests with no network           | a session in memory, with faults on demand                                                                                         | [Testing](https://github.com/veiledproject/underneath-node/blob/main/docs/testing.md)                                       |
 
 Where a connection goes:
 
@@ -63,13 +63,15 @@ How a session reaches Tor, set with its option `reach`:
 
 The bridges it supports:
 
-| Transport                  | Built in                            | Looks to the network like  |
-| -------------------------- | ----------------------------------- | -------------------------- |
-| obfs4                      | yes                                 | random bytes               |
-| webtunnel                  | yes                                 | a visit to a website       |
-| meek                       | yes                                 | a visit to a large website |
-| none, a plain bridge       | yes                                 | Tor                        |
-| snowflake, conjure, others | no: the application gives a program | depends on the transport   |
+| Transport            | Built in                            | Looks to the network like  |
+| -------------------- | ----------------------------------- | -------------------------- |
+| obfs4                | yes                                 | random bytes               |
+| webtunnel            | yes                                 | a visit to a website       |
+| meek                 | yes                                 | a visit to a large website |
+| dnstt                | yes                                 | names being looked up      |
+| snowflake            | yes                                 | a call between browsers    |
+| none, a plain bridge | yes                                 | Tor                        |
+| conjure, others      | no: the application gives a program | depends on the transport   |
 
 [Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/main/docs/reaching-tor.md)
 has the options, events and limits, and what each way shows to the network.

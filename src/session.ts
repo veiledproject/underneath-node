@@ -65,13 +65,13 @@ const EXPOSURES: readonly Exposure[] = [
 
 /**
  * A pluggable transport's program, which the Tor client starts to reach
- * bridges. obfs4, webtunnel and meek are built in and need none; a program
- * given for one of them is used in its place.
+ * bridges. obfs4, webtunnel, meek, dnstt and snowflake are built in and need
+ * none; a program given for one of them is used in its place.
  */
 export interface Transport {
   /** The program's full path. */
   path: string;
-  /** The transport names it provides, such as `snowflake`. */
+  /** The transport names it provides, such as `conjure`. */
   protocols: readonly string[];
   /** The arguments the program is started with, after its path. Default: none. */
   args?: readonly string[];
@@ -121,8 +121,8 @@ export interface SessionOptions {
   bridges?: readonly string[];
   /**
    * Who looks up the names that reaching Tor takes, which is done outside
-   * Tor: those of a webtunnel or meek bridge's server, and of the service
-   * that gives bridges. `true` asks the system's resolver, whose last answers
+   * Tor: those of the servers a bridge's line names, and of the service that
+   * gives bridges. `true` asks the system's resolver, whose last answers
    * the session remembers in memory for when a lookup fails; a function is
    * asked in its place, and `false` has nobody asked: a bridge that needs a
    * lookup is then refused, on first use. No name the application connects to

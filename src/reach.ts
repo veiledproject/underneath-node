@@ -116,8 +116,8 @@ export type Reach = 'direct' | 'automatic' | BridgesReach | AutomaticReach;
 
 /**
  * A lookup of the application's own for the names that reaching Tor takes:
- * the server of a webtunnel or meek bridge, and the service that gives
- * bridges. No name the application connects to or looks up comes here.
+ * the servers a bridge's line names, and the service that gives bridges. No
+ * name the application connects to or looks up comes here.
  *
  * It is given the name, and returns its IP addresses in the order to try
  * them. It has eight seconds: then, or once the answer is not needed,
@@ -339,7 +339,10 @@ export function lookupSink(lookup: BridgeLookup): (question: NativeLookup) => vo
  * The line of a webtunnel or meek bridge often holds the name of a server
  * and a placeholder for its address, so the name has to be looked up outside
  * Tor. With the server's address in the line, nothing is looked up. The port
- * is that of the line's `url`: 443 if it has none.
+ * is that of the line's `url`: 443 if it has none. For a dnstt bridge, give
+ * the address and port of the line's first resolver, and for a snowflake
+ * bridge those of the website that leads to its broker. Any further resolver
+ * and the STUN servers are written into the line as addresses instead.
  *
  * @example
  * ```ts

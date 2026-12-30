@@ -78,8 +78,8 @@ console.log(await response.json());
   the process exits. `await session.close()` closes it earlier.
 - Where the user's network may block Tor, pass `reach: 'automatic'`, which
   finds a way by itself, or `bridges` with the lines the user gives. obfs4,
-  webtunnel and meek are built in. For users at risk, ask before the first
-  start: a try of the public relays can be seen.
+  webtunnel, meek, dnstt and snowflake are built in. For users at risk, ask
+  before the first start: a try of the public relays can be seen.
 - If the program needs nothing on this machine or its local network, pass
   `strict: true` to `Session`, which refuses every direct connection made
   through the package. By default those are allowed and reported by the
