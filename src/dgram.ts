@@ -32,6 +32,7 @@ import {
   type ErrorContext,
   fromNative,
   invalidArgType,
+  invalidArgValue,
   type UnderneathError,
 } from './errors.ts';
 import { isIP } from './ip.ts';
@@ -141,7 +142,10 @@ type ConnectState = 'disconnected' | 'connecting' | 'connected';
 
 /** One attempt to bind a socket. */
 interface Bind {
-  /** The socket once bound, or `undefined` if binding failed or the socket was closed. */
+  /**
+   * The socket once bound, or `undefined` if binding failed or the socket
+   * was closed. Never rejects, or nothing queued after it would run.
+   */
   ready: Promise<NativeUdpSocket | undefined>;
   /** Why it failed, for what waited on it. */
   failure: Error | undefined;
@@ -238,7 +242,8 @@ export class Socket extends EventEmitter {
    * it. Most code calls `dgram.createSocket()` instead.
    *
    * @throws `ERR_SOCKET_BAD_TYPE` for a type other than `'udp4'` and
-   *   `'udp6'`, and `ERR_INVALID_ARG_TYPE` for an option of the wrong type.
+   *   `'udp6'`, `ERR_INVALID_ARG_TYPE` for an option of the wrong type, and
+   *   `ERR_INVALID_ARG_VALUE` for `sendBlockList` and `receiveBlockList`.
    */
   constructor(
     type: SocketType | SocketOptions,
@@ -261,6 +266,16 @@ export class Socket extends EventEmitter {
     this.#session = options.session ?? defaultSession;
     if (options.lookup !== undefined && typeof options.lookup !== 'function') {
       throw invalidArgType('options.lookup', 'of type function', options.lookup);
+    }
+    for (const name of ['sendBlockList', 'receiveBlockList'] as const) {
+      const given = (options as Partial<Record<typeof name, unknown>>)[name];
+      if (given !== undefined && given !== null) {
+        throw invalidArgValue(
+          `options.${name}`,
+          given,
+          'is not supported: check the addresses in the application',
+        );
+      }
     }
     this.#lookup = options.lookup;
     this.#recvBufferSize = sizeOf(options.recvBufferSize);
@@ -548,7 +563,9 @@ export class Socket extends EventEmitter {
         } catch (failure) {
           sent();
           if (this.#bindState !== 'closed') {
-            fail(fromNative(failure, context));
+            apart(() => {
+              fail(fromNative(failure, context));
+            });
           } else if (done !== undefined) {
             // A closed socket emits no more errors; the callback still
             // learns what became of its datagram.
@@ -648,7 +665,9 @@ export class Socket extends EventEmitter {
           this.#peer = await native.connect(resolved, number);
         } catch (failure) {
           if (this.#bindState !== 'closed') {
-            fail(fromNative(failure, context));
+            apart(() => {
+              fail(fromNative(failure, context));
+            });
           }
           return;
         }
@@ -659,10 +678,15 @@ export class Socket extends EventEmitter {
         process.nextTick(() => this.emit('connect'));
       },
       (failure) => {
+        if (initiated && failure !== undefined) {
+          // `fail` has told the application, whose callback may have
+          // connected the socket again: that connection is not this one's.
+          return;
+        }
         this.#connectState = 'disconnected';
         if (done !== undefined) {
           this.removeListener('connect', done);
-          if (failure !== undefined && !initiated) {
+          if (failure !== undefined) {
             done(failure);
           }
         }
@@ -1126,7 +1150,9 @@ export class Socket extends EventEmitter {
           this.#bind = undefined;
           const error = fromNative(failure, context);
           bind.failure = error;
-          fail(error);
+          apart(() => {
+            fail(error);
+          });
         }
         return undefined;
       }
@@ -1142,7 +1168,7 @@ export class Socket extends EventEmitter {
         native.unref();
       }
       this.#bindState = 'bound';
-      this.emit('listening');
+      apart(() => this.emit('listening'));
       return native;
     })();
   }
@@ -1183,7 +1209,7 @@ export class Socket extends EventEmitter {
       // A send asked for before close() still goes out on a socket that was
       // bound; close() closes it once the send is done.
       if (native === undefined || (this.#bindState === 'closed' && !drained)) {
-        dropped?.(bind?.failure);
+        apart(() => dropped?.(bind?.failure));
         return;
       }
       await work(native);
@@ -1194,6 +1220,20 @@ export class Socket extends EventEmitter {
     if (this.#bindState !== 'closed') {
       this.close();
     }
+  }
+}
+
+/**
+ * Runs the application's code, a callback or a listener, and lets what it
+ * throws be uncaught, as Node.js does, rather than stop the socket's queue.
+ */
+function apart(run: () => unknown): void {
+  try {
+    run();
+  } catch (error) {
+    process.nextTick(() => {
+      throw error;
+    });
   }
 }
 

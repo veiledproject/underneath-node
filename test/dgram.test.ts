@@ -4,9 +4,10 @@
 // well. Ports differ from run to run, so they are compared as `PORT`.
 
 import assert from 'node:assert/strict';
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import nodeDgram from 'node:dgram';
 import { getEventListeners, once } from 'node:events';
+import { BlockList } from 'node:net';
 import { describe, it } from 'node:test';
 import { getSystemErrorMap } from 'node:util';
 
@@ -568,6 +569,82 @@ describe('underneath/dgram', () => {
       if (then === 'send') {
         socket.close();
       }
+    }
+  });
+
+  it('connects again from the callback of a connect that failed', async () => {
+    const socket = createSocket({ type: 'udp4', session: new TestSession() });
+    const codes: string[] = [];
+    await new Promise<void>((resolve) => {
+      const done = (error?: NodeJS.ErrnoException): void => {
+        codes.push(error?.code ?? 'connected');
+        if (error === undefined) {
+          resolve();
+          return;
+        }
+        socket.connect(9, '127.0.0.1', done);
+        setImmediate(() => {
+          assert.throws(() => {
+            socket.connect(9, '127.0.0.1');
+          }, /ERR_SOCKET_DGRAM_IS_CONNECTED|Already connected/);
+        });
+      };
+      socket.connect(53, '192.0.2.1', done);
+    });
+    assert.deepEqual(codes, ['ERR_UNDERNEATH_UNSUPPORTED', 'connected']);
+    socket.close();
+  });
+
+  it(
+    'goes on after an exception in the application’s callback or listener',
+    { skip: locked },
+    () => {
+      // In a process of its own, which outlives its uncaught exceptions.
+      const program = `
+      import { createSocket } from ${JSON.stringify(new URL('../src/dgram.ts', import.meta.url).href)};
+      import { TestSession } from ${JSON.stringify(new URL('../src/testing.ts', import.meta.url).href)};
+      process.on('uncaughtException', (error) => console.log('uncaught', error.message));
+      const session = new TestSession();
+      const fail = (name) => () => { throw new Error(name); };
+      const bound = createSocket({ type: 'udp4', session });
+      bound.bind(0, '127.0.0.1', fail('listening'));
+      bound.send('a', 9, '127.0.0.1', (error) => {
+        console.log('sent', error);
+        bound.close(() => console.log('closed'));
+      });
+      const unbound = createSocket({ type: 'udp4', session });
+      unbound.send('a', 53, '192.0.2.1', fail('send'));
+      setTimeout(() => {
+        unbound.send('b', 9, '127.0.0.1', (error) => {
+          console.log('sent after', error);
+          unbound.close(() => console.log('closed after'));
+        });
+      }, 100);
+    `;
+      const run = spawnSync(process.execPath, ['--input-type=module', '--eval', program], {
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+      assert.deepEqual(
+        run.stdout.trim().split('\n').sort(),
+        [
+          'closed',
+          'closed after',
+          'sent after null',
+          'sent null',
+          'uncaught listening',
+          'uncaught send',
+        ],
+        run.stderr,
+      );
+    },
+  );
+
+  it('refuses block lists, rather than drop them without a word', () => {
+    for (const name of ['sendBlockList', 'receiveBlockList']) {
+      assert.throws(() => createSocket({ type: 'udp4', [name]: new BlockList() } as never), {
+        code: 'ERR_INVALID_ARG_VALUE',
+      });
     }
   });
 
