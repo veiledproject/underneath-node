@@ -14,8 +14,13 @@
 import * as nodeHttp from 'node:http';
 import type { Duplex } from 'node:stream';
 
-import { connect } from './net.ts';
-import { handedBackTwice, refuseProxy, withAgent, withoutSession } from './options.ts';
+import {
+  connectForAgent,
+  handedBackTwice,
+  refuseProxy,
+  withAgent,
+  withoutSession,
+} from './options.ts';
 import { type Served, serve } from './serve.ts';
 
 export type { Served, ServedListen, ServedListenOptions } from './serve.ts';
@@ -84,7 +89,7 @@ export class Agent extends nodeHttp.Agent {
     // Node's agent gives a Unix socket's or a pipe's path as `socketPath`;
     // `path` is the request's.
     const { socketPath } = options;
-    const socket = connect({
+    const socket = connectForAgent(options, {
       ...(socketPath === undefined
         ? { host: options.hostname ?? options.host ?? 'localhost', port: options.port ?? 80 }
         : { path: socketPath }),

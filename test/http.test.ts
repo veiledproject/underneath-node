@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { ClientHttp2Session } from 'node:http2';
 import nodeHttp from 'node:http';
+import nodeHttps from 'node:https';
 import { type AddressInfo, BlockList } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -531,6 +532,25 @@ describe('options that only a socket of Node’s own can honour', () => {
       ];
       for (const call of calls) {
         assert.throws(call, { code: 'ERR_INVALID_ARG_VALUE' }, String(call));
+      }
+    }
+  });
+
+  it('fail a request of Node’s own client that goes through the package’s agent', async () => {
+    const session = new TestSession();
+    for (const option of [{ blockList: new BlockList() }, { onread: {} }]) {
+      for (const make of [
+        () =>
+          nodeHttp.get({ host: 'example.com', agent: new Agent({ session }), ...option } as never),
+        () =>
+          nodeHttps.get({
+            host: 'example.com',
+            agent: new https.Agent({ session }),
+            ...option,
+          } as never),
+      ]) {
+        const [error] = (await once(make(), 'error')) as [NodeJS.ErrnoException];
+        assert.equal(error.code, 'ERR_INVALID_ARG_VALUE');
       }
     }
   });

@@ -14,8 +14,14 @@ import type * as nodeHttp from 'node:http';
 import * as nodeHttps from 'node:https';
 import type { Duplex } from 'node:stream';
 
-import { connect, type Socket } from './net.ts';
-import { handedBackTwice, refuseProxy, withAgent, withoutSession } from './options.ts';
+import type { Socket } from './net.ts';
+import {
+  connectForAgent,
+  handedBackTwice,
+  refuseProxy,
+  withAgent,
+  withoutSession,
+} from './options.ts';
 import { type Served, serve } from './serve.ts';
 import { closeWith, defaultSession, Session } from './session.ts';
 import { upgrade } from './secure.ts';
@@ -89,7 +95,7 @@ export class Agent extends nodeHttps.Agent {
     const host = options.hostname ?? options.host ?? 'localhost';
     const { socketPath } = options;
     const open = (): Socket =>
-      connect({
+      connectForAgent(options, {
         ...(socketPath === undefined ? { host, port: options.port ?? 443 } : { path: socketPath }),
         session: this.session,
       });

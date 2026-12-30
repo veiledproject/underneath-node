@@ -7,6 +7,7 @@
  */
 
 import { invalidArgType, invalidArgValue, refuseHandleOptions } from './errors.ts';
+import { connect, type NetConnectOpts, Socket } from './net.ts';
 import { defaultSession, Session } from './session.ts';
 
 /**
@@ -74,6 +75,23 @@ export function refuseCreateConnection(options: object | undefined): void {
       "is not supported: every connection is the session's",
     );
   }
+}
+
+/**
+ * Opens the connection of a request that Node's own HTTP client gives an
+ * agent. A `blockList` or `onread` among the request's options fails the
+ * request, as a connection that fails does: a request may have waited for
+ * its turn, where nothing would catch an exception.
+ *
+ * @internal
+ */
+export function connectForAgent(request: object, options: NetConnectOpts): Socket {
+  try {
+    refuseHandleOptions(request);
+  } catch (error) {
+    return new Socket().destroy(error as Error);
+  }
+  return connect(options);
 }
 
 /**
