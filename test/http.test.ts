@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { ClientHttp2Session } from 'node:http2';
 import nodeHttp from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, BlockList } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -13,7 +13,8 @@ import http2 from '../src/http2.ts';
 import https from '../src/https.ts';
 import tls from '../src/tls.ts';
 import { defaultSession, Dispatcher, type Session } from '../src/index.ts';
-import { connect as connectSocket, createServer as createNetServer } from '../src/net.ts';
+import { connect as connectSocket, createServer as createNetServer, Socket } from '../src/net.ts';
+import { TestSession } from '../src/testing.ts';
 import { selfSigned } from './certificate.ts';
 import { resetsAllowed, testSession, until } from './support.ts';
 
@@ -502,6 +503,36 @@ describe('underneath/http2', () => {
     }
     await dispatcher.close();
     await closed(server);
+  });
+});
+
+describe('options that only a socket of Node’s own can honour', () => {
+  it('are refused by every module, rather than dropped without a word', () => {
+    const session = new TestSession();
+    const where = { host: 'example.com', port: 443, session };
+    for (const option of [
+      { blockList: new BlockList() },
+      { onread: { buffer: new Uint8Array(8), callback: () => true } },
+    ]) {
+      const calls: (() => unknown)[] = [
+        () => new Socket(option as never),
+        () => connectSocket({ ...where, ...option }),
+        () => createNetServer({ session, ...option } as never),
+        () => tls.connect({ ...where, ...option } as never),
+        () => tls.createServer({ session, ...option } as never),
+        () => new Agent({ session, ...option }),
+        () => new https.Agent({ session, ...option }),
+        () => request({ ...where, ...option } as never),
+        () => https.request({ ...where, ...option } as never),
+        () => createServer({ session, ...option } as never),
+        () => https.createServer({ session, ...option } as never),
+        () => http2.connect('https://example.com', { session, ...option } as never),
+        () => http2.createServer({ session, ...option } as never),
+      ];
+      for (const call of calls) {
+        assert.throws(call, { code: 'ERR_INVALID_ARG_VALUE' }, String(call));
+      }
+    }
   });
 });
 

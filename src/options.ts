@@ -6,7 +6,7 @@
  * @packageDocumentation
  */
 
-import { invalidArgType, invalidArgValue } from './errors.ts';
+import { invalidArgType, invalidArgValue, refuseHandleOptions } from './errors.ts';
 import { defaultSession, Session } from './session.ts';
 
 /**
@@ -16,7 +16,8 @@ import { defaultSession, Session } from './session.ts';
  *
  * Any other value throws: a session this package cannot use, such as one
  * of another installed copy of it, would otherwise be lost without a word,
- * and the call would go through the default session instead.
+ * and the call would go through the default session instead. So do the
+ * options that only a socket of Node's own can honour.
  */
 export function withoutSession<T extends object>(
   options: T | undefined,
@@ -25,6 +26,7 @@ export function withoutSession<T extends object>(
   if (options === undefined) {
     return [undefined, undefined];
   }
+  refuseHandleOptions(options);
   const { session, ...rest } = options as T & { session?: unknown };
   if (session instanceof Session) {
     return [rest, session];

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import nodeHttp from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, BlockList } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -121,6 +121,18 @@ describe('fetch', () => {
     assert.throws(() => new Dispatcher({ session: {} as never }), {
       code: 'ERR_INVALID_ARG_TYPE',
     });
+  });
+
+  it('refuses what undici takes in connect and the session cannot honour', () => {
+    for (const connect of [
+      () => undefined,
+      { socketPath: '/tmp/app.sock' },
+      { blockList: new BlockList() },
+    ]) {
+      assert.throws(() => new Dispatcher({ session, connect } as never), {
+        code: 'ERR_INVALID_ARG_VALUE',
+      });
+    }
   });
 
   it('refuses a factory, whose pools would not connect through the session', () => {

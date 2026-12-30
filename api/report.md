@@ -1544,6 +1544,7 @@ export declare function invalidArgType(name: string, expected: string, actual: u
 export declare function invalidArgValue(name: string, value: unknown, reason: string, secret?: boolean): UnderneathError;
 export declare function outOfRange(name: string, range: string, value: unknown): UnderneathError;
 export declare function abortError(signal: AbortSignal): Error;
+export declare function refuseHandleOptions(options: object | null | undefined): void;
 ```
 
 ## fetch

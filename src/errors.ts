@@ -240,3 +240,28 @@ function describe(value: unknown, secret = false): string {
   const shown = inspect(value);
   return `type ${typeof value} (${shown.length > 28 ? `${shown.slice(0, 25)}...` : shown})`;
 }
+
+/**
+ * Throws for `blockList` and `onread`, which Node.js applies in its own
+ * socket handle. The package's sockets have none, and an access rule
+ * dropped without a word would let in what it was given to keep out.
+ *
+ * @internal
+ */
+export function refuseHandleOptions(options: object | null | undefined): void {
+  const { blockList, onread } = (options ?? {}) as { blockList?: unknown; onread?: unknown };
+  if (blockList !== undefined && blockList !== null) {
+    throw invalidArgValue(
+      'options.blockList',
+      blockList,
+      "is not supported: check the socket's remoteAddress instead",
+    );
+  }
+  if (onread !== undefined && onread !== null) {
+    throw invalidArgValue(
+      'options.onread',
+      onread,
+      "is not supported: read from the socket's 'data' event instead",
+    );
+  }
+}

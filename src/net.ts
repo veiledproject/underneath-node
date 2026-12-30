@@ -26,6 +26,7 @@ import {
   invalidArgType,
   invalidArgValue,
   outOfRange,
+  refuseHandleOptions,
   type UnderneathError,
 } from './errors.ts';
 import { isIP, isIPv4, isIPv6 } from './ip.ts';
@@ -162,8 +163,9 @@ let warnedOfClientAddress = false;
  *   be looked up fails with `'error'` alone, with no `'lookup'` before it:
  *   through Tor, the exit relay looks the name up and tries its addresses,
  *   so there is no address to report.
- * - Through Tor, `remoteAddress` is the host as given, which may be a
- *   name, `remoteFamily` is `undefined` for a name, and `localAddress` and
+ * - Through Tor, `remoteAddress` is the address the session gave the name,
+ *   or else the host as given, which may be a name; `remoteFamily` is
+ *   `undefined` for a name the exit relay looks up; and `localAddress` and
  *   `localPort` are `undefined`: only the exit relay has a socket of its
  *   own.
  * - On a server on an onion address, `remoteAddress` is `undefined`: the
@@ -222,6 +224,7 @@ export class Socket extends Duplex {
     // `highWaterMark` given is the stream's: a server's reaches each socket
     // it accepts this way.
     const { highWaterMark } = options as SocketConstructorOpts & { highWaterMark?: number };
+    refuseHandleOptions(options);
     super({
       allowHalfOpen: options.allowHalfOpen ?? false,
       emitClose: false,
@@ -285,6 +288,7 @@ export class Socket extends Duplex {
     // Everything that can throw is checked before the socket takes the
     // call's listener, signal, timeout or session, so a call that throws
     // leaves nothing behind on a socket that connects again.
+    refuseHandleOptions(options);
     // A port that is not one throws at once, as it does in `node:net`.
     const port = 'path' in options ? undefined : portOf(options.port, 'options.port');
     const host: unknown = 'path' in options ? undefined : options.host;
@@ -752,8 +756,8 @@ export class Socket extends Duplex {
   }
 
   /**
-   * The far end's address: the host as given through Tor, which may be a
-   * name; the address for a direct connection; `undefined` for a Unix
+   * The far end's address: through Tor, the address the session gave the
+   * name, or else the host as given, which may be a name; the address for a direct connection; `undefined` for a Unix
    * socket, and for a client of a server on an onion address, which is
    * anonymous, unless the server listens with `clientAddresses: 'circuit'`,
    * which gives the address of the client's circuit.
@@ -1137,6 +1141,7 @@ export class Server extends EventEmitter<ServerEventMap> implements OnionControl
     } else {
       throw invalidArgType('options', 'of type object', first);
     }
+    refuseHandleOptions(options);
     this.#session = options.session;
     this.#allowHalfOpen = options.allowHalfOpen ?? false;
     this.#pauseOnConnect = options.pauseOnConnect ?? false;

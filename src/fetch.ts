@@ -36,7 +36,7 @@ import {
 } from './dispatch-handler.ts';
 import { type DispatchOptions, type Prepared, prepare } from './dispatch-request.ts';
 import { Engine, type OriginStats } from './dispatch.ts';
-import { invalidArgType, invalidArgValue } from './errors.ts';
+import { invalidArgType, invalidArgValue, refuseHandleOptions } from './errors.ts';
 import { closeWith, defaultSession, Session } from './session.ts';
 
 export { BodyReadable, DispatchController };
@@ -278,7 +278,8 @@ export class Dispatcher extends EventEmitter {
   /**
    * Creates a dispatcher that connects through `options.session`.
    *
-   * @throws `ERR_INVALID_ARG_VALUE` for `factory`, `ERR_INVALID_ARG_TYPE`
+   * @throws `ERR_INVALID_ARG_VALUE` for `factory`, for a function or a
+   *   `socketPath` in `connect`, `ERR_INVALID_ARG_TYPE`
    *   for a session that is not one, an error with the code
    *   `UND_ERR_INVALID_ARG` for an option out of range, and Node's TLS
    *   errors for `connect` options it cannot use, such as ciphers it does
@@ -304,6 +305,25 @@ export class Dispatcher extends EventEmitter {
       throw invalidArgType('options.session', 'an instance of Session', session);
     }
     const chosen = session ?? defaultSession;
+    // undici also takes a function that connects, and a `socketPath` in
+    // `connect`: dropped without a word, the request would go elsewhere.
+    const connector: unknown = options.connect;
+    if (typeof connector === 'function') {
+      throw invalidArgValue(
+        'options.connect',
+        connector,
+        'must be TLS options: the dispatcher connects through its session',
+      );
+    }
+    const inner = connector as { socketPath?: unknown } | null | undefined;
+    if (inner?.socketPath !== undefined && inner.socketPath !== null) {
+      throw invalidArgValue(
+        'options.connect.socketPath',
+        inner.socketPath,
+        'is not supported: give options.socketPath',
+      );
+    }
+    refuseHandleOptions(inner);
     const {
       preferH2,
       maxCachedSessions: tlsCache,
