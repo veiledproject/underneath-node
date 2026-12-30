@@ -1,0 +1,177 @@
+{
+  "allow": {
+    "src/binding.ts: a name that is not written out": {
+      "times": 5,
+      "why": "the addon and the manifests of its platform package and of this one, found beside this file"
+    },
+    "src/binding.ts: fetch": {
+      "times": 1,
+      "why": "a field of the addon's options, not the function"
+    },
+    "src/binding.ts: module.createRequire": {
+      "times": 1,
+      "why": "loads the addon and its manifests"
+    },
+    "src/binding.ts: process.report": {
+      "times": 1,
+      "why": "tells glibc from musl, with the report's sockets left out, so that it looks nothing up"
+    },
+    "src/defaults.ts: global": {
+      "times": 6,
+      "why": "reads and sets the global dispatcher of Node's fetch, which useForDefaults() points at a session"
+    },
+    "src/defaults.ts: globalThis": {
+      "times": 1,
+      "why": "holds the global dispatcher"
+    },
+    "src/defaults.ts: http.Agent": {
+      "times": 1,
+      "why": "a type in a signature"
+    },
+    "src/defaults.ts: http.globalAgent": {
+      "times": 3,
+      "why": "reads and sets it, for useForDefaults(), and connects nowhere"
+    },
+    "src/defaults.ts: https.Agent": {
+      "times": 1,
+      "why": "a type in a signature"
+    },
+    "src/defaults.ts: https.globalAgent": {
+      "times": 3,
+      "why": "reads and sets it, for useForDefaults(), and connects nowhere"
+    },
+    "src/dispatch.ts: http.ClientRequest": {
+      "times": 1,
+      "why": "a type in a signature"
+    },
+    "src/dispatch.ts: http.request": {
+      "times": 1,
+      "why": "always with an agent of a session"
+    },
+    "src/dispatch.ts: http2.connect": {
+      "times": 1,
+      "why": "over a connection of a session, by createConnection"
+    },
+    "src/fetch.ts: fetch": {
+      "times": 1,
+      "why": "always with a dispatcher, a session's unless the caller names another"
+    },
+    "src/fetch.ts: globalThis": {
+      "times": 1,
+      "why": "keeps Node's fetch as it was when the package loaded"
+    },
+    "src/http.ts: http.Agent": {
+      "times": 1,
+      "why": "the base of the agent whose connections are a session's"
+    },
+    "src/http.ts: http.ClientRequest": {
+      "times": 9,
+      "why": "a type in a signature"
+    },
+    "src/http.ts: http.Server": {
+      "times": 4,
+      "why": "a type in a signature"
+    },
+    "src/http.ts: http.createServer": {
+      "times": 1,
+      "why": "serves the connections of the package's own listener, and never listens itself"
+    },
+    "src/http.ts: http.get": {
+      "times": 1,
+      "why": "with an agent of a session, unless the caller names its own"
+    },
+    "src/http.ts: http.request": {
+      "times": 1,
+      "why": "with an agent of a session, unless the caller names its own"
+    },
+    "src/http2.ts: http2.connect": {
+      "times": 1,
+      "why": "over a connection of a session, by createConnection"
+    },
+    "src/http2.ts: http2.createSecureServer": {
+      "times": 2,
+      "why": "serves the connections of the package's own listener, and never listens itself"
+    },
+    "src/http2.ts: http2.createServer": {
+      "times": 2,
+      "why": "serves the connections of the package's own listener, and never listens itself"
+    },
+    "src/https.ts: https.Agent": {
+      "times": 1,
+      "why": "the base of the agent whose connections are a session's"
+    },
+    "src/https.ts: https.Server": {
+      "times": 4,
+      "why": "a type in a signature"
+    },
+    "src/https.ts: https.createServer": {
+      "times": 1,
+      "why": "serves the connections of the package's own listener, and never listens itself"
+    },
+    "src/https.ts: https.get": {
+      "times": 1,
+      "why": "with an agent of a session, unless the caller names its own"
+    },
+    "src/https.ts: https.request": {
+      "times": 1,
+      "why": "with an agent of a session, unless the caller names its own"
+    },
+    "src/index.ts: module.createRequire": {
+      "times": 1,
+      "why": "reads the package's own manifest, for its version"
+    },
+    "src/lock.ts: process": {
+      "times": 1,
+      "why": "reads process.permission, to tell whether the network is locked"
+    },
+    "src/secure.ts: tls.TLSSocket": {
+      "times": 5,
+      "why": "a type in a signature"
+    },
+    "src/secure.ts: tls.connect": {
+      "times": 1,
+      "why": "over a stream of a session, given as its socket"
+    },
+    "src/serve.ts: http.Server": {
+      "times": 1,
+      "why": "tells what kind of server it is given"
+    },
+    "src/serve.ts: https.Server": {
+      "times": 1,
+      "why": "tells what kind of server it is given"
+    },
+    "src/serve.ts: tls.Server": {
+      "times": 1,
+      "why": "tells what kind of server it is given"
+    },
+    "src/tls.ts: tls.Server": {
+      "times": 4,
+      "why": "a type in a signature"
+    },
+    "src/tls.ts: tls.TLSSocket": {
+      "times": 10,
+      "why": "a type in a signature"
+    },
+    "src/tls.ts: tls.createServer": {
+      "times": 1,
+      "why": "serves the connections of the package's own listener, and never listens itself"
+    }
+  },
+  "packages": {
+    "@veiledproject/underneath-darwin-arm64": "the addon for one platform",
+    "@veiledproject/underneath-darwin-x64": "the addon for one platform",
+    "@veiledproject/underneath-linux-arm-gnueabihf": "the addon for one platform",
+    "@veiledproject/underneath-linux-arm64-gnu": "the addon for one platform",
+    "@veiledproject/underneath-linux-arm64-musl": "the addon for one platform",
+    "@veiledproject/underneath-linux-ppc64-gnu": "the addon for one platform",
+    "@veiledproject/underneath-linux-s390x-gnu": "the addon for one platform",
+    "@veiledproject/underneath-linux-x64-gnu": "the addon for one platform",
+    "@veiledproject/underneath-linux-x64-musl": "the addon for one platform",
+    "@veiledproject/underneath-win32-arm64-msvc": "the addon for one platform",
+    "@veiledproject/underneath-win32-x64-msvc": "the addon for one platform"
+  },
+  "tests": ["scripts/", "proof/", "eslint.config.js"],
+  "built": {
+    "dist/": "src/"
+  }
+}

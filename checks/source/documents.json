@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/veiledproject/underneath-node",
+  "version": "package.json",
+  "names": [
+    {
+      "in": "skills/*",
+      "find": "\\b(?:ERR|UND_ERR)_[A-Z_]+\\b",
+      "known": "docs/errors.md"
+    }
+  ]
+}

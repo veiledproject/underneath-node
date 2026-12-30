@@ -60,7 +60,8 @@ and Windows, and `main` on every platform. The steps of `npm run check`:
 | `coverage`                    | `api/coverage.json` against the interface the core publishes, and its names against the package's |
 | `test`                        | the tests, with coverage                                                                          |
 | `doctest`                     | every example typechecked, and run in memory unless it is marked `no-run`                         |
-| `skill`                       | the skill's form and links, and that npm packs it, the guide and the examples                     |
+| `documents`                   | every document's links, headings and code blocks, the skill's form, and what npm packs            |
+| `source`                      | what in the source could go around Underneath, and that images are pinned                         |
 | `docs`                        | the API reference, which fails on an export without a doc comment                                 |
 | `package:check`               | publint and "Are the types wrong", on the package as npm receives it                              |
 | `unused`                      | Knip: unused files, exports and dependencies                                                      |
@@ -207,9 +208,13 @@ On `main` they run on every platform the package ships for.
   no socket and looks up no name itself. Every connection goes through
   Underneath. The source may import `node:net`, `node:dgram`, `node:dns`
   and `node:dns/promises` for their types only, and never load them
-  dynamically, which lint enforces. The one exception is `src/ip.ts`, which takes `isIP`,
-  `isIPv4` and `isIPv6` from `node:net`: they parse a string and reach
-  nothing.
+  dynamically, which lint enforces. `checks/source/modules.py` finds the rest
+  of what could go around Underneath, such as `fetch`, `node:child_process`
+  or a module loaded by a name put together at run time. Each use that is
+  right is in `checks/source/modules.json`, with its count and the reason:
+  read the code before you add one. The one exception to the types is
+  `src/ip.ts`, which takes `isIP`, `isIPv4` and `isIPv6` from `node:net`:
+  they parse a string and reach nothing.
 - **Node's networking is never changed** unless the application asks.
 - **Node's conventions only.** No Rust name, type or error text reaches a
   user.
