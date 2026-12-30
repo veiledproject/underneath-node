@@ -68,6 +68,14 @@ jobs:
         env:
           # A warning fails the tests' build too, as it fails clippy.
           RUSTFLAGS: --deny warnings
+      # The list of crates that the addon may never have, and the program that
+      # reads the proof's traces, with its own tests.
+      - name: The checks of the source, and their tests
+        run: |
+          cargo fmt --check --manifest-path xtask/Cargo.toml
+          cargo clippy --locked --manifest-path xtask/Cargo.toml -- --deny warnings
+          cargo test --locked --manifest-path xtask/Cargo.toml
+          cargo run --locked --manifest-path xtask/Cargo.toml -- crates
       # Every Rust file written for the addon, its build script included;
       # the word in a comment is not code. What napi-rs's macros generate is
       # not in these files.

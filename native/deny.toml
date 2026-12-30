@@ -3,11 +3,13 @@
 # out here, as its guide asks of every application built on it.
 
 [graph]
+all-features = true
 exclude = ["underneath"]
 
 [advisories]
 unmaintained = "all"
 unsound = "all"
+yanked = "deny"
 ignore = []
 
 [licenses]
@@ -17,6 +19,79 @@ confidence-threshold = 0.93
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Crates that could go around Underneath, or tell of the machine or the user.
+# `cargo run --manifest-path xtask/Cargo.toml -- crates` holds this list.
+deny = [
+    { crate = "reqwest", reason = "it connects and resolves by itself" },
+    { crate = "ureq", reason = "it connects and resolves by itself" },
+    { crate = "isahc", reason = "it connects and resolves by itself" },
+    { crate = "curl", reason = "it connects and resolves by itself" },
+    { crate = "curl-sys", reason = "it connects and resolves by itself" },
+    { crate = "attohttpc", reason = "it connects and resolves by itself" },
+    { crate = "surf", reason = "it connects and resolves by itself" },
+    { crate = "minreq", reason = "it connects and resolves by itself" },
+    { crate = "hyper", reason = "it connects and resolves by itself" },
+    { crate = "hyper-util", reason = "it connects and resolves by itself" },
+    { crate = "hyper-rustls", reason = "it connects and resolves by itself" },
+    { crate = "hyper-tls", reason = "it connects and resolves by itself" },
+    { crate = "tower-http", reason = "it connects and resolves by itself" },
+    { crate = "tonic", reason = "it connects and resolves by itself" },
+    { crate = "quinn", reason = "it connects and resolves by itself" },
+    { crate = "tungstenite", reason = "it connects and resolves by itself" },
+    { crate = "tokio-tungstenite", reason = "it connects and resolves by itself" },
+    { crate = "tokio-socks", reason = "it connects and resolves by itself" },
+    { crate = "socks", reason = "it connects and resolves by itself" },
+    { crate = "hickory-resolver", reason = "it resolves names" },
+    { crate = "hickory-proto", reason = "it resolves names" },
+    { crate = "hickory-client", reason = "it resolves names" },
+    { crate = "trust-dns-resolver", reason = "it resolves names" },
+    { crate = "trust-dns-proto", reason = "it resolves names" },
+    { crate = "trust-dns-client", reason = "it resolves names" },
+    { crate = "c-ares", reason = "it resolves names" },
+    { crate = "c-ares-sys", reason = "it resolves names" },
+    { crate = "dns-lookup", reason = "it resolves names" },
+    { crate = "async-std", reason = "it has sockets or programs of its own, outside the ban on direct calls" },
+    { crate = "smol", reason = "it has sockets or programs of its own, outside the ban on direct calls" },
+    { crate = "async-io", reason = "it has sockets or programs of its own, outside the ban on direct calls" },
+    { crate = "async-net", reason = "it has sockets or programs of its own, outside the ban on direct calls" },
+    { crate = "async-process", reason = "it has sockets or programs of its own, outside the ban on direct calls" },
+    { crate = "nix", reason = "it has sockets or programs of its own, outside the ban on direct calls" },
+    { crate = "native-tls", reason = "it is or uses a system's TLS, which can fetch certificates and revocation data" },
+    { crate = "tokio-native-tls", reason = "it is or uses a system's TLS, which can fetch certificates and revocation data" },
+    { crate = "async-native-tls", reason = "it is or uses a system's TLS, which can fetch certificates and revocation data" },
+    { crate = "openssl", reason = "it is or uses a system's TLS, which can fetch certificates and revocation data" },
+    { crate = "openssl-sys", reason = "it is or uses a system's TLS, which can fetch certificates and revocation data" },
+    { crate = "schannel", reason = "it is or uses a system's TLS, which can fetch certificates and revocation data" },
+    { crate = "security-framework", reason = "it is or uses a system's TLS, which can fetch certificates and revocation data" },
+    { crate = "rustls-platform-verifier", reason = "it is or uses a system's TLS, which can fetch certificates and revocation data" },
+    { crate = "rustls-native-certs", reason = "it is or uses a system's TLS, which can fetch certificates and revocation data" },
+    { crate = "whoami", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "hostname", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "gethostname", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "os_info", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "sys-info", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "if-addrs", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "local-ip-address", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "network-interface", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "netdev", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "igd", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "igd-next", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "mdns", reason = "it reads who the user is, or what the machine and its networks are" },
+    { crate = "sentry", reason = "it reports to a server, or writes down details of the machine" },
+    { crate = "opentelemetry", reason = "it reports to a server, or writes down details of the machine" },
+    { crate = "human-panic", reason = "it reports to a server, or writes down details of the machine" },
+    { crate = "color-backtrace", reason = "it reports to a server, or writes down details of the machine" },
+]
+
+[[bans.features]]
+crate = "tokio"
+deny = ["full", "io-uring"]
+reason = "io_uring, whose operations the proof cannot see"
+
+[[bans.features]]
+crate = "rustix"
+deny = ["net", "all-apis", "io_uring", "runtime"]
+reason = "the system's socket calls, its io_uring, and its calls that run a program"
 
 [sources]
 unknown-registry = "deny"

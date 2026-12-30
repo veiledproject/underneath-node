@@ -1,0 +1,12 @@
+# What looks at the package and its addon from outside: the list of crates the
+# addon may never have, and the proof of what its scenarios ask of the system.
+# It is no part of the package, and depends on nothing.
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# A workspace of its own: it is no member of another.
+[workspace]
