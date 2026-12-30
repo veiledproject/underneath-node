@@ -535,6 +535,42 @@ describe('underneath/dgram', () => {
     );
   });
 
+  it('calls each send’s callback once, whatever it does to the socket', async () => {
+    const codeOf = (error: NodeJS.ErrnoException | null): string => error?.code ?? 'sent';
+    for (const then of ['send', 'close'] as const) {
+      const socket = createSocket({ type: 'udp4', session: new TestSession() });
+      const codes: string[] = [];
+      const settled = new Promise<void>((resolve) => {
+        // The first send binds the socket, which fails; the second waits
+        // on that bind. The first's callback binds it anew, or closes it.
+        socket.send('a', 53, '192.0.2.1', (error) => {
+          codes.push(`first ${codeOf(error)}`);
+          if (then === 'close') {
+            socket.close(resolve);
+          } else {
+            socket.send('c', 9, '127.0.0.1', (late) => {
+              codes.push(`third ${late === null ? 'sent' : late.message}`);
+              resolve();
+            });
+          }
+        });
+        socket.send('b', 9, '127.0.0.1', (error) => {
+          codes.push(`second ${codeOf(error)}`);
+        });
+      });
+      await settled;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.deepEqual(codes, [
+        'first ERR_UNDERNEATH_UNSUPPORTED',
+        'second ERR_UNDERNEATH_UNSUPPORTED',
+        ...(then === 'send' ? ['third sent'] : []),
+      ]);
+      if (then === 'send') {
+        socket.close();
+      }
+    }
+  });
+
   it('fails to bind or send where the session refuses loopback', async () => {
     const seen = await bothWays(
       async (make) => {

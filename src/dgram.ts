@@ -139,6 +139,14 @@ export type SendCallback = (error: Error | null, bytes: number) => void;
 type BindState = 'unbound' | 'binding' | 'bound' | 'closed';
 type ConnectState = 'disconnected' | 'connecting' | 'connected';
 
+/** One attempt to bind a socket. */
+interface Bind {
+  /** The socket once bound, or `undefined` if binding failed or the socket was closed. */
+  ready: Promise<NativeUdpSocket | undefined>;
+  /** Why it failed, for what waited on it. */
+  failure: Error | undefined;
+}
+
 /** The most bytes UDP carries in one datagram. */
 const MOST_DATAGRAM = 65_507;
 
@@ -213,10 +221,8 @@ export class Socket extends EventEmitter {
   #bindState: BindState = 'unbound';
   #connectState: ConnectState = 'disconnected';
   #peer: NativeAddress | undefined;
-  /** The socket once bound, or `undefined` if binding failed. */
-  #ready: Promise<NativeUdpSocket | undefined> | undefined;
-  // Why the last bind failed, for what waited on it.
-  #bindFailure: Error | undefined;
+  /** The bind under way or done, or `undefined` while the socket is unbound. */
+  #bind: Bind | undefined;
   /** What was asked of the socket, done in order. */
   #queue: Promise<void> = Promise.resolve();
   #queuedCount = 0;
@@ -1108,17 +1114,18 @@ export class Socket extends EventEmitter {
     fail: (error: Error) => void,
   ): void {
     this.#bindState = 'binding';
-    this.#bindFailure = undefined;
-    this.#ready = (async () => {
+    const bind: Bind = { ready: Promise.resolve(undefined), failure: undefined };
+    this.#bind = bind;
+    bind.ready = (async () => {
       let native: NativeUdpSocket;
       try {
         native = await make();
       } catch (failure) {
         if (this.#bindState !== 'closed') {
           this.#bindState = 'unbound';
-          this.#ready = undefined;
+          this.#bind = undefined;
           const error = fromNative(failure, context);
-          this.#bindFailure = error;
+          bind.failure = error;
           fail(error);
         }
         return undefined;
@@ -1168,12 +1175,15 @@ export class Socket extends EventEmitter {
     dropped?: (failure: Error | undefined) => void,
     drained = false,
   ): void {
+    // The bind the work was asked under, whatever a callback does to the
+    // socket before the work's turn comes: it may bind it again or close it.
+    const bind = this.#bind;
     this.#queue = this.#queue.then(async () => {
-      const native = this.#native ?? (await this.#ready);
+      const native = await bind?.ready;
       // A send asked for before close() still goes out on a socket that was
       // bound; close() closes it once the send is done.
       if (native === undefined || (this.#bindState === 'closed' && !drained)) {
-        dropped?.(this.#bindState === 'closed' ? undefined : this.#bindFailure);
+        dropped?.(bind?.failure);
         return;
       }
       await work(native);
