@@ -1,8 +1,7 @@
 # Has the runner's Docker pull Docker Hub's images through Google's mirror,
-# mirror.gcr.io, before Docker Hub itself. Docker Hub has refused the
-# runners' pulls, and every image is pinned by digest, so the mirror serves
-# exactly the image that Docker Hub would. On a miss, Docker falls back to
-# Docker Hub.
+# mirror.gcr.io, before Docker Hub itself, which has refused the runners'
+# pulls. An image pinned by digest is the same from either. For a tag, the
+# mirror may have an older image. On a miss, Docker falls back to Docker Hub.
 name: Docker Hub mirror
 description: Pull Docker Hub images through mirror.gcr.io first
 inputs:
