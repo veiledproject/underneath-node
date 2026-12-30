@@ -1,0 +1,58 @@
+name: Bug
+description: Something the package does that it should not, or does not do that it should.
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Don't report a vulnerability here.** Traffic of the application's outside Tor, a step the gate should have refused, or anything else that [SECURITY.md](https://github.com/veiledproject/underneath-node/blob/main/SECURITY.md) lists goes to a [private vulnerability report](https://github.com/veiledproject/underneath-node/security/advisories/new) instead.
+
+        The guide's [Limitations](https://github.com/veiledproject/underneath-node/blob/main/docs/limitations.md) and [Moving code over](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md) list what the package does not do, or does differently from Node.js, on purpose.
+  - type: textarea
+    id: version
+    attributes:
+      label: Versions
+      description: The output of `node -p "process.version + ' ' + JSON.stringify(require('underneath').version)"`, run in the application's folder.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: The operating system, its version, the architecture and, on Linux, whether it uses glibc or musl.
+      placeholder: 'Debian 13, x64, glibc'
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened
+      description: What the program did, with the error's `code` and message, or the event it got, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: If Node's own module does something else, say what.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How to reproduce it
+      description: The shortest program that shows the problem, and how to run it. One that uses `TestSession` from `underneath/testing` needs no network.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: >-
+        Anything else that helps, such as the program's output or the
+        events the session emitted. A log or a trace can identify you and
+        others: remove the names, addresses, onion addresses, bridge lines,
+        keys and credentials that the problem does not need.
+      render: text
