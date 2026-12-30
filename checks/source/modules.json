@@ -4,10 +4,6 @@
       "times": 5,
       "why": "the addon and the manifests of its platform package and of this one, found beside this file"
     },
-    "src/binding.ts: fetch": {
-      "times": 1,
-      "why": "a field of the addon's options, not the function"
-    },
     "src/binding.ts: module.createRequire": {
       "times": 1,
       "why": "loads the addon and its manifests"

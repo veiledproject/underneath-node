@@ -818,6 +818,11 @@ class Script:
             return True
         if after in ("?",) and self.value(at + 2) == ":" and before in ("{", ",", ";", "("):
             return True
+        # A field of an interface or a class: no value stands right behind another word.
+        behind = before in (";", "}", "]") or self.is_word(at - 1) and before not in BEFORE
+        if behind and self.has_members(self.around[at]) and (
+                after == ":" or after == "?" and self.value(at + 2) == ":"):
+            return True
         if after != "(" or before not in ("{", "}", ";", ",", "async", "static", "public", "private",
                                           "protected", "override", "get", "set", "*"):
             return False

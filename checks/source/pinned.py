@@ -404,6 +404,9 @@ def workflow(text):
         if inline or key not in ("uses", "image", "container"):
             continue
         name = scalar(value)
+        # What a step is given under that name, for a cache: a hash is no image.
+        if "with" in names and re.fullmatch(r"\$\{\{\s*hashFiles\([^{}()]*\)\s*\}\}", name):
+            continue
         steps = key == "uses" and names[:1] in (["jobs"], ["runs"])
         if (steps or job) and (block is not None or not name and key != "container"
                                or name.startswith("*") and not re.search(rf"\b{key}\s*:\s*&{re.escape(name[1:])}(\s|$)", text)):

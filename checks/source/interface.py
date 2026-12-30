@@ -148,8 +148,14 @@ def undecided(entry, group):
     made = [name for name in DECISIONS if name in entry] if isinstance(entry, dict) else []
     if len(made) != 1:
         return "is not exactly one of offered, omitted and planned"
+    more = sorted(set(entry) - set(made) - (set() if group else {"digest"}))
+    if more:
+        return f"has an unknown key: {', '.join(more)}"
     value = entry[made[0]]
-    texts = value if group and made[0] == "offered" and isinstance(value, list) else [value]
+    listed = group and made[0] == "offered"
+    if listed and not isinstance(value, list):
+        return "has `offered` that is no list"
+    texts = value if listed else [value]
     if texts and all(isinstance(text, str) and text.strip() for text in texts):
         return None
     return "says nothing"

@@ -5,7 +5,7 @@
 #     checks/networks/offline.sh COMMAND...
 #
 # On Linux the command runs as the calling user in a network namespace that has
-# loopback alone; that needs root, or sudo. On macOS it runs in a sandbox that
+# loopback alone; that needs root, or sudo, and `ip` of iproute2. On macOS it runs in a sandbox that
 # allows no connection but to this machine, and no lookup of a name by the
 # system. On Linux a socket that is a file is still reached, so a service of the
 # machine, such as a resolver, may look a name up. It changes nothing else: give the tests a variable with `env`, where
