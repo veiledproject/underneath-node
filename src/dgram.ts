@@ -721,8 +721,8 @@ export class Socket extends EventEmitter {
           this.#native = undefined;
           this.#unlistenAbort?.();
           this.#unlistenAbort = undefined;
-          this.emit('error', fromNative(failure, { syscall: 'connect' }));
-          this.emit('close');
+          apart(() => this.emit('error', fromNative(failure, { syscall: 'connect' })));
+          apart(() => this.emit('close'));
         }
       }
     });

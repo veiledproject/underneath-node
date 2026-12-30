@@ -36,8 +36,8 @@ Built on Underneath 0.2.10.
 ### Fixed
 
 - `blockList` and `onread` are refused with `ERR_INVALID_ARG_VALUE` in every
-  module, and fail a request of `node:http` or `node:https` that goes through
-  the package's agent. `dgram` refuses `sendBlockList` and `receiveBlockList`.
+  module, and fail a request of `node:http` or `node:https` for which the
+  package's agent opens a connection. `dgram` refuses `sendBlockList` and `receiveBlockList`.
   They were ignored, so a server let in an address that its `blockList` named.
   Check a socket's `remoteAddress` instead.
 - `Dispatcher` refuses a function, and a `socketPath`, in its option `connect`.
