@@ -23,10 +23,10 @@ up, goes through Tor. The package steps outside Tor only where the
 application asks it to reach this machine or its network: a loopback or
 private address, `localhost`, a name that the session's `hosts` or the
 hosts file gives a private address, a Unix socket, a named pipe, or a
-bridge's pluggable transport. Each such step passes the session's gate,
+bridge's pluggable transport or its private address. Each such step passes the session's gate,
 which emits an `'exposure'` event for it. The connections that the
 Tor client makes itself are how it reaches Tor, and emit none: those to
-relays and bridges, to a dnstt bridge's resolver, and to a snowflake
+relays, to bridges at public addresses, to a dnstt bridge's resolver, and to a snowflake
 bridge's broker, STUN servers and volunteers. Nor do the lookup of a
 bridge's server and a request for bridges. The session's `reach` and `bridgeLookup` decide those, as
 [Reaching the Tor network](reaching-tor.md#what-the-network-can-see) shows:

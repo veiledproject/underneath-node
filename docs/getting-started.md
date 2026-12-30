@@ -101,7 +101,7 @@ that keeps state between runs gives its own name:
 import { fetch, Session } from 'underneath';
 
 const session = new Session({ name: 'my-app' });
-session.on('ready', () => console.log('connected to the Tor network'));
+session.on('ready', () => console.log('ready to connect'));
 
 const response = await fetch('https://example.com/', { session });
 console.log(response.status);

@@ -586,8 +586,8 @@ The session reports the address a socket binds and the hosts it sends to
 as `'exposure'` events. They are a warning, not a full record: a socket
 remembers the last 256 hosts it reported and, after a first burst, reports
 at most one new host a second. The gate checks every datagram all the
-same. `sendBlockList` and `receiveBlockList` are not offered, since the
-gate decides what a socket may send to.
+same. `sendBlockList` and `receiveBlockList` are refused with
+`ERR_INVALID_ARG_VALUE`: check the addresses in the application.
 
 ### How a datagram socket differs
 

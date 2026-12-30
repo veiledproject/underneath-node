@@ -36,14 +36,18 @@ Built on Underneath 0.2.10.
 ### Fixed
 
 - `blockList` and `onread` are refused with `ERR_INVALID_ARG_VALUE` in every
-  module. They were ignored, so a server let in an address that its
-  `blockList` named. Check a socket's `remoteAddress` instead.
+  module, and fail a request of `node:http` or `node:https` that goes through
+  the package's agent. `dgram` refuses `sendBlockList` and `receiveBlockList`.
+  They were ignored, so a server let in an address that its `blockList` named.
+  Check a socket's `remoteAddress` instead.
 - `Dispatcher` refuses a function, and a `socketPath`, in its option `connect`.
   They were ignored, and the request went to the URL's host through the session.
 - `failRoute()` of a test session refuses the wildcards `'*'` and `'*:80'`, which
   never made anything fail.
 - The callback of a `dgram` send that failed to bind the socket is called once,
-  also where it sends again or closes the socket.
+  also where it sends again or closes the socket. One of `connect()` that
+  connects again is called for the second connection too. An exception in a
+  callback or a listener no longer stops the socket.
 - The guide says that `useForDefaults()` covers neither `node:http2` nor worker
   threads, which need a call of their own, and corrects many smaller details.
 
