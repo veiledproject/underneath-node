@@ -595,9 +595,12 @@ describe('underneath/dgram', () => {
     socket.close();
   });
 
+  // The emulated runs cannot start a child: its node is a foreign binary.
   it(
     'goes on after an exception in the application’s callback or listener',
-    { skip: locked },
+    {
+      skip: locked || (process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1' && 'no child processes'),
+    },
     () => {
       // In a process of its own, which outlives its uncaught exceptions.
       const program = `
