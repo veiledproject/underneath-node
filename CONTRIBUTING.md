@@ -78,6 +78,14 @@ The addon is checked with `cargo fmt`, `cargo clippy -- -D warnings`,
 `cargo deny` and `cargo test` in `native/`. CI runs these in a job of
 their own, with a search for `unsafe` in the addon's Rust files.
 
+`xtask/` is a small Rust program that looks at the package from outside, and
+no part of it. After a change to `native/deny.toml` or to `xtask/`, run:
+
+```sh
+cargo run --manifest-path xtask/Cargo.toml -- crates   # the addon bans every crate that could go around Underneath
+cargo test --manifest-path xtask/Cargo.toml            # the reader of the proof's record
+```
+
 ## The coverage of the core's interface
 
 Underneath publishes its interface as `interface.json` in its crate: its
@@ -173,6 +181,11 @@ gives. The reader of the record is `proof/trace.ts`, and its tests in
 makes on its own that the rules would otherwise catch are allowed there,
 each with its reason; the `idle` scenario, which loads the package and
 connects nowhere, shows them.
+
+A second reader, in `xtask/src/traces/`, runs the same scenarios after the
+first, by the rules in `proof/scenarios.json`. It also runs a control, a
+program that goes around Tor, and fails unless that is caught. Change a
+scenario in both files: a test holds them to each other.
 
 What the record shows is where each socket of the program tried to
 connect, bind and send, and the proof is as strong as that:

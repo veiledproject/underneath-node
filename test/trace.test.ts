@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { chosen, SCENARIOS } from '../proof/scenarios.ts';
@@ -574,5 +575,41 @@ describe('the scenarios', () => {
       assert.match(name, /^[a-z][a-z-]*$/);
       assert.ok(existsSync(new URL(`../proof/programs/${name}.ts`, import.meta.url)), name);
     }
+  });
+});
+
+describe('the scenarios of the two readers', () => {
+  it('are the same, with the same exceptions', () => {
+    const file = join(import.meta.dirname, '../proof/scenarios.json');
+    const { scenarios } = JSON.parse(readFileSync(file, 'utf8')) as {
+      scenarios: {
+        name: string;
+        what: string;
+        caught?: true;
+        arguments?: string[];
+        may?: { tor?: string; connections?: string[] };
+        keeps?: { applications: string[] };
+      }[];
+    };
+    assert.deepEqual(
+      scenarios
+        .filter((one) => one.caught !== true)
+        .map((one) => ({
+          name: one.name,
+          what: one.what,
+          options: one.arguments?.slice(0, -1),
+          connections: one.may?.connections,
+          kept: one.keeps?.applications,
+          reaches: one.may?.tor === 'never' ? false : undefined,
+        })),
+      SCENARIOS.map((one) => ({
+        name: one.name,
+        what: one.what,
+        options: one.options,
+        connections: one.allowed.connections,
+        kept: one.allowed.kept,
+        reaches: one.reaches,
+      })),
+    );
   });
 });

@@ -1,0 +1,104 @@
+{
+  "program": "/usr/local/bin/node",
+  "arguments": ["/proof/programs/{name}.ts"],
+  "says": "proof: {name} passed",
+  "unset": ["NODE_OPTIONS", "SSH_AUTH_SOCK"],
+  "may": {
+    "tor": "must",
+    "users": "once",
+    "once": [
+      {
+        "opens": ["/etc/resolv.conf", "/etc/nsswitch.conf"],
+        "why": "the resolver of Node.js reads its configuration when one of Node's modules loads node:dns, and asks nothing"
+      }
+    ],
+    "refused_io_uring": "the event loop of Node.js asks for one as it starts, which the container refuses"
+  },
+  "scenarios": [
+    {
+      "name": "idle",
+      "what": "every module imported and the addon loaded, with no connection",
+      "may": {
+        "tor": "never",
+        "once": []
+      }
+    },
+    {
+      "name": "fetch",
+      "what": "fetch of an https page on the default session, which keeps its state as 'default'",
+      "keeps": {
+        "applications": ["default"],
+        "files": ["tor-state", "onion-keys"]
+      }
+    },
+    {
+      "name": "net",
+      "what": "underneath/net connecting by name, and writing before the connection is made, and session.metrics()"
+    },
+    {
+      "name": "http",
+      "what": "underneath/http get"
+    },
+    {
+      "name": "dns",
+      "what": "dns.lookup, a name that does not exist, and dns.reverse"
+    },
+    {
+      "name": "defaults",
+      "what": "useForDefaults(), then Node's own fetch, http.get and https.get"
+    },
+    {
+      "name": "local",
+      "what": "a loopback server and a connection to it, directly, beside Tor",
+      "may": {
+        "connections": ["127.0.0.1:47001"]
+      }
+    },
+    {
+      "name": "reconnect",
+      "what": "session.reconnect() and session.close(), each with a connection open"
+    },
+    {
+      "name": "automatic",
+      "what": "an automatic session where nothing blocks Tor, which looks nothing up and asks no one"
+    },
+    {
+      "name": "onion",
+      "what": "a server on an onion address, reached from a second session"
+    },
+    {
+      "name": "onion-auth",
+      "what": "an onion address with client authorization: its client reaches it, a stranger not"
+    },
+    {
+      "name": "kept-state",
+      "what": "a session that keeps its state, closed and opened again",
+      "keeps": {
+        "applications": ["proof"],
+        "files": ["tor-state", "onion-keys"]
+      }
+    },
+    {
+      "name": "locked",
+      "what": "fetch, net, dns and the defaults under --permission --allow-addons",
+      "arguments": [
+        "--permission",
+        "--allow-addons",
+        "--allow-fs-read=*",
+        "/proof/programs/{name}.ts"
+      ]
+    },
+    {
+      "name": "control",
+      "what": "a lookup and a connection of Node.js's own, around Tor",
+      "caught": true,
+      "may": {
+        "tor": "never"
+      },
+      "arguments": [
+        "-e",
+        "require('node:dns').lookup('a.example', () => {}); require('node:net').connect(443, '203.0.113.1').on('error', () => {}); setTimeout(() => process.exit(), 2000);"
+      ]
+    }
+  ]
+}

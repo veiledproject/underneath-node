@@ -53,4 +53,11 @@ test -f "node_modules/@veiledproject/underneath-$platform/$addon"
 cp /work/native/Cargo.lock /work/proof/relays/Cargo.lock
 cargo run --quiet --manifest-path /work/proof/relays/Cargo.toml > /tmp/bootstrap-relays
 
-node /work/proof/run.ts "$project" /tmp/bootstrap-relays $only
+status=0
+node /work/proof/run.ts "$project" /tmp/bootstrap-relays $only || status=1
+# The same scenarios, by proof/scenarios.json, with the other reader of the
+# record, which also has to catch a program that goes around Tor.
+cd /work
+cargo run --quiet --manifest-path xtask/Cargo.toml -- \
+  proof --known /tmp/bootstrap-relays $only || status=1
+exit "$status"
