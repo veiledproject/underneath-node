@@ -89,7 +89,12 @@ export function connectForAgent(request: object, options: NetConnectOpts): Socke
   try {
     refuseHandleOptions(request);
   } catch (error) {
-    return new Socket().destroy(error as Error);
+    // A moment later, as a connection that fails does: Node's agent opens
+    // another at once in place of one that is destroyed already, for the
+    // requests that wait, with the same options, and never stops.
+    const socket = new Socket();
+    process.nextTick(() => socket.destroy(error as Error));
+    return socket;
   }
   return connect(options);
 }

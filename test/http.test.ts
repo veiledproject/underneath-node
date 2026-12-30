@@ -539,19 +539,43 @@ describe('options that only a socket of Node’s own can honour', () => {
   it('fail a request of Node’s own client that goes through the package’s agent', async () => {
     const session = new TestSession();
     for (const option of [{ blockList: new BlockList() }, { onread: {} }]) {
-      for (const make of [
-        () =>
-          nodeHttp.get({ host: 'example.com', agent: new Agent({ session }), ...option } as never),
-        () =>
-          nodeHttps.get({
-            host: 'example.com',
-            agent: new https.Agent({ session }),
-            ...option,
-          } as never),
-      ]) {
-        const [error] = (await once(make(), 'error')) as [NodeJS.ErrnoException];
+      for (const [client, agent] of [
+        [nodeHttp, new Agent({ session })],
+        [nodeHttps, new https.Agent({ session })],
+      ] as const) {
+        const made = client.get({ host: 'example.com', agent, ...option } as never);
+        const closed = new Promise<void>((resolve) => made.on('close', resolve));
+        const [error] = (await once(made, 'error')) as [NodeJS.ErrnoException];
         assert.equal(error.code, 'ERR_INVALID_ARG_VALUE');
+        await closed;
+        assert.equal(made.destroyed, true);
       }
+    }
+  });
+
+  it('fail such a request once while others wait for its connection', async () => {
+    const session = new TestSession();
+    for (const [client, agent] of [
+      [nodeHttp, new Agent({ session, maxSockets: 1 })],
+      [nodeHttps, new https.Agent({ session, maxSockets: 1 })],
+    ] as const) {
+      let opened = 0;
+      const open = agent.createConnection.bind(agent);
+      agent.createConnection = (...args: Parameters<typeof open>) => {
+        opened += 1;
+        // Ends the test where the agent would go on without end.
+        assert.ok(opened < 10, 'the agent opens one connection after another');
+        return open(...(args as [never, never]));
+      };
+      const ended = [{ blockList: new BlockList() }, {}, {}].map((option) => {
+        const made = client.get({ host: 'example.com', agent, ...option } as never);
+        return new Promise<void>((resolve) => {
+          made.on('error', () => undefined);
+          made.on('close', resolve);
+        });
+      });
+      await Promise.all(ended);
+      assert.ok(opened <= 3, String(opened));
     }
   });
 });
