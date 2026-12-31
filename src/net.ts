@@ -835,6 +835,12 @@ function connectArgs(args: unknown[]): [SocketConnectOpts, (() => void) | undefi
         'The "options" or "port" or "path" argument must be specified',
       );
     }
+    if ('path' in options) {
+      // A path that is present but not set names no socket: `node:net`
+      // connects to the port, and so does the rest of `connect`.
+      const { path: _path, ...rest } = options;
+      return [rest as TcpConnectOpts, listener];
+    }
     return [options as TcpConnectOpts, listener];
   }
   if (typeof first === 'string' && !/^\d+$/.test(first)) {
@@ -888,8 +894,10 @@ export function connect(port: number | string, connectListener?: () => void): So
 export function connect(path: string, connectListener?: () => void): Socket;
 export function connect(...args: unknown[]): Socket {
   const first = args[0];
-  const options: SocketConstructorOpts = typeof first === 'object' && first !== null ? first : {};
+  const options: SocketConstructorOpts & { highWaterMark?: number } =
+    typeof first === 'object' && first !== null ? first : {};
   const socket = new Socket({
+    ...(options.highWaterMark === undefined ? {} : { highWaterMark: options.highWaterMark }),
     ...(options.allowHalfOpen === undefined ? {} : { allowHalfOpen: options.allowHalfOpen }),
     ...(options.session === undefined ? {} : { session: options.session }),
   });

@@ -353,6 +353,27 @@ describe('underneath/net', () => {
     });
   });
 
+  it('gives a client the highWaterMark of its options', async () => {
+    const options = { port, host: '127.0.0.1', session, highWaterMark: 4096 };
+    const socket = connect(options);
+    assert.equal(socket.readableHighWaterMark, 4096);
+    assert.equal(socket.writableHighWaterMark, 4096);
+    await once(socket, 'connect');
+    socket.destroy();
+    await once(socket, 'close');
+  });
+
+  it('connects to the port where the path is given but not set', async () => {
+    for (const path of [undefined, null]) {
+      const options = { port, host: '127.0.0.1', session, path };
+      const socket = connect(options as never);
+      await once(socket, 'connect');
+      assert.equal(socket.remotePort, port);
+      socket.destroy();
+      await once(socket, 'close');
+    }
+  });
+
   it('carries more than one read’s worth, with backpressure', async () => {
     const big = Buffer.alloc(1024 * 1024, 'u');
     const socket = connect({ port, host: '127.0.0.1', session });
