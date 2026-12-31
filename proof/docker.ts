@@ -10,8 +10,7 @@
 // stopped `docker run` forwards and leave the container running.
 
 import { spawnSync } from 'node:child_process';
-
-import { chosen } from './scenarios.ts';
+import { readFileSync } from 'node:fs';
 
 const IMAGE = 'underneath-node-proof';
 
@@ -29,7 +28,14 @@ const only = process.argv[2];
 const given = process.env['UNDERNEATH_PROOF_PACKS'];
 const packs = given === undefined || given === '' ? undefined : given;
 // A name that matches no scenario fails before anything starts.
-chosen(only);
+const { scenarios } = JSON.parse(
+  readFileSync(new URL('scenarios.json', import.meta.url), 'utf8'),
+) as { scenarios: { name: string; caught?: boolean }[] };
+// A control runs with every choice, and is none by itself.
+const names = scenarios.filter((one) => one.caught !== true).map((one) => one.name);
+if (only !== undefined && !names.some((name) => name.includes(only))) {
+  throw new Error(`no scenario's name contains '${only}': ${names.join(', ')}`);
+}
 const proved =
   docker(['build', '--tag', IMAGE, 'proof']) &&
   docker([

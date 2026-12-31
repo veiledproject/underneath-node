@@ -147,10 +147,11 @@ in a Linux container (`proof/Dockerfile`), with the checkout mounted
 read-only: the addon and the package are built, packed with `npm pack`,
 and installed into a scratch project as npm installs them, the addon in
 its platform package. Before a release, it installs the packs the release
-publishes instead, and builds neither. Each scenario in `proof/scenarios.ts` is a program
-in `proof/programs/` that uses the package as an application does, run
-under `strace` with its own home, cache and temporary folders, and proxy
-settings that lead nowhere. A scenario fails on:
+publishes instead, and builds neither. Each scenario in
+`proof/scenarios.json` is a program in `proof/programs/` that uses the
+package as an application does, run under `strace` with its own home, cache
+and temporary folders, and proxy settings that lead nowhere. A scenario
+fails on:
 
 - a connection to a public address that is not a Tor relay, to a private
   address it did not name, or to the proxy its environment names;
@@ -176,16 +177,12 @@ settings that lead nowhere. A scenario fails on:
 
 A relay is one the Tor Project's Onionoo service lists, or one of the
 relays the client may reach before it has a directory, which Underneath
-gives. The reader of the record is `proof/trace.ts`, and its tests in
-`test/trace.test.ts` run offline with the others. The few calls Node.js
-makes on its own that the rules would otherwise catch are allowed there,
-each with its reason; the `idle` scenario, which loads the package and
-connects nowhere, shows them.
-
-A second reader, in `xtask/src/traces/`, runs the same scenarios after the
-first, by the rules in `proof/scenarios.json`. It also runs a control, a
-program that goes around Tor, and fails unless that is caught. Change a
-scenario in both files: a test holds them to each other.
+gives. `xtask/src/traces/` runs the scenarios and reads the record, and
+its tests run offline, with `cargo test --manifest-path xtask/Cargo.toml`.
+What the rules would otherwise catch is allowed in `proof/scenarios.json`,
+with its reason. The `idle` scenario, which loads the package and connects
+nowhere, shows what Node.js does on its own. The proof also runs a control,
+a program that goes around Tor, and fails unless that is caught.
 
 What the record shows is where each socket of the program tried to
 connect, bind and send, and the proof is as strong as that:

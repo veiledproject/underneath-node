@@ -6,12 +6,6 @@
   "may": {
     "tor": "must",
     "users": "once",
-    "once": [
-      {
-        "opens": ["/etc/resolv.conf", "/etc/nsswitch.conf"],
-        "why": "the resolver of Node.js reads its configuration when one of Node's modules loads node:dns, and asks nothing"
-      }
-    ],
     "refused_io_uring": "the event loop of Node.js asks for one as it starts, which the container refuses"
   },
   "scenarios": [
@@ -19,8 +13,7 @@
       "name": "idle",
       "what": "every module imported and the addon loaded, with no connection",
       "may": {
-        "tor": "never",
-        "once": []
+        "tor": "never"
       }
     },
     {

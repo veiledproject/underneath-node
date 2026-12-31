@@ -370,7 +370,7 @@ fn scenario<'a>(
             "{name:?} is no name: letters, digits, dashes and underscores"
         ));
     }
-    own.at = name.to_owned();
+    name.clone_into(&mut own.at);
     let what = text(own.needed("what")?, "what")?;
     let caught = own.take("caught").map(|value| yes(value, "caught"));
     let caught = caught.transpose()?.unwrap_or_default();

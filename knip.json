@@ -14,7 +14,6 @@
     "test/**/*.test.ts",
     "scripts/*.ts",
     "examples/*.ts",
-    "proof/run.ts",
     "proof/programs/*.ts"
   ],
   "project": [
@@ -35,6 +34,5 @@
     "hono",
     "koa"
   ],
-  "ignoreBinaries": ["strace"],
   "tags": ["-doctest"]
 }
