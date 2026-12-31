@@ -26,7 +26,7 @@ Node.js does not block. Two examples have no counterpart in Rust:
 
 Build the package and its native addon first, as
 [CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/CONTRIBUTING.md#building) says, then run an example
-with Node.js 24 or later, which runs TypeScript and `await using` as
+with Node.js 24.5 or later, which runs TypeScript and `await using` as
 they are:
 
 ```sh

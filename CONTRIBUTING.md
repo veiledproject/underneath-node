@@ -1,5 +1,14 @@
 # Contributing to Underneath for Node.js
 
+| To                                              | Read                                                                         |
+| ----------------------------------------------- | ---------------------------------------------------------------------------- |
+| Report a fault, ask, or propose a change        | [Taking part](#taking-part)                                                  |
+| Build it and run its checks                     | [Building](#building), [Checks](#checks)                                     |
+| Write a change                                  | [Rules](#rules), [Tests](#tests), [Commit messages](#commit-messages)        |
+| Take a new release of Underneath                | [The coverage of the core's interface](#the-coverage-of-the-cores-interface) |
+| Understand or change the proof                  | [The traced proof](#the-traced-proof)                                        |
+| Know what a version number promises, or set one | [Versions](#versions)                                                        |
+
 Underneath for Node.js brings Underneath, the networking library for Rust,
 to Node.js. The repository holds two parts:
 
@@ -7,6 +16,35 @@ to Node.js. The repository holds two parts:
   Underneath taken from crates.io;
 - `src/`: the TypeScript package, which loads the addon and gives Node.js
   its interface.
+
+## Taking part
+
+- **A vulnerability** is reported in private, as [SECURITY.md](SECURITY.md)
+  says, and never in an issue.
+- **A fault** goes into an
+  [issue](https://github.com/veiledproject/underneath-node/issues), with the
+  shortest program that shows it. A question may go there too. There may be no
+  answer.
+- **Discuss first, in an issue,** a change to the interface or to a default,
+  a new dependency, a new platform, and anything that would go outside Tor.
+  Send a small fix or a correction of a document as a pull request at once.
+- **A fault in what Underneath itself does** is fixed in
+  [its repository](https://github.com/veiledproject/underneath). This package
+  carries no changed copy of it.
+
+**In review,** a maintainer reads the change against [the rules](#rules) below,
+its tests and the documents, and CI has to pass. A change to the interface shows
+in `api/report.md`, which is read as part of the change. Expect to be asked
+for a test that fails without the change.
+
+**Where a document, a test and the code disagree,** find out which is wrong.
+Correct a description that is inaccurate. Fix code that breaks a promise of the
+documents, and never weaken the promise to fit the code. If the disagreement
+shows a vulnerability, report it in private. Change the documents in the same
+pull request as the code that makes them untrue, and add a line to
+`CHANGELOG.md` for what a user of the last release would notice.
+
+The Veiled Project's [code of conduct](https://github.com/veiledproject/.github/blob/main/CODE_OF_CONDUCT.md) applies here.
 
 ## Building
 
@@ -44,6 +82,18 @@ work, run the tests of what you change, which take seconds:
 node --import ./test/setup.ts --test test/net.test.ts test/net-lifecycle.test.ts
 ```
 
+What to run after a change, before the full check:
+
+| You changed                             | Run                                                                                 | Takes                                 |
+| --------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------- |
+| A module in `src/`                      | its tests, as above, then `npm test`                                                | seconds                               |
+| How the package loads or connects       | `npm run test:locked` as well                                                       | seconds                               |
+| The interface                           | `npm run build`, `npm run api`, `npm run coverage`                                  | seconds                               |
+| A document, an example or a doc comment | `npm run documents`, `npm run build`, `npm run doctest`, `npm run docs`             | under a minute                        |
+| `native/`                               | its [Cargo commands](#the-addon-and-xtask), `npm run build:native`, then `npm test` | minutes, for the build                |
+| `xtask/`, `native/deny.toml`            | [the commands for them](#the-addon-and-xtask)                                       | seconds, once built                   |
+| How a session connects, or `proof/`     | `npm run proof` for the scenarios it touches                                        | minutes, through the live Tor network |
+
 CI runs the same checks: the tests in each platform's job, of the package
 built for that platform, and the others once, as `npm run check:static`. A
 pull request is built and tested on one platform for each of Linux, macOS
@@ -73,6 +123,8 @@ commit the report with the change, which review then sees.
 network permission, as an application locked with
 `node --permission --allow-addons` runs. It needs Node.js 25 or later,
 where the permission model covers the network.
+
+### The addon and xtask
 
 The addon is checked with `cargo fmt`, `cargo clippy -- -D warnings`,
 `cargo deny` and `cargo test` in `native/`. CI runs these in a job of
@@ -211,6 +263,11 @@ connect, bind and send, and the proof is as strong as that:
   folders, and the new names at the top of `/dev/shm`.
 
 ## Tests
+
+A fix comes with a test that fails without it, and a new option, event or error
+code with a test of what it does. A change to how a session behaves is made in
+`TestSession` too, with a test that runs both. A change to the text of a
+document needs none.
 
 The tests cover this package's surface: the loader, the addon's interface,
 and everything the TypeScript layer adds. Underneath's own guarantees are

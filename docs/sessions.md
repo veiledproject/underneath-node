@@ -1,5 +1,21 @@
 # Sessions
 
+How to set up a session, hear from it, divide it and close it. A program that
+only fetches needs none of this: [Getting started](getting-started.md) is
+enough.
+
+| To                                            | Read                                                                                                                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Set an option, or choose the name             | [Options](#options)                                                                                                                                                |
+| Hear what the session does                    | [Events](#events), [Metrics](#metrics)                                                                                                                             |
+| See or refuse what goes outside Tor           | [The gate](#the-gate)                                                                                                                                              |
+| Keep users, sites or parts of the code apart  | [Scopes](#scopes)                                                                                                                                                  |
+| Give a name an address                        | [Names given in code](#names-given-in-code)                                                                                                                        |
+| Close it, and handle signals                  | [Closing and exit](#closing-and-exit), [One session per name](#one-session-per-name-in-a-process)                                                                  |
+| Follow a changed network, or get new circuits | [Suspending, a changed network, and new circuits](#suspending-a-changed-network-and-new-circuits), [Slow relays and lost networks](#slow-relays-and-lost-networks) |
+| Keep, move or delete what it stores           | [State between runs](#state-between-runs)                                                                                                                          |
+| Connect where Tor is blocked                  | [Reaching the Tor network](reaching-tor.md)                                                                                                                        |
+
 A session is the Tor client that every connection made through it uses,
 with the rules for what may go around it. The module functions that
 connect, listen or look up take a `session` option, and a call that names

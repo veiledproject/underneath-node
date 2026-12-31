@@ -1,5 +1,15 @@
 # Getting started
 
+You need Node.js 22.19 or later on the 22 line, or 24 or later, on one of the
+[platforms supported](limitations.md#platforms), and a project with a
+`package.json`. At the end, a program of yours has fetched a page through Tor.
+
+**If the use of Tor may put your users at risk,** read
+[Choose how to connect](reaching-tor.md#choose-how-to-connect) first. By
+default the first connection goes to Tor's public relays, and whoever watches
+the network can see that. Installing the package connects to npm alone, and
+importing it connects to nothing.
+
 ## Install
 
 ```sh
@@ -9,9 +19,7 @@ npm install underneath
 pnpm (`pnpm add underneath`) and Yarn (`yarn add underneath`) work the
 same way, and Yarn's Plug'n'Play needs no extra setting. npm installs the
 prebuilt native addon for the platform it runs on, as an optional
-dependency: nothing is compiled and nothing is downloaded at install
-time. The package needs Node.js 22.19 or later on the 22 line, or 24 or
-later.
+dependency. Nothing is compiled, and no script runs at install time.
 
 The package is written in TypeScript and ships its declarations. It is
 made of ES modules, which CommonJS code loads with `require()` as well,
@@ -43,6 +51,19 @@ modules have.
 | `underneath/dns/promises` | `node:dns/promises`                |
 | `underneath/testing`      | a session for tests, in memory     |
 
+### Check what npm installed
+
+npm records for each package which workflow of which repository built it. In
+your project's folder, this compares the signatures and that record for
+everything installed:
+
+```sh
+npm audit signatures
+```
+
+It shows that the files are those npm got from the project's release
+workflow. It does not show that the code is free of faults.
+
 ## The first connection
 
 `underneath/net` connects as `node:net` does:
@@ -65,8 +86,9 @@ client built into the package. There is no daemon to run and no proxy to
 configure.
 
 The first connection of a process takes longer than the rest, since the
-client first joins the Tor network. It is faster on the next run, from
-what the session kept of this one.
+client first joins the Tor network: a few seconds, or up to a minute on a
+slow network. It is faster on the next run, from what the session kept of this
+one. If nothing comes, see [When it does not work](trouble.md).
 
 The request above is plain HTTP, so the relay that connects to the
 server on the program's behalf, the exit relay, can read it, as anyone
@@ -89,6 +111,23 @@ console.log(await response.text());
 It takes the same arguments as the global `fetch` and returns the same
 `Response`. TLS, HTTP/1.1 and HTTP/2 are Node's own; only the connection
 underneath is this package's.
+
+### Check that it went through Tor
+
+The Tor Project has a page that says whether a request came from an exit
+relay:
+
+```ts
+import { fetch } from 'underneath';
+
+const response = await fetch('https://check.torproject.org/api/ip');
+console.log(await response.text());
+```
+
+It prints a line such as `{"IsTor":true,"IP":"192.0.2.7"}`, with the address of
+the exit relay. Your own address there would mean that the request did not go
+through the package. The page may not know a new relay yet: `false` beside an
+address that is not yours is no leak.
 
 ## A session
 
@@ -132,13 +171,22 @@ console.log(response.status);
 await response.body?.cancel();
 ```
 
-`await using` needs Node.js 24 or later, or a compiler that lowers it
-to plain JavaScript, as TypeScript does for an older `target`. On
-Node.js 22, call `close()` in a `finally` block instead.
+`await using` needs Node.js 24.5 or later, or a compiler that lowers it
+to plain JavaScript, as TypeScript does for an older `target`. Node.js 24.0 to
+24.4 may leave the session open where a function inside the block uses it. On
+those and on Node.js 22, call `close()` in a `finally` block instead.
 
 Closing seals what the session keeps for the next run. A script ends on
 its own once its sockets have closed: an idle session does not keep the
 event loop alive.
+
+## Undo it
+
+`npm uninstall underneath` removes the package. What sessions kept for the
+next run stays in the user's cache folder: before you uninstall, delete it with
+[`purge()`](sessions.md#deleting-what-is-kept), which also deletes the onion
+keys kept under that name, and their addresses with them. The name is
+`'default'` for calls that named no session.
 
 ## Examples
 
@@ -167,6 +215,7 @@ Before writing code that uses the network, read node_modules/underneath/skills/u
 
 ## Next
 
+- [When it does not work](trouble.md): what you see, and what to do.
 - [The three levels of protection](protection.md): what goes through Tor,
   and how to make sure nothing else leaves.
 - [Moving code over](modules.md) from `node:net`, `http` and `fetch`.

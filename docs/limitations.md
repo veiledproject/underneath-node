@@ -1,5 +1,10 @@
 # Limitations
 
+What the package protects, what it does not, and what it leaves out. Read
+[What Tor protects](#what-tor-protects) and
+[What each observer sees](#what-each-observer-sees) before you rely on it, and
+look the rest up.
+
 ## What Tor protects
 
 The package protects the network path: the servers a program reaches
@@ -15,6 +20,46 @@ modules, other libraries that open sockets themselves, other native
 addons and child processes go directly, unless
 [the defaults switch or the lock](protection.md) covers them; that
 chapter says exactly what each covers.
+
+Code in the same process is trusted. A library that means harm can read what
+the application reads, and connect by itself. The lock stops only Node's own
+networking.
+
+## What each observer sees
+
+| Who                                                         | Sees                                                                                                                           | Does not see                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| Whoever watches the machine's network, such as its provider | that the machine uses Tor, or what [a bridge shows in its place](reaching-tor.md#what-the-network-can-see); when, and how much | which servers are reached, and what is sent |
+| The first relay, or the bridge                              | the machine's address                                                                                                          | the server, and what is sent                |
+| The exit relay                                              | the server's name or address and port, and all that is sent without TLS                                                        | the machine's address                       |
+| The server                                                  | the exit relay's address, and all that the program sends                                                                       | the machine's address                       |
+| An onion service, or a client of one                        | what the other sends                                                                                                           | where the other runs                        |
+| The local network, for a connection that passes the gate    | that connection, as any other on it                                                                                            |                                             |
+| Someone who reads the machine's disk                        | that the application kept [state](sessions.md#state-between-runs), sealed, and when it was written                             | what the application connected to           |
+
+Whoever watches both the machine and the server can compare times and
+amounts, and so link the two. Tor does not prevent this.
+
+## What the package connects to by itself
+
+Installing, importing and creating a session connect to nothing. Once a
+session is first used, its Tor client connects to the Tor network and stays
+connected until the session closes. There is no telemetry and no check for
+updates: `'outdated'` comes from what the Tor network itself publishes. An
+automatic session may also ask the Tor Project for bridges, unless
+`fetchBridges` is `false`.
+
+## What each setting gives up
+
+| Setting                                | What it gives up                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `persist: false`                       | Each start takes longer, and enters the Tor network by new relays. Over many starts, more relays get to see the machine's address |
+| `persist: 'freshGuards'`               | The same, but for the longer start                                                                                                |
+| `reach: 'automatic'`                   | It tries the public relays first and may ask openly for bridges, which the network can see                                        |
+| `transports`                           | It runs a program outside the gate, which the application has to trust                                                            |
+| `exit: { keep: true }` of a scope      | A site sees one address for longer, and can link the visits made from it                                                          |
+| `clientPadding: 0` of an onion address | Whoever knows the address can count [the clients it admits](onion-services.md#how-many-clients-an-address-shows)                  |
+| `identity`                             | Whoever has it and the file can open the kept state on another machine                                                            |
 
 ## What is left out
 

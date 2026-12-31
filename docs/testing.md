@@ -7,6 +7,17 @@ demand. `underneath/testing` provides a session that runs every
 connection in memory instead. It comes with the package, and is loaded
 only when a test imports it.
 
+| To                                               | Read                                                                      |
+| ------------------------------------------------ | ------------------------------------------------------------------------- |
+| Run code against a server in the test            | [TestSession](#testsession), [Routes](#routes)                            |
+| Answer a lookup                                  | [Lookups](#lookups)                                                       |
+| Make a connection fail, stall or break           | [Faults](#faults)                                                         |
+| Send the session's events and metrics            | [Events](#events), [Metrics](#metrics)                                    |
+| Test onion services or datagrams                 | [Onion services](#onion-services), [Datagrams](#datagrams)                |
+| Test code that uses Node's own `fetch`           | [Plain fetch and http.get](#plain-fetch-and-httpget)                      |
+| Know what a passing test does not show           | [What a test session does not model](#what-a-test-session-does-not-model) |
+| Combine it with nock, `MockAgent` or fake timers | [With other tools](#with-other-tools)                                     |
+
 ## TestSession
 
 A `TestSession` is a `Session`, with the same interface, so code under

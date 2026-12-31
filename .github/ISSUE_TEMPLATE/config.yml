@@ -9,5 +9,6 @@ contact_links:
   - name: Read the guide
     url: https://github.com/veiledproject/underneath-node/blob/main/docs/README.md
     about: >-
-      How to use the package, what goes through Tor and what does not, how
+      How to use the package, what to do when it does not work, what goes
+      through Tor and what does not, how
       it differs from Node's own modules, and its known limitations.

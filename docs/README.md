@@ -9,6 +9,7 @@ children:
   Onion services: onion-services.md
   Moving code over: modules.md
   Errors: errors.md
+  When it does not work: trouble.md
   Testing: testing.md
   Onion services with web frameworks: frameworks.md
   Limitations: limitations.md
@@ -34,9 +35,10 @@ package's declarations, is at
 | Run or reach a server on an onion address                                                | [Onion services](onion-services.md)                 |
 | Serve Express, Fastify, Koa or Hono on one                                               | [Onion services with web frameworks](frameworks.md) |
 | Move from `node:net`, `tls`, `http`, `https`, `http2`, `dns`, `dgram`, `fetch` or undici | [Moving code over](modules.md)                      |
-| Handle a failure                                                                         | [Errors](errors.md)                                 |
+| Find out why something does not work                                                     | [When it does not work](trouble.md)                 |
+| Handle a failure in code                                                                 | [Errors](errors.md)                                 |
 | Test with no network                                                                     | [Testing](testing.md)                               |
-| Know what the package does not do                                                        | [Limitations](limitations.md)                       |
+| Know what is protected, what is not, and what each observer sees                         | [Limitations](limitations.md)                       |
 
 **Using a coding agent?** Point it to the
 [Underneath skill](https://github.com/veiledproject/underneath-node/blob/v0.2.10/skills/underneath/SKILL.md):

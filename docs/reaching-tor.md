@@ -5,6 +5,16 @@ connects to Tor's public relays, and nothing needs to be set. Where those are
 blocked, or where using them would be noticed, `reach` says what else the
 session may try.
 
+| To                                    | Read                                                                                                        |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Pick a value for `reach`              | [Choose how to connect](#choose-how-to-connect), [What each choice tries](#what-each-choice-tries-in-order) |
+| Write or understand a bridge line     | [Supported bridges](#supported-bridges)                                                                     |
+| Show a user how the start goes        | [How a start goes](#how-a-start-goes)                                                                       |
+| Go another way without a restart      | [Change the way while running](#change-the-way-while-running)                                               |
+| Test a bridge, or get one             | [Try a bridge](#try-a-bridge), [Get bridges from the Tor Project](#get-bridges-from-the-tor-project)        |
+| Decide who looks up a bridge's server | [The lookup of a bridge's server](#the-lookup-of-a-bridges-server)                                          |
+| Know what this shows, and to whom     | [What the network can see](#what-the-network-can-see)                                                       |
+
 ## Choose how to connect
 
 | What you want                                                    | `reach`                                      | You also need                                      |
