@@ -48,7 +48,7 @@ SYSTEM = {
     "Mach-O": re.compile(r"/(usr/lib|System/Library)/(?!.*\.\./).+"),
     # With the Universal C runtime by its API sets, which Windows 10 has.
     "PE": re.compile(
-        r"(kernel32|ntdll|advapi32|ws2_32|bcrypt|bcryptprimitives|combase|ole32|oleaut32|pdh"
+        r"(kernel32|ntdll|ktmw32|advapi32|ws2_32|bcrypt|bcryptprimitives|combase|ole32|oleaut32|pdh"
         r"|shell32|user32|gdi32|secur32|crypt32|ncrypt|iphlpapi|userenv|dbghelp|psapi|powrprof"
         r"|shlwapi|rpcrt4|synchronization|setupapi|cfgmgr32|newdev|dnsapi|fwpuclnt|msvcrt"
         r"|winmm|comctl32|comdlg32|dwmapi|uxtheme|imm32|version|wtsapi32|netapi32|mswsock"

@@ -9,6 +9,8 @@ decides: `rust:1.90.0@sha256:…`. Without the digest, the same commit builds fr
 another image tomorrow. One tag has one digest in the whole project, so an
 update forgets no file. An action of someone else's in a workflow has the whole hash
 of a commit. What this can't read of a workflow, such as `uses` within braces, fails.
+Each path that a workflow gives to `hashFiles` is that of a file in git. For another it
+gives an empty text and no error, and the cache that has it in its key never changes.
 
 A file fetched by ADD has its checksum, there or in a RUN of the same stage that gives
 its path to `sha256sum --check`. After each curl or wget in a RUN, a script in its lines
@@ -426,6 +428,29 @@ def workflow(text):
     return images, wrong
 
 
+def unhashed(text, files):
+    """Returns the line and the path of each that `hashFiles` is given and that is none
+    of `files`. What an expression gives as a path is left out."""
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        for call in re.finditer(r"\bhashFiles\(", line, re.I):
+            inside = line[call.end():closing(line, call.end() - 1)]
+            for path in re.findall(r"'([^']*)'", inside):
+                if "{" not in path and not path.startswith("!") and not matches(path, files):
+                    found.append((number, path))
+    return found
+
+
+def matches(pattern, files):
+    """Whether a pattern of `hashFiles` has a file, or a folder with one."""
+    signs = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    words = re.split(r"(\*\*/|\*\*|\*|\?)", re.sub(r"^(\./)+", "", pattern).rstrip("/"))
+    whole = "".join(signs.get(word) or re.escape(word) for word in words)
+    return any(re.fullmatch(whole + "(?:/.*)?", file) for file in files)
+
+
 def short(image):
     """Returns the name of an image without what Docker adds of itself."""
     return re.sub(r"^(?:(?:index\.|registry-1\.)?docker\.io/)?(?:library/)?", "", image)
@@ -456,7 +481,9 @@ def main():
     channel = re.search(r"^[^#\n]*?\bchannel\s*=\s*[\"'](\d+\.\d+\.\d+)[\"']", toolchain.read_text(encoding="utf-8"),
                         re.M) if toolchain.is_file() else None
     problems, digests, count, used = [], {}, 0, {"allow": set(), "rust": set()}
-    for name in sorted(filter(None, listed.stdout.decode().split("\0"))):
+    names = sorted(filter(None, listed.stdout.decode().split("\0")))
+    files = [name for name in names if (root / name).is_file()]
+    for name in names:
         path, base = root / name, name.rsplit("/", 1)[-1].lower()
         if not path.is_file():
             continue
@@ -472,6 +499,9 @@ def main():
             problems.append(f"{name} can't be read as text")
             continue
         problems += [f"{name}:{line}: {why}" for line, why in wrong]
+        if read is workflow:
+            problems += [f"{name}:{line}: hashFiles is given {path}, which is no file in git"
+                         for line, path in unhashed((root / name).read_text(encoding="utf-8"), files)]
         for line, image in images:
             count += 1
             if short(image) in allow:
