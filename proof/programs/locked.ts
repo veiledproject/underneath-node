@@ -10,7 +10,7 @@ import { fetch, isNetworkLocked, restoreDefaults, Session, useForDefaults } from
 import dns, { type LookupAddress } from 'underneath/dns';
 import net from 'underneath/net';
 
-import { connected, head, ONCE, PAGE, passed, retried, taken } from './support.ts';
+import { connected, head, ONCE, passed, retried, taken } from './support.ts';
 
 if (!isNetworkLocked()) {
   throw new Error('the network is not locked');
@@ -25,8 +25,8 @@ if (refusal.code !== 'ERR_ACCESS_DENIED') {
 }
 
 const session = new Session({ name: 'proof', persist: false, requireLock: true });
-const status = await retried(session, 'fetch', async () => {
-  const response = await fetch(PAGE, { headers: ONCE, session });
+const status = await retried(session, 'fetch', async (page) => {
+  const response = await fetch(page, { headers: ONCE, session });
   await response.arrayBuffer();
   return taken(response.status);
 });
@@ -41,8 +41,8 @@ const found = await retried(session, 'dns.lookup', () =>
   )('example.com'),
 );
 useForDefaults({ session });
-const fetched = await retried(session, "Node's fetch", async () => {
-  const response = await globalThis.fetch(PAGE, { headers: ONCE });
+const fetched = await retried(session, "Node's fetch", async (page) => {
+  const response = await globalThis.fetch(page, { headers: ONCE });
   await response.arrayBuffer();
   return taken(response.status);
 });

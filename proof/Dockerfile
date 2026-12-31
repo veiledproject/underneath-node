@@ -7,7 +7,7 @@ FROM rust:1.101.0@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af95
 # strace records the scenarios' system calls. The distribution's package is
 # whatever is current when the image is built; its version is printed, so a
 # change shows in the build log. The list of relays is fetched by the
-# proof's runner in Node.js.
+# proof's runner, with curl.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends strace \
  && rm -rf /var/lib/apt/lists/* \

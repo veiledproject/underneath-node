@@ -23,33 +23,37 @@ export async function within<T>(ms: number, what: string, promise: Promise<T>): 
 }
 
 /**
- * Runs `attempt` up to three times, with fresh circuits in between, because
+ * Runs `attempt` up to six times, with fresh circuits in between, because
  * one exit relay may fail, or be refused by a server, where another
- * succeeds. Each attempt has two minutes.
+ * succeeds. Each attempt has two minutes, and is given another of `PAGES`.
  */
 export async function retried<T>(
   session: Session,
   what: string,
-  attempt: () => Promise<T>,
+  attempt: (page: string) => Promise<T>,
 ): Promise<T> {
   let last: unknown;
-  for (let tries = 0; tries < 3; tries += 1) {
+  for (let tries = 0; tries < 6; tries += 1) {
     try {
-      return await within(120_000, what, attempt());
+      return await within(120_000, what, attempt(PAGES[tries % PAGES.length] ?? PAGES[0]));
     } catch (error) {
       last = error;
       console.error(`${what}: ${String(error)}`);
     }
     session.networkChanged();
   }
-  throw new Error(`${what} failed three times`, { cause: last });
+  throw new Error(`${what} failed six times`, { cause: last });
 }
 
 /**
- * The page the programs fetch over https: a short answer from a server of
- * the Tor Project's, which serves every exit relay. Others may refuse them.
+ * The pages the programs fetch over https, one for each attempt in turn.
+ * Every server refuses some exit relays, and seldom the same ones.
  */
-export const PAGE = 'https://check.torproject.org/api/ip';
+const PAGES = [
+  'https://check.torproject.org/api/ip',
+  'https://www.torproject.org/',
+  'https://example.com/',
+] as const;
 
 /**
  * The headers of a request whose connection is not kept for the next one,

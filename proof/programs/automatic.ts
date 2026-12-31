@@ -4,7 +4,7 @@
 
 import { fetch, Session } from 'underneath';
 
-import { ONCE, PAGE, passed, retried, taken } from './support.ts';
+import { ONCE, passed, retried, taken } from './support.ts';
 
 const asked: string[] = [];
 const session = new Session({
@@ -20,8 +20,8 @@ const session = new Session({
 session.on('notReached', ({ way, reason }) => {
   console.error(`${way}: ${reason}`);
 });
-const status = await retried(session, 'fetch', async () => {
-  const response = await fetch(PAGE, { headers: ONCE, session });
+const status = await retried(session, 'fetch', async (page) => {
+  const response = await fetch(page, { headers: ONCE, session });
   await response.arrayBuffer();
   return taken(response.status);
 });
