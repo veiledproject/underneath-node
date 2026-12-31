@@ -160,7 +160,7 @@ fails on:
   address it did not name, or to the proxy its environment names;
 - a socket that is not TCP, a raw, packet or ICMP socket, or a datagram;
 - reading the resolver's files, or connecting to a Unix socket, such as
-  a resolver's or nscd's, or to port 53 anywhere but a relay;
+  a resolver's, or nscd's where it answers, or to port 53 anywhere but a relay;
 - reading a file of the user database more than once;
 - binding a socket to a public address, to every interface, or to a
   private address it did not name, and listening on anything but a private
@@ -172,8 +172,8 @@ fails on:
 - a call or a line the reader cannot parse, a stream socket that is not
   TCP, or an open whose path the record does not show, none of which is
   ever taken for harmless;
-- a record that is incomplete, an exit with an error, or a run of more than
-  20 minutes;
+- a record that is incomplete, an exit with an error, or a run that takes
+  longer than it may, 20 minutes unless `scenarios.json` says more;
 - a file left in its home, cache or temporary folder, or in `/dev/shm`,
   other than the kept state of a session that keeps one, or a folder
   there it cannot read;

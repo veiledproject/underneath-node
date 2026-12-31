@@ -47,7 +47,7 @@ export async function retried<T>(
 
 /**
  * The pages the programs fetch over https, one for each attempt in turn.
- * Every server refuses some exit relays, and seldom the same ones.
+ * A server may refuse some exit relays, so each attempt asks another.
  */
 const PAGES = [
   'https://check.torproject.org/api/ip',

@@ -38,7 +38,8 @@
     },
     {
       "name": "defaults",
-      "what": "useForDefaults(), then Node's own fetch, http.get and https.get"
+      "what": "useForDefaults(), then Node's own fetch, http.get and https.get",
+      "minutes": 40
     },
     {
       "name": "local",
@@ -74,6 +75,7 @@
     {
       "name": "locked",
       "what": "fetch, net, dns and the defaults under --permission --allow-addons",
+      "minutes": 50,
       "arguments": [
         "--permission",
         "--allow-addons",
