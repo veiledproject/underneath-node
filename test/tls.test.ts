@@ -115,7 +115,9 @@ describe('underneath/tls', () => {
         session,
         ca: credentials.cert,
       });
-      await once(socket, 'secureConnect');
+      // The server's end too: until then, the client's part of the handshake
+      // may still be on its way out, and the writes stop below.
+      await Promise.all([once(socket, 'secureConnect'), once(answers, 'secureConnection')]);
       const raw = (socket as unknown as { _handle: { _parentWrap: { stream: Duplex } } })._handle
         ._parentWrap.stream;
       // Nothing written from here on is ever done, so the reset comes first.
