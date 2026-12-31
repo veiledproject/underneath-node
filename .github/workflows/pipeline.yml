@@ -446,59 +446,24 @@ jobs:
           ls -l packs
       - uses: $/.github/actions/docker-mirror
       # Each image installs the package and its platform's pack, with no
-      # registry for the addon, and loads it. A change builds no musl pack.
-      - name: Load on the oldest glibc and on musl
+      # network, and loads the addon: Debian 11 with the oldest Node.js the
+      # package supports, whose `engines` have to allow it, and Alpine. A
+      # change builds no musl pack.
+      - name: Load on the oldest glibc and Node.js, and on musl
         shell: bash
-        run: |
-          docker build --quiet --tag underneath-node-glibc ci/glibc
-          pairs=glibc:linux-x64-gnu
-          if [ "$KIND" != change ]; then
-            docker build --quiet --target node --tag underneath-node-alpine ci/musl
-            pairs="$pairs alpine:linux-x64-musl"
-          fi
-          for pair in $pairs; do
-            image=${pair%%:*}
-            platform=${pair#*:}
-            docker run --rm --network none --volume "$PWD/packs:/packs:ro" \
-              "underneath-node-$image" sh -euc '
-                mkdir /app && cd /app && npm init --yes > /dev/null
-                npm install --offline --omit=optional --ignore-scripts /packs/underneath-[0-9]*.tgz \
-                  /packs/veiledproject-underneath-'"$platform"'-*.tgz
-                node --input-type=module -e "
-                  import { loadNative, version } from \"underneath\";
-                  loadNative();
-                  console.log(JSON.stringify(version));
-                "'
-          done
-        env:
-          KIND: ${{ inputs.kind }}
-      # The same installs by the script, which decide nothing yet.
-      - name: Load on the oldest glibc and Node.js, and on musl, by the script
-        continue-on-error: true
         run: |
           load='import { loadNative, version } from "underneath"; loadNative(); console.log(JSON.stringify(version));'
           root=$(ls packs/underneath-[0-9]*.tgz)
+          docker build --quiet --tag underneath-node-glibc ci/glibc
           python3 checks/release/installs.py --image underneath-node-glibc --libc 2.31 --engines \
             --load "$load" "$root" packs/veiledproject-underneath-linux-x64-gnu-*.tgz
           if [ "$KIND" != change ]; then
+            docker build --quiet --target node --tag underneath-node-alpine ci/musl
             python3 checks/release/installs.py --image underneath-node-alpine --libc musl --engines \
               --load "$load" "$root" packs/veiledproject-underneath-linux-x64-musl-*.tgz
           fi
         env:
           KIND: ${{ inputs.kind }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22.19.0
-          package-manager-cache: false
-      # As a user would install it: from its tarball and with no lockfile,
-      # on the oldest Node.js it supports.
-      - name: The package installs with engines enforced
-        shell: bash
-        run: | # zizmor: ignore[adhoc-packages]
-          mkdir "$RUNNER_TEMP/consumer"
-          cd "$RUNNER_TEMP/consumer"
-          npm init --yes > /dev/null
-          npm install --engine-strict --omit=optional --ignore-scripts "$GITHUB_WORKSPACE"/packs/underneath-[0-9]*.tgz
       # What a release publishes, so only where every platform was built.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.kind != 'change'
