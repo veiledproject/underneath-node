@@ -15,8 +15,8 @@ line, or 24 or later. Development needs Node.js 26: `npm run check` runs
 the examples and the guide's code as they are, `await using` among them,
 and the development tools need a recent Node.js.
 
-You need Node.js 26, npm, Python 3.11 or later, which some of the checks
-are written in, the Rust toolchain that
+You need Node.js 26, npm, Python 3.11 or later as `python3`, which
+some of the checks are written in, the Rust toolchain that
 `rust-toolchain.toml` names, which `rustup` installs by itself, and a C
 compiler and linker for the platform, for the C code the addon's
 dependencies build, SQLite and liblzma among them: Xcode's command line
@@ -61,7 +61,7 @@ and Windows, and `main` on every platform. The steps of `npm run check`:
 | `test`                        | the tests, with coverage                                                                          |
 | `doctest`                     | every example typechecked, and run in memory unless it is marked `no-run`                         |
 | `documents`                   | every document's links, headings and code blocks, the skill's form, and what npm packs            |
-| `source`                      | what in the source could go around Underneath, and that images are pinned                         |
+| `source`                      | what in the source could go around Underneath, and that images, actions and downloads are pinned  |
 | `docs`                        | the API reference, which fails on an export without a doc comment                                 |
 | `package:check`               | publint and "Are the types wrong", on the package as npm receives it                              |
 | `unused`                      | Knip: unused files, exports and dependencies                                                      |
@@ -76,14 +76,16 @@ where the permission model covers the network.
 
 The addon is checked with `cargo fmt`, `cargo clippy -- -D warnings`,
 `cargo deny` and `cargo test` in `native/`. CI runs these in a job of
-their own, with a search for `unsafe` in the addon's Rust files.
+their own, with a search for `unsafe` in the addon's Rust files, and the
+same but `cargo deny` in `xtask/`.
 
 `xtask/` is a small Rust program that looks at the package from outside, and
-no part of it. After a change to `native/deny.toml` or to `xtask/`, run:
+no part of it. After a change to `native/deny.toml` or to `xtask/`, run
+these, on Linux or macOS:
 
 ```sh
 cargo run --manifest-path xtask/Cargo.toml -- crates   # the addon bans every crate that could go around Underneath
-cargo test --manifest-path xtask/Cargo.toml            # the reader of the proof's record
+cargo test --manifest-path xtask/Cargo.toml            # its tests, the reader of the proof's record among them
 ```
 
 ## The coverage of the core's interface
@@ -102,8 +104,9 @@ exactly the core version the addon is built on, which Cargo downloads.
 `python3 checks/source/interface.py binding api/coverage.json <interface.json>`
 checks against another file, such as one from the core's development, and
 `python3 checks/source/interface.py changes <old> <new>` lists what differs
-between two. The check lists the planned entries, and fails when an entry
-says that the package offers a name that it does not have, or when the core:
+between two. `npm run coverage` also fails when an entry
+says that the package offers a name that it does not have. The check lists the
+planned entries, and fails when the core:
 
 - adds a group, or an item to an offered or planned group: the group or
   item has no entry;
@@ -136,7 +139,7 @@ lose their entries with it.
 
 ```sh
 npm run proof           # every scenario
-npm run proof onion     # the scenarios whose names contain "onion"
+npm run proof onion     # the scenarios whose names contain "onion", and the control
 ```
 
 The proof shows at run time that a Node.js program using the package
@@ -156,8 +159,8 @@ fails on:
 - a connection to a public address that is not a Tor relay, to a private
   address it did not name, or to the proxy its environment names;
 - a socket that is not TCP, a raw, packet or ICMP socket, or a datagram;
-- reading the resolver's files, or connecting to a resolver's or nscd's
-  socket, or to port 53 anywhere but a relay;
+- reading the resolver's files, or connecting to a Unix socket, such as
+  a resolver's or nscd's, or to port 53 anywhere but a relay;
 - reading a file of the user database more than once;
 - binding a socket to a public address, to every interface, or to a
   private address it did not name, and listening on anything but a private
@@ -169,6 +172,8 @@ fails on:
 - a call or a line the reader cannot parse, a stream socket that is not
   TCP, or an open whose path the record does not show, none of which is
   ever taken for harmless;
+- a record that is incomplete, an exit with an error, or a run of more than
+  20 minutes;
 - a file left in its home, cache or temporary folder, or in `/dev/shm`,
   other than the kept state of a session that keeps one, or a folder
   there it cannot read;
@@ -180,7 +185,7 @@ relays the client may reach before it has a directory, which Underneath
 gives. `xtask/src/traces/` runs the scenarios and reads the record, and
 its tests run offline, with `cargo test --manifest-path xtask/Cargo.toml`.
 What the rules would otherwise catch is allowed in `proof/scenarios.json`,
-with its reason. The `idle` scenario, which loads the package and connects
+with its reason where the rules ask for one. The `idle` scenario, which loads the package and connects
 nowhere, shows what Node.js does on its own. The proof also runs a control,
 a program that goes around Tor, and fails unless that is caught.
 
@@ -199,9 +204,9 @@ connect, bind and send, and the proof is as strong as that:
 - The reader follows every thread and process (`strace -f`), keeps the
   descriptors of each process apart, and fails on what it cannot read.
   Unix sockets the program binds or listens on are not checked, since
-  the network cannot reach them. Node's own calls at startup are
-  allowed by removing their first occurrence in each record, not by
-  comparing with a separate run.
+  the network cannot reach them. What Node.js does on its own at
+  startup is allowed in `proof/scenarios.json`, not by comparing with a
+  separate run.
 - The folders inspected are the scenario's home, cache and temporary
   folders, and the new names at the top of `/dev/shm`.
 
@@ -241,7 +246,8 @@ characters. The body says why, where the first line does not.
 
 The areas are `native`, `loader`, `net`, `dgram`, `tls`, `http`, `http2`,
 `dns`, `fetch`, `onion`, `session`, `testing`, `docs`, `tests`, `proof`,
-`ci` and `deps`. A change to the whole package, such as a release, names
+`ci` and `deps`. A change to `checks/` is of `tests`, and one to `xtask/` of
+`proof`. A change to the whole package, such as a release, names
 none: `Release 0.1.0`.
 
 ## Versions
@@ -291,8 +297,9 @@ Underneath its addon is built on:
 - `version.core` reports it at run time, and `npm view underneath@<version>
 underneath.core` shows it before installing;
 - its `CHANGELOG.md` entry opens with "Built on Underneath X.Y.Z.", and the
-  release gate (`scripts/release-check.ts`) refuses a release whose entry
-  names any other version;
+  release gate refuses a release whose entry names any other version. The
+  gate is `scripts/release-check.ts`, after `checks/release/ready.py`, which
+  checks the tag, the versions, the changelog's date and the dependencies;
 - the GitHub release's title names it.
 
 **The platform packages** carry the package's version exactly, since

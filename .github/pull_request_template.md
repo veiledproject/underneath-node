@@ -3,8 +3,8 @@
 The rules every change follows are in
 [CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/main/CONTRIBUTING.md#rules).
 
-- [ ] `npm run check` passes and, after a change in `native/`, the Cargo
-      commands that CONTRIBUTING.md lists.
+- [ ] `npm run check` passes and, after a change in `native/` or `xtask/`,
+      the Cargo commands that CONTRIBUTING.md lists.
 - [ ] Nothing of the application's leaves the machine outside Tor or is looked
       up on it, and every step outside Tor goes through the gate.
 - [ ] A module that follows one of Node's keeps its shape. A new difference is
