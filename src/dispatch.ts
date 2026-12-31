@@ -1085,6 +1085,15 @@ export class Engine implements Watcher {
       entry.goaway = true;
     }
     let trailers: string[] = [];
+    /** The length the response declares for its body, and what of it has come. */
+    let declared: number | undefined;
+    let received = 0;
+    const cutOff = (): Error =>
+      dispatchError(
+        'SocketError',
+        'UND_ERR_SOCKET',
+        `HTTP/2 stream closed before the response ended (code ${String(stream.rstCode)})`,
+      );
     const fail = (error: Error): void => {
       limits.clear();
       release();
@@ -1120,7 +1129,12 @@ export class Engine implements Watcher {
           fail(tooLarge);
           return;
         }
-        sink.response(Number(response[':status']), list, '');
+        const status = Number(response[':status']);
+        const length = response['content-length'];
+        if (length !== undefined && p.method !== 'HEAD' && status !== 204 && status !== 304) {
+          declared = Number(length);
+        }
+        sink.response(status, list, '');
         // The stream's data is read only from here: Node's HTTP/2 may have
         // the first of it before it emits `'response'`, and keeps it until
         // a listener asks.
@@ -1130,6 +1144,7 @@ export class Engine implements Watcher {
             fail(over);
             return;
           }
+          received += chunk.length;
           sink.data(chunk);
         });
         if (controller.paused) {
@@ -1145,6 +1160,14 @@ export class Engine implements Watcher {
     );
     let continued = false;
     stream.once('end', () => {
+      // Node's HTTP/2 ends what is read of a stream that was cut off too,
+      // by a reset or with its connection, and leaves its code to tell. The
+      // code alone does not: a server may reset a stream it has answered in
+      // full, and may cut one off without an error.
+      if (declared === undefined ? stream.rstCode > 0 : received < declared) {
+        fail(cutOff());
+        return;
+      }
       limits.clear();
       release();
       sink.end(trailers);
@@ -1162,13 +1185,7 @@ export class Engine implements Watcher {
       limits.clear();
       release();
       if (!sink.done) {
-        sink.error(
-          dispatchError(
-            'SocketError',
-            'UND_ERR_SOCKET',
-            `HTTP/2 stream closed before the response ended (code ${String(stream.rstCode)})`,
-          ),
-        );
+        sink.error(cutOff());
       }
     });
     const upload = (): void => {
