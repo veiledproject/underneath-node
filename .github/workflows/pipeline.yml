@@ -106,24 +106,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: list
-        run: |
-          include=$(jq -ce --arg kind "$KIND" \
-            'map(select($kind != "change" or .change)) | if length > 0 then . else error("no platform") end' \
-            ci/platforms.json)
-          echo "$include" | jq -r '.[].platform'
-          echo "include=$include" >> "$GITHUB_OUTPUT"
-        env:
-          KIND: ${{ inputs.kind }}
-      # The same list read by the action, which decides nothing yet.
       - uses: $/.github/actions/platforms
-        continue-on-error: true
+        id: list
         with:
           file: ci/platforms.json
           only: ${{ inputs.kind == 'change' && 'change' || '' }}
 
   # One job for each platform: the addon built as the release builds it,
-  # checked, packed into its platform package, and that package installed
+  # packed into its platform package, and that package installed
   # and tested wherever this runner can run it.
   platform:
     name: ${{ matrix.platform }}
@@ -223,29 +213,6 @@ jobs:
             --volume "$CARGO_TARGET_DIR:/target" --env CARGO_TARGET_DIR=/target \
             --volume "$HOME/.cargo/registry:/usr/local/cargo/registry" \
             underneath-node-musl /src/ci/build.sh "$TARGET"
-
-      # The addon names only libraries every machine of its platform has,
-      # and, with glibc, needs glibc 2.17 at most.
-      - name: The addon needs only the system's libraries
-        run: node scripts/linked.ts dist/native/*.node
-      # The same by the other reader, which decides nothing yet.
-      - name: The addon's libraries, read again
-        continue-on-error: true
-        run: python3 checks/release/linked.py dist/native/*.node
-      - name: The addon needs glibc 2.17 at most
-        if: matrix.build == 'zig' || matrix.build == 'cross'
-        run: |
-          # readelf reads the symbols of every architecture, as objdump does not.
-          needed=$(readelf --dyn-syms -W dist/native/*.node | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
-          if [ -z "$needed" ]; then
-            echo "the addon names no glibc version" >&2
-            exit 1
-          fi
-          echo "the addon needs glibc $needed"
-          if [ "$(printf '%s\n2.17\n' "$needed" | sort -V | tail -1)" != 2.17 ]; then
-            echo "the addon needs glibc $needed, newer than 2.17" >&2
-            exit 1
-          fi
 
       # The platform package as the release publishes it: the addon, the
       # licence, and the licences of every crate the addon is built from.
@@ -434,6 +401,11 @@ jobs:
           pattern: pack-*
           path: packs
           merge-multiple: true
+      # Each addon is for the system, processor and C library that its package
+      # names, needs only libraries that every such machine has, and, with
+      # glibc, needs glibc 2.17 at most. It reads the files of every system.
+      - name: The addons need only the system's libraries
+        run: python3 checks/release/linked.py --glibc 2.17 packs/veiledproject-underneath-*.tgz
       - run: npm ci
       - run: npm run build
       - run: npm run add-platforms

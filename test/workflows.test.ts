@@ -1,11 +1,12 @@
-// The workflows refer only to what GitHub can run: an action pinned by its
-// full commit, an action of this repository, or a workflow of it that other
-// workflows may call. The last two are named in GitHub's self-repository form
-// (`$/`), which resolves to the commit that runs rather than to files in the
-// workspace. A reference GitHub cannot resolve fails only when the workflow
-// runs, which for the release is when a version is tagged. The versions of the tools the workflows and
-// images name agree with the one place each is set, since Dependabot
-// updates some of those places and not the others.
+// The workflows refer only to what GitHub can run: an action of this
+// repository, or a workflow of it that other workflows may call, each named in
+// GitHub's self-repository form (`$/`), which resolves to the commit that runs
+// rather than to files in the workspace. A reference GitHub cannot resolve
+// fails only when the workflow runs, which for the release is when a version
+// is tagged. The versions of the tools the workflows and images name agree
+// with the one place each is set, since Dependabot updates some of those
+// places and not the others. checks/source/pinned.py has the rest: actions of
+// others by their full commit, images by digest, and the version of Rust.
 
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -39,9 +40,7 @@ function problems(name: string, text: string): string[] {
       return [`${where} names this repository by a path; use $/`];
     }
     if (!target.startsWith('$/')) {
-      return /^[\w.-]+\/[\w.-]+(?:\/[\w./-]+)?@[0-9a-f]{40}$/.test(target)
-        ? []
-        : [`${where} is not an action pinned by its full commit`];
+      return [];
     }
     const action = /^\$\/(\.github\/actions\/[\w-]+)$/.exec(target)?.[1];
     if (action !== undefined) {
@@ -62,7 +61,7 @@ function problems(name: string, text: string): string[] {
 }
 
 describe('the workflows', () => {
-  it('use actions pinned by commit, and actions and callable workflows of this repository', () => {
+  it('use actions and callable workflows that this repository has', () => {
     assert.ok(workflows.includes('release.yml'));
     for (const name of workflows) {
       assert.deepEqual(problems(name, readFileSync(join(folder, name), 'utf8')), []);
@@ -73,7 +72,6 @@ describe('the workflows', () => {
     assert.equal(problems('x.yml', '    uses: ./.github/workflows/pipeline.yml\n').length, 1);
     assert.equal(problems('x.yml', '    uses: $/.github/workflows/none.yml\n').length, 1);
     assert.equal(problems('x.yml', '      - uses: $/.github/actions/none\n').length, 1);
-    assert.equal(problems('x.yml', '      - uses: actions/checkout@v7\n').length, 1);
     assert.deepEqual(problems('x.yml', '    uses: $/.github/workflows/pipeline.yml\n'), []);
     assert.ok(!callable('on:\n  push:\n\njobs:\n  workflow_call:\n'));
   });
@@ -108,27 +106,6 @@ describe('the platforms the pipeline builds', () => {
 describe('the versions the workflows and images name', () => {
   const root = join(import.meta.dirname, '..');
   const read = (path: string): string => readFileSync(join(root, path), 'utf8');
-  const images = [
-    'ci/musl/Dockerfile',
-    'ci/emulated/Dockerfile',
-    'ci/glibc/Dockerfile',
-    'proof/Dockerfile',
-  ];
-
-  it('are the Rust of rust-toolchain.toml in every image that builds', () => {
-    const channel = /^channel = "([^"]+)"/m.exec(read('rust-toolchain.toml'))?.[1];
-    assert.ok(channel !== undefined);
-    const named = images.flatMap((path) =>
-      [...read(path).matchAll(/^FROM\s+(?:--platform=\S+\s+)?rust:([\w.]+?)(?:-[a-z]\w*)?@/gm)].map(
-        (found) => `${path}: ${found[1] ?? ''}`,
-      ),
-    );
-    assert.ok(named.length >= 3, named.join(', '));
-    for (const entry of named) {
-      assert.ok(entry.endsWith(`: ${channel}`), `${entry}, not ${channel}`);
-    }
-  });
-
   it('are the oldest Node.js the package supports, wherever a workflow or image names 22', () => {
     const { engines } = JSON.parse(read('package.json')) as { engines: { node: string } };
     const oldest = /^\^(22\.\d+\.\d+)/.exec(engines.node)?.[1];
