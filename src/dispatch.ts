@@ -1085,22 +1085,77 @@ export class Engine implements Watcher {
       entry.goaway = true;
     }
     let trailers: string[] = [];
-    /** The length the response declares for its body, and what of it has come. */
-    let declared: number | undefined;
-    let received = 0;
+    // Node's HTTP/2 ends what is read of a stream that was cut off, by a
+    // reset or with its connection, as it ends a whole one, and a server may
+    // reset a stream that it has answered in full. What tells them apart is
+    // that the end the server sent comes while the stream is still open.
+    let whole = false;
+    const push = stream.push.bind(stream);
+    stream.push = (chunk: unknown, encoding?: BufferEncoding): boolean => {
+      if (chunk === null && !stream.closed) {
+        whole = true;
+      }
+      return push(chunk, encoding);
+    };
+    let responded = false;
+    let ended = false;
+    let failed = false;
+    /** Whether the handler has heard of the response in this turn. */
+    let fresh = false;
+    /** Data that came before the handler could take it. */
+    const early: Buffer[] = [];
+    const fail = (error: Error): void => {
+      if (failed) {
+        return;
+      }
+      failed = true;
+      limits.clear();
+      release();
+      if (!stream.destroyed) {
+        stream.close(nodeHttp2.constants.NGHTTP2_CANCEL);
+      }
+      if (fresh && !controller.aborted) {
+        // Node's `fetch` makes the body of its response in the turns after
+        // it hears of it, and one that failed before would never end.
+        setImmediate(() => {
+          sink.error(error);
+        });
+      } else {
+        sink.error(error);
+      }
+    };
     const cutOff = (): Error =>
       dispatchError(
         'SocketError',
         'UND_ERR_SOCKET',
         `HTTP/2 stream closed before the response ended (code ${String(stream.rstCode)})`,
       );
-    const fail = (error: Error): void => {
-      limits.clear();
-      release();
-      if (!stream.destroyed) {
-        stream.close(nodeHttp2.constants.NGHTTP2_CANCEL);
+    const give = (chunk: Buffer): void => {
+      const over = limits.data(chunk.length);
+      if (over !== undefined) {
+        fail(over);
+        return;
       }
-      sink.error(error);
+      sink.data(chunk);
+    };
+    /** Hands on what came early, and the end once nothing is left before it. */
+    const flush = (): void => {
+      while (responded && !failed && !controller.paused) {
+        const chunk = early.shift();
+        if (chunk === undefined) {
+          break;
+        }
+        give(chunk);
+      }
+      if (ended && !failed && !sink.done && early.length === 0) {
+        limits.clear();
+        release();
+        sink.end(trailers);
+        if (expecting && !continued && !stream.destroyed) {
+          // The server answered without 100 Continue: the body is not sent.
+          stream.close();
+        }
+      }
     };
     controller.onAbort = fail;
     controller.onPause = () => {
@@ -1109,7 +1164,10 @@ export class Engine implements Watcher {
     };
     controller.onResume = () => {
       limits.resume();
-      stream.resume();
+      flush();
+      if (!controller.paused) {
+        stream.resume();
+      }
     };
     stream.on(
       'headers',
@@ -1129,29 +1187,30 @@ export class Engine implements Watcher {
           fail(tooLarge);
           return;
         }
-        const status = Number(response[':status']);
-        const length = response['content-length'];
-        if (length !== undefined && p.method !== 'HEAD' && status !== 204 && status !== 304) {
-          declared = Number(length);
-        }
-        sink.response(status, list, '');
-        // The stream's data is read only from here: Node's HTTP/2 may have
-        // the first of it before it emits `'response'`, and keeps it until
-        // a listener asks.
-        stream.on('data', (chunk: Buffer) => {
-          const over = limits.data(chunk.length);
-          if (over !== undefined) {
-            fail(over);
-            return;
-          }
-          received += chunk.length;
-          sink.data(chunk);
+        responded = true;
+        fresh = true;
+        setImmediate(() => {
+          fresh = false;
         });
+        sink.response(Number(response[':status']), list, '');
+        flush();
         if (controller.paused) {
           stream.pause();
         }
       },
     );
+    // Read from the start: data that nobody reads is lost when the stream is
+    // reset right after it.
+    stream.on('data', (chunk: Buffer) => {
+      if (failed) {
+        return;
+      }
+      if (!responded || controller.paused || early.length > 0) {
+        early.push(chunk);
+      } else {
+        give(chunk);
+      }
+    });
     stream.on(
       'trailers',
       (received: nodeHttp2.IncomingHttpHeaders, _flags: number, raw: unknown) => {
@@ -1160,33 +1219,29 @@ export class Engine implements Watcher {
     );
     let continued = false;
     stream.once('end', () => {
-      // Node's HTTP/2 ends what is read of a stream that was cut off too,
-      // by a reset or with its connection, and leaves its code to tell. The
-      // code alone does not: a server may reset a stream it has answered in
-      // full, and may cut one off without an error.
-      if (declared === undefined ? stream.rstCode > 0 : received < declared) {
+      if (!whole || !responded) {
         fail(cutOff());
         return;
       }
-      limits.clear();
-      release();
-      sink.end(trailers);
-      if (expecting && !continued && !stream.destroyed) {
-        // The server answered without 100 Continue: the body is not sent.
-        stream.close();
-      }
+      ended = true;
+      flush();
     });
     // Every error, not the first alone: a stream destroyed with one may
     // emit another, which would otherwise be uncaught.
+    let broken: Error | undefined;
     stream.on('error', (error: Error) => {
-      fail(error);
+      if (whole) {
+        // The response came first, and may still be read to its end.
+        broken ??= error;
+      } else {
+        fail(error);
+      }
     });
     stream.once('close', () => {
-      limits.clear();
-      release();
-      if (!sink.done) {
-        sink.error(cutOff());
+      if (!ended && !sink.done) {
+        fail(broken ?? cutOff());
       }
+      release();
     });
     const upload = (): void => {
       stream.once('finish', () => {

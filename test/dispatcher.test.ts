@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Http2ServerRequest, Http2ServerResponse, ServerHttp2Stream } from 'node:http2';
+import type { Http2ServerRequest, Http2ServerResponse } from 'node:http2';
 import type { AddressInfo, Socket as NodeSocket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +24,7 @@ import {
   fetch,
   type Session,
 } from '../src/index.ts';
+import { createServer as createNetServer } from '../src/net.ts';
 import { selfSigned } from './certificate.ts';
 import { testSession, until } from './support.ts';
 
@@ -305,68 +306,152 @@ describe('Dispatcher', () => {
       await dispatcher.close();
     });
 
-    it('takes no response over HTTP/2 that was cut off for a whole one', async () => {
-      const cut: Record<string, (stream: ServerHttp2Stream) => void> = {
-        connection: (stream) => stream.session?.destroy(),
-        reset: (stream) => {
-          stream.close(http2.constants.NGHTTP2_CANCEL);
-        },
-        'reset without an error': (stream) => {
-          stream.close(http2.constants.NGHTTP2_NO_ERROR);
-        },
-      };
-      const server = http2.createServer({ session });
-      server.on('stream', (stream, headers) => {
-        stream.on('error', () => undefined);
-        const [, how = '', length] = decodeURIComponent(headers[':path'] ?? '').split('/');
-        if (how === 'whole') {
-          // Answered in full, the rest of the request is not wanted.
-          stream.respond({ ':status': 200, 'content-length': '7' });
-          stream.end('partial', () => {
-            stream.close(http2.constants.NGHTTP2_CANCEL);
+    it(
+      'takes no response over HTTP/2 that was cut off for a whole one',
+      { timeout: 20_000 },
+      async () => {
+        const server = http2.createServer({ session });
+        server.on('stream', (stream, headers) => {
+          stream.on('error', () => undefined);
+          const [, how = '', length] = (headers[':path'] ?? '').split('/');
+          if (how === 'whole') {
+            // Answered in full, the rest of the request is not wanted.
+            stream.respond({ ':status': 200, 'content-length': '7' });
+            stream.end('partial', () => {
+              stream.close(http2.constants.NGHTTP2_CANCEL);
+            });
+            return;
+          }
+          stream.respond({
+            ':status': 200,
+            ...(length === undefined ? {} : { 'content-length': length }),
           });
-          return;
-        }
-        stream.respond({
-          ':status': 200,
-          ...(length === undefined ? {} : { 'content-length': length }),
+          stream.write('partial', () => setTimeout(() => stream.session?.destroy(), 20));
         });
-        stream.write('partial', () => setTimeout(() => cut[how]?.(stream), 20));
-      });
-      const origin = `http://127.0.0.1:${String(await listening(server))}`;
-      const dispatcher = make({ h2Options: { useH2c: true } });
-      const read = async (path: string, body?: Readable): Promise<string> => {
-        const response = await dispatcher.request({
-          origin,
-          path: encodeURI(path),
-          method: body === undefined ? 'GET' : 'POST',
-          ...(body === undefined ? {} : { body }),
-        });
-        return response.body.text();
-      };
-      try {
-        for (const path of [
-          '/connection',
-          '/connection/1000',
-          '/reset',
-          '/reset/1000',
-          '/reset without an error/1000',
-        ]) {
-          await assert.rejects(read(path), { code: 'UND_ERR_SOCKET' }, path);
+        const origin = `http://127.0.0.1:${String(await listening(server))}`;
+        const dispatcher = make({ h2Options: { useH2c: true } });
+        const read = async (path: string, body?: Readable): Promise<string> => {
+          const response = await dispatcher.request({
+            origin,
+            path,
+            method: body === undefined ? 'GET' : 'POST',
+            ...(body === undefined ? {} : { body }),
+          });
+          return response.body.text();
+        };
+        try {
+          for (const path of ['/cut', '/cut/1000']) {
+            await assert.rejects(read(path), { code: 'UND_ERR_SOCKET' }, path);
+          }
+          const body = new PassThrough();
+          body.write('some');
+          assert.equal(await read('/whole', body), 'partial');
+          body.destroy();
+        } finally {
+          await dispatcher.destroy();
+          await new Promise<void>((resolve) => {
+            server.close(() => {
+              resolve();
+            });
+          });
         }
-        const body = new PassThrough();
-        body.write('some');
-        assert.equal(await read('/whole', body), 'partial');
-        body.destroy();
-      } finally {
-        await dispatcher.destroy();
-        await new Promise<void>((resolve) => {
-          server.close(() => {
-            resolve();
+      },
+    );
+
+    it(
+      'tells a whole response over HTTP/2 from one cut off in the same packet',
+      { timeout: 20_000 },
+      async () => {
+        const [DATA, HEADERS, RESET, SETTINGS] = [0, 1, 3, 4];
+        const [END_STREAM, END_HEADERS] = [1, 4];
+        const frame = (type: number, flags: number, stream: number, payload: Buffer): Buffer => {
+          const head = Buffer.alloc(9);
+          head.writeUIntBE(payload.length, 0, 3);
+          head.writeUInt8(type, 3);
+          head.writeUInt8(flags, 4);
+          head.writeUInt32BE(stream, 5);
+          return Buffer.concat([head, payload]);
+        };
+        // The one byte is `:status: 200` in the compression of headers.
+        const ok = (id: number): Buffer => frame(HEADERS, END_HEADERS, id, Buffer.from([0x88]));
+        const data = (id: number, flags: number): Buffer =>
+          frame(DATA, flags, id, Buffer.from('some'));
+        const reset = (id: number, code: number): Buffer =>
+          frame(RESET, 0, id, Buffer.from([0, 0, 0, code]));
+        const { NGHTTP2_NO_ERROR, NGHTTP2_CANCEL } = http2.constants;
+        let answers: (id: number) => Buffer[] = () => [];
+        const server = createNetServer({ session }, (socket) => {
+          socket.on('error', () => undefined);
+          socket.write(frame(SETTINGS, 0, 0, Buffer.alloc(0)));
+          const preface = 24;
+          let held = Buffer.alloc(0);
+          let at = preface;
+          socket.on('data', (chunk) => {
+            held = Buffer.concat([held, chunk]);
+            while (held.length >= at + 9) {
+              const type = held.readUInt8(at + 3);
+              const id = held.readUInt32BE(at + 5);
+              at += 9 + held.readUIntBE(at, 3);
+              if (type === HEADERS) {
+                socket.write(Buffer.concat(answers(id)));
+              }
+            }
           });
         });
-      }
-    });
+        const origin = `http://127.0.0.1:${String(await listening(server))}`;
+        const cases: [string, (id: number) => Buffer[], boolean][] = [
+          [
+            'whole, then reset',
+            (id) => [ok(id), data(id, END_STREAM), reset(id, NGHTTP2_CANCEL)],
+            true,
+          ],
+          ['cut off', (id) => [ok(id), data(id, 0), reset(id, NGHTTP2_CANCEL)], false],
+          ['cut off, no error', (id) => [ok(id), data(id, 0), reset(id, NGHTTP2_NO_ERROR)], false],
+          ['no response', (id) => [reset(id, NGHTTP2_NO_ERROR)], false],
+        ];
+        try {
+          for (const [name, frames, whole] of cases) {
+            answers = frames;
+            for (const how of ['fetch', 'request', 'request with an open body']) {
+              const dispatcher = make({ h2Options: { useH2c: true } });
+              const body = new PassThrough();
+              body.write('open');
+              const read = async (): Promise<string> => {
+                if (how === 'fetch') {
+                  return (await fetch(origin, { dispatcher })).text();
+                }
+                const open = how !== 'request';
+                const response = await dispatcher.request({
+                  origin,
+                  path: '/',
+                  method: open ? 'POST' : 'GET',
+                  ...(open ? { body } : {}),
+                });
+                return response.body.text();
+              };
+              if (whole) {
+                assert.equal(await read(), 'some', `${name}, ${how}`);
+              } else {
+                await assert.rejects(
+                  read(),
+                  (error: NodeJS.ErrnoException & { cause?: NodeJS.ErrnoException }) =>
+                    (error.cause ?? error).code === 'UND_ERR_SOCKET',
+                  `${name}, ${how}`,
+                );
+              }
+              body.destroy();
+              await dispatcher.destroy();
+            }
+          }
+        } finally {
+          await new Promise<void>((resolve) => {
+            server.close(() => {
+              resolve();
+            });
+          });
+        }
+      },
+    );
 
     it('speaks HTTP/2 in the clear with useH2c', { timeout: 20_000 }, async () => {
       const dispatcher = make({ h2Options: { useH2c: true } });

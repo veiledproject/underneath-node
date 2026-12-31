@@ -96,6 +96,7 @@ pass it to their callback; `pipeline()` destroys its stream with it; and
 | `UND_ERR_MAX_ORIGINS_REACHED`         | The dispatcher serves `maxOrigins` origins already.                                                                                     |
 | `UND_ERR_ABORTED`                     | The request was aborted without a reason of its own; a signal's reason is given as it is.                                               |
 | `UND_ERR_SOCKET`                      | The connection closed before the response ended.                                                                                        |
+| `ERR_HTTP2_STREAM_ERROR`              | The server ended an HTTP/2 stream with an error before the response ended.                                                              |
 | `UND_ERR_CLOSED`                      | The dispatcher is closing.                                                                                                              |
 | `UND_ERR_DESTROYED`                   | The dispatcher was destroyed, or has closed.                                                                                            |
 | `ERR_STREAM_PREMATURE_CLOSE`          | The stream given to `stream()` closed before the body was written, with no error of its own.                                            |
