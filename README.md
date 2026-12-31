@@ -25,25 +25,25 @@ It is built on [Underneath](https://github.com/veiledproject/underneath),
 the networking library for Rust.
 
 > Until 1.0, the interface may change between minor releases. The
-> [limitations](https://github.com/veiledproject/underneath-node/blob/main/docs/limitations.md)
+> [limitations](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/limitations.md)
 > say what the package does not protect against.
 
 ## What it does
 
-| Feature                         | What you get                                                                                                                       | Guide                                                                                                                       |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Connections in Node's own shape | `net`, `tls`, `http`, `https`, `http2`, mostly by changing an import                                                               | [Moving code over](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md)                              |
-| `fetch`                         | Node's own `fetch`, through Tor, and a `Dispatcher` that takes undici's options                                                    | [`fetch`](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#fetch-and-dispatcher)                  |
-| Lookups that stay private       | names are looked up by the exit relay, never on this machine                                                                       | [`dns`](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#underneathdns-and-underneathdnspromises) |
-| Libraries that take an agent    | axios, got, node-fetch and ws                                                                                                      | [Agents](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#libraries-that-take-an-agent)           |
-| Onion services                  | servers reached through Tor with no public address and no open port, for named clients alone if you want                           | [Onion services](https://github.com/veiledproject/underneath-node/blob/main/docs/onion-services.md)                         |
-| Web frameworks                  | Express, Fastify, Koa and Hono on an onion address                                                                                 | [Frameworks](https://github.com/veiledproject/underneath-node/blob/main/docs/frameworks.md)                                 |
-| A gate                          | every step of the application's outside Tor is reported or refused                                                                 | [The gate](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#the-gate)                            |
-| Scopes                          | circuits, exit relays and rules for one user or one part of the code                                                               | [Scopes](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#scopes)                                |
-| Metrics                         | how a session's connections fare, for an application that shows it                                                                 | [Metrics](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#metrics)                              |
-| Networks that block Tor         | obfs4, webtunnel, meek, dnstt and snowflake bridges built in, with no program to install, and a session that finds a way by itself | [Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/main/docs/reaching-tor.md)                 |
-| UDP on the local network        | `dgram`, through the gate                                                                                                          | [`dgram`](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md#underneathdgram)                       |
-| Tests with no network           | a session in memory, with faults on demand                                                                                         | [Testing](https://github.com/veiledproject/underneath-node/blob/main/docs/testing.md)                                       |
+| Feature                         | What you get                                                                                                                       | Guide                                                                                                                          |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Connections in Node's own shape | `net`, `tls`, `http`, `https`, `http2`, mostly by changing an import                                                               | [Moving code over](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/modules.md)                              |
+| `fetch`                         | Node's own `fetch`, through Tor, and a `Dispatcher` that takes undici's options                                                    | [`fetch`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/modules.md#fetch-and-dispatcher)                  |
+| Lookups that stay private       | names are looked up by the exit relay, never on this machine                                                                       | [`dns`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/modules.md#underneathdns-and-underneathdnspromises) |
+| Libraries that take an agent    | axios, got, node-fetch and ws                                                                                                      | [Agents](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/modules.md#libraries-that-take-an-agent)           |
+| Onion services                  | servers reached through Tor with no public address and no open port, for named clients alone if you want                           | [Onion services](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/onion-services.md)                         |
+| Web frameworks                  | Express, Fastify, Koa and Hono on an onion address                                                                                 | [Frameworks](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/frameworks.md)                                 |
+| A gate                          | every step of the application's outside Tor is reported or refused                                                                 | [The gate](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/sessions.md#the-gate)                            |
+| Scopes                          | circuits, exit relays and rules for one user or one part of the code                                                               | [Scopes](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/sessions.md#scopes)                                |
+| Metrics                         | how a session's connections fare, for an application that shows it                                                                 | [Metrics](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/sessions.md#metrics)                              |
+| Networks that block Tor         | obfs4, webtunnel, meek, dnstt and snowflake bridges built in, with no program to install, and a session that finds a way by itself | [Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/reaching-tor.md)                 |
+| UDP on the local network        | `dgram`, through the gate                                                                                                          | [`dgram`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/modules.md#underneathdgram)                       |
+| Tests with no network           | a session in memory, with faults on demand                                                                                         | [Testing](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/testing.md)                                       |
 
 Where a connection goes:
 
@@ -73,7 +73,7 @@ The bridges it supports:
 | none, a plain bridge | yes                                 | Tor                        |
 | conjure, others      | no: the application gives a program | depends on the transport   |
 
-[Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/main/docs/reaching-tor.md)
+[Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/reaching-tor.md)
 has the options, events and limits, and what each way shows to the network.
 
 ## Install
@@ -192,11 +192,11 @@ const response = await fetch('https://example.com/'); // Node's own fetch, throu
 
 A session with `requireLock: true` refuses to start without the lock, and
 `watch()` reports the connections Node.js still opens itself while code
-moves over. [The three levels of protection](https://github.com/veiledproject/underneath-node/blob/main/docs/protection.md)
+moves over. [The three levels of protection](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/protection.md)
 says exactly what each covers,
-[Hardening an application](https://github.com/veiledproject/underneath-node/blob/main/docs/hardening.md)
+[Hardening an application](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/hardening.md)
 takes every step in order, and
-[`examples/hardened.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/hardened.ts)
+[`examples/hardened.ts`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/examples/hardened.ts)
 puts them in one program.
 
 ## Platforms
@@ -227,78 +227,78 @@ covers the network.
 The package has its own version, under Semantic Versioning for its own
 interface; it does not follow the version of Underneath. Each release
 names the version of Underneath it is built on: in
-[CHANGELOG.md](https://github.com/veiledproject/underneath-node/blob/main/CHANGELOG.md),
+[CHANGELOG.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/CHANGELOG.md),
 in the title of its
 [release](https://github.com/veiledproject/underneath-node/releases),
 and at run time as `version.core`. Before installing,
 `npm view underneath underneath.core` shows it.
-[CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/main/CONTRIBUTING.md#versions)
+[CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/CONTRIBUTING.md#versions)
 gives the rules for each number.
 
 ## Examples
 
 Small programs in
-[`examples`](https://github.com/veiledproject/underneath-node/tree/main/examples).
+[`examples`](https://github.com/veiledproject/underneath-node/tree/v0.2.10/examples).
 The first five are each the counterpart of an example of Underneath for
 Rust; the last two are of Node.js alone:
 
-| Example                                                                                                  | What it does                                                              |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [`fetch.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/fetch.ts)               | Fetches a web page over plain HTTP with `underneath/net`                  |
-| [`fetch-https.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/fetch-https.ts)   | Fetches a web page over HTTPS with `fetch`                                |
-| [`echo-server.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/echo-server.ts)   | An echo server on loopback, which the session reports                     |
-| [`onion-server.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/onion-server.ts) | An echo server on an onion address that stays the same each run           |
-| [`onion-client.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/onion-client.ts) | Connects to an onion address, such as `onion-server`'s                    |
-| [`hardened.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/hardened.ts)         | Fetches a page with every level of protection, through Node's own `fetch` |
-| [`automatic.ts`](https://github.com/veiledproject/underneath-node/blob/main/examples/automatic.ts)       | Fetches a page from wherever it runs, and shows the ways to Tor it tries  |
+| Example                                                                                                     | What it does                                                              |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [`fetch.ts`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/examples/fetch.ts)               | Fetches a web page over plain HTTP with `underneath/net`                  |
+| [`fetch-https.ts`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/examples/fetch-https.ts)   | Fetches a web page over HTTPS with `fetch`                                |
+| [`echo-server.ts`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/examples/echo-server.ts)   | An echo server on loopback, which the session reports                     |
+| [`onion-server.ts`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/examples/onion-server.ts) | An echo server on an onion address that stays the same each run           |
+| [`onion-client.ts`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/examples/onion-client.ts) | Connects to an onion address, such as `onion-server`'s                    |
+| [`hardened.ts`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/examples/hardened.ts)         | Fetches a page with every level of protection, through Node's own `fetch` |
+| [`automatic.ts`](https://github.com/veiledproject/underneath-node/blob/v0.2.10/examples/automatic.ts)       | Fetches a page from wherever it runs, and shows the ways to Tor it tries  |
 
 From a clone of the repository, build the package and its addon as
-[CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/main/CONTRIBUTING.md#building)
+[CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/CONTRIBUTING.md#building)
 says, then run one with `node examples/fetch.ts example.com`, on Node.js
 24 or later, which runs TypeScript and `await using` as they are.
 
 ## Documentation
 
-| Guide                                                                                                           | What it covers                                                    |
-| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| [Getting started](https://github.com/veiledproject/underneath-node/blob/main/docs/getting-started.md)           | installing, the first connection, a session                       |
-| [The three levels of protection](https://github.com/veiledproject/underneath-node/blob/main/docs/protection.md) | what each level covers, and what it does not                      |
-| [Hardening an application](https://github.com/veiledproject/underneath-node/blob/main/docs/hardening.md)        | every step in order, with one entry point                         |
-| [Sessions](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md)                         | options, events, metrics, the gate, scopes, state                 |
-| [Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/main/docs/reaching-tor.md)     | bridges, automatic connection, what the network can see           |
-| [Onion services](https://github.com/veiledproject/underneath-node/blob/main/docs/onion-services.md)             | keys, listening, client authorization, floods                     |
-| [Moving code over](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md)                  | each module beside Node's own                                     |
-| [Errors](https://github.com/veiledproject/underneath-node/blob/main/docs/errors.md)                             | every code                                                        |
-| [Testing](https://github.com/veiledproject/underneath-node/blob/main/docs/testing.md)                           | `underneath/testing`                                              |
-| [Web frameworks](https://github.com/veiledproject/underneath-node/blob/main/docs/frameworks.md)                 | Express, Fastify, Koa and Hono                                    |
-| [Limitations](https://github.com/veiledproject/underneath-node/blob/main/docs/limitations.md)                   | what the package does not protect against, and what it leaves out |
+| Guide                                                                                                              | What it covers                                                    |
+| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| [Getting started](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/getting-started.md)           | installing, the first connection, a session                       |
+| [The three levels of protection](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/protection.md) | what each level covers, and what it does not                      |
+| [Hardening an application](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/hardening.md)        | every step in order, with one entry point                         |
+| [Sessions](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/sessions.md)                         | options, events, metrics, the gate, scopes, state                 |
+| [Reaching the Tor network](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/reaching-tor.md)     | bridges, automatic connection, what the network can see           |
+| [Onion services](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/onion-services.md)             | keys, listening, client authorization, floods                     |
+| [Moving code over](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/modules.md)                  | each module beside Node's own                                     |
+| [Errors](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/errors.md)                             | every code                                                        |
+| [Testing](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/testing.md)                           | `underneath/testing`                                              |
+| [Web frameworks](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/frameworks.md)                 | Express, Fastify, Koa and Hono                                    |
+| [Limitations](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/limitations.md)                   | what the package does not protect against, and what it leaves out |
 
 - [The API reference](https://underneath.dev/node/api/), generated from
   the package's declarations, which editors also show on hover; each
   [release](https://github.com/veiledproject/underneath-node/releases)
   carries it too.
-- [CHANGELOG.md](https://github.com/veiledproject/underneath-node/blob/main/CHANGELOG.md)
+- [CHANGELOG.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/CHANGELOG.md)
   lists what each release changes.
 - **Using a coding agent?** Point it to the
-  [Underneath skill](https://github.com/veiledproject/underneath-node/blob/main/skills/underneath/SKILL.md):
+  [Underneath skill](https://github.com/veiledproject/underneath-node/blob/v0.2.10/skills/underneath/SKILL.md):
   what to know to write correct, leak-free code with this package.
-  [Getting started](https://github.com/veiledproject/underneath-node/blob/main/docs/getting-started.md#with-a-coding-agent)
+  [Getting started](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/getting-started.md#with-a-coding-agent)
   says how to make an agent read it.
 
 ## Contributing
 
-See [CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/main/CONTRIBUTING.md).
+See [CONTRIBUTING.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/CONTRIBUTING.md).
 Report a vulnerability privately, as
-[SECURITY.md](https://github.com/veiledproject/underneath-node/blob/main/SECURITY.md)
+[SECURITY.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/SECURITY.md)
 says.
 
 ## Licence
 
-MIT; see [LICENSE](https://github.com/veiledproject/underneath-node/blob/main/LICENSE).
+MIT; see [LICENSE](https://github.com/veiledproject/underneath-node/blob/v0.2.10/LICENSE).
 
 Tor is a trademark of [The Tor Project](https://www.torproject.org); all
 rights reserved. This project is not endorsed or sponsored by, or
 affiliated with, the Tor Project. Node.js is
 a trademark of the OpenJS Foundation.
 
-Maintainers: see [MAINTAINERS.md](https://github.com/veiledproject/underneath-node/blob/main/MAINTAINERS.md).
+Maintainers: see [MAINTAINERS.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/MAINTAINERS.md).

@@ -302,6 +302,16 @@ underneath.core` shows it before installing;
   checks the tag, the versions, the changelog's date and the dependencies;
 - the GitHub release's title names it.
 
+**The links of the documents** in the package, the README's among them, lead
+to the tag of the version, so a reader of a release sees the files of that
+release. The commit that sets the version writes them:
+
+```sh
+python3 checks/source/documents.py --release && npx prettier --write README.md docs examples skills
+```
+
+`npm run documents` fails on a link to another version or to `main`.
+
 **The platform packages** carry the package's version exactly, since
 each one's addon holds this package's own code as well as Underneath's;
 `underneath` requires them at that version, and the release gate checks

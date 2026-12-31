@@ -143,7 +143,7 @@ event loop alive.
 ## Examples
 
 The repository's
-[`examples`](https://github.com/veiledproject/underneath-node/tree/main/examples)
+[`examples`](https://github.com/veiledproject/underneath-node/tree/v0.2.10/examples)
 folder holds small programs that use the package as an application does:
 fetching a page with `underneath/net` and with `fetch`, an echo server,
 and an echo server on an onion address with a client for it, each the

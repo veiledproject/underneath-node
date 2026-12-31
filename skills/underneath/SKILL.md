@@ -274,14 +274,14 @@ that matches its version:
 
 The same documents online describe the latest development version:
 
-| Question                                            | Read                                                                                                   |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| How does each module differ from Node's?            | [modules.md](https://github.com/veiledproject/underneath-node/blob/main/docs/modules.md)               |
-| What do the defaults, `watch()` and the lock cover? | [protection.md](https://github.com/veiledproject/underneath-node/blob/main/docs/protection.md)         |
-| How is a session configured?                        | [sessions.md](https://github.com/veiledproject/underneath-node/blob/main/docs/sessions.md#options)     |
-| How does it connect where Tor is blocked?           | [reaching-tor.md](https://github.com/veiledproject/underneath-node/blob/main/docs/reaching-tor.md)     |
-| What does an error code mean?                       | [errors.md](https://github.com/veiledproject/underneath-node/blob/main/docs/errors.md)                 |
-| How do onion addresses and client keys work?        | [onion-services.md](https://github.com/veiledproject/underneath-node/blob/main/docs/onion-services.md) |
-| How do Express, Fastify, Koa and Hono serve one?    | [frameworks.md](https://github.com/veiledproject/underneath-node/blob/main/docs/frameworks.md)         |
-| How are faults and lookups tested?                  | [testing.md](https://github.com/veiledproject/underneath-node/blob/main/docs/testing.md)               |
-| What does it not protect against?                   | [limitations.md](https://github.com/veiledproject/underneath-node/blob/main/docs/limitations.md)       |
+| Question                                            | Read                                                                                                      |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| How does each module differ from Node's?            | [modules.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/modules.md)               |
+| What do the defaults, `watch()` and the lock cover? | [protection.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/protection.md)         |
+| How is a session configured?                        | [sessions.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/sessions.md#options)     |
+| How does it connect where Tor is blocked?           | [reaching-tor.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/reaching-tor.md)     |
+| What does an error code mean?                       | [errors.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/errors.md)                 |
+| How do onion addresses and client keys work?        | [onion-services.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/onion-services.md) |
+| How do Express, Fastify, Koa and Hono serve one?    | [frameworks.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/frameworks.md)         |
+| How are faults and lookups tested?                  | [testing.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/testing.md)               |
+| What does it not protect against?                   | [limitations.md](https://github.com/veiledproject/underneath-node/blob/v0.2.10/docs/limitations.md)       |

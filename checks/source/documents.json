@@ -1,6 +1,8 @@
 {
   "repository": "https://github.com/veiledproject/underneath-node",
   "version": "package.json",
+  "registry": ["README.md", "npm/*"],
+  "released": ["docs/*", "examples/*", "skills/*"],
   "names": [
     {
       "in": "skills/*",

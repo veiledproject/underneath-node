@@ -39,7 +39,7 @@ package's declarations, is at
 | Know what the package does not do                                                        | [Limitations](limitations.md)                       |
 
 **Using a coding agent?** Point it to the
-[Underneath skill](https://github.com/veiledproject/underneath-node/blob/main/skills/underneath/SKILL.md):
+[Underneath skill](https://github.com/veiledproject/underneath-node/blob/v0.2.10/skills/underneath/SKILL.md):
 what to know to write correct, leak-free code with this package.
 [Getting started](getting-started.md#with-a-coding-agent) says how to make an
 agent read it.

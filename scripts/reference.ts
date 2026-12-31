@@ -32,8 +32,9 @@ function files(dir: string): string[] {
   });
 }
 
+/** The guide as the README links to it: at the tag of the package's version. */
 const guideOnGitHub =
-  /https:\/\/github\.com\/veiledproject\/underneath-node\/blob\/main\/docs\/([^)\s#"'>]*)(#[^)\s"'>]*)?/g;
+  /https:\/\/github\.com\/veiledproject\/underneath-node\/blob\/v\d+\.\d+\.\d+\/docs\/([^)\s#"'>]*)(#[^)\s"'>]*)?/g;
 
 /**
  * Returns the documents of the guide that the reference has a page for:

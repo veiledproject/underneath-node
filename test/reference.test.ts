@@ -72,7 +72,10 @@ describe("the reference's front page", () => {
     assert.doesNotMatch(real, /img\.shields\.io/);
   });
 
-  const guide = 'https://github.com/veiledproject/underneath-node/blob/main/docs/';
+  const { version } = JSON.parse(
+    readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8'),
+  ) as { version: string };
+  const guide = `https://github.com/veiledproject/underneath-node/blob/v${version}/docs/`;
   const pages = guidePages(
     readFileSync(join(import.meta.dirname, '..', 'docs', 'README.md'), 'utf8'),
   );
