@@ -140,6 +140,14 @@ export function bridge(tls: nodeTls.TLSSocket, raw: Socket): void {
   });
 }
 
+/** The TLS sockets that HTTP/2 runs over, whatever protocol TLS has chosen. */
+const underHttp2 = new WeakSet<Duplex>();
+
+/** Says that HTTP/2 runs over `socket`, a TLS socket. @internal */
+export function runsHttp2(socket: Duplex): void {
+  underHttp2.add(socket);
+}
+
 /**
  * Whether nothing but TLS's closing message is left of `tls`: the other end
  * has ended, the application has read everything up to there, and all that
@@ -150,7 +158,11 @@ export function bridge(tls: nodeTls.TLSSocket, raw: Socket): void {
  */
 function onlyClosing(tls: nodeTls.TLSSocket): boolean {
   return (
-    tls.alpnProtocol !== 'h2' && tls.readableEnded && tls.writableEnded && tls.writableLength === 0
+    tls.alpnProtocol !== 'h2' &&
+    !underHttp2.has(tls) &&
+    tls.readableEnded &&
+    tls.writableEnded &&
+    tls.writableLength === 0
   );
 }
 

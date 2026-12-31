@@ -12,8 +12,9 @@ import { after, before, describe, it } from 'node:test';
 
 import type { Session } from '../src/index.ts';
 import { createServer as createHttpServer } from '../src/http.ts';
-import { createSecureServer } from '../src/http2.ts';
+import { connect as connectHttp2 } from '../src/http2.ts';
 import { createServer as createNetServer } from '../src/net.ts';
+import { rawOf } from '../src/secure.ts';
 import tls, { connect, createServer } from '../src/tls.ts';
 import { authority, type Credentials, issue, selfSigned } from './certificate.ts';
 import { readAll, resetsAllowed, testSession, until } from './support.ts';
@@ -143,47 +144,50 @@ describe('underneath/tls', () => {
   });
 
   it('passes a reset on to an HTTP/2 session whose requests are open', async () => {
-    const answers = createSecureServer({ ...credentials, session });
-    const opened = once(answers, 'secureConnection') as Promise<[TLSSocket]>;
-    answers.on('sessionError', () => undefined);
-    answers.on('stream', (stream) => {
-      stream.on('error', () => undefined);
-      stream.respond({ ':status': 200 });
-      stream.write('partial');
-    });
-    answers.listen(0, '127.0.0.1');
-    await once(answers, 'listening');
-    const origin = `https://localhost:${String((answers.address() as AddressInfo).port)}`;
-    const socket = connect({
-      host: 'localhost',
-      port: (answers.address() as AddressInfo).port,
-      session,
-      ca: credentials.cert,
-      ALPNProtocols: ['h2'],
-    });
-    const raw = (socket as unknown as { _handle: { _parentWrap: { stream: Duplex } } })._handle
-      ._parentWrap.stream;
-    await once(socket, 'secureConnect');
-    const client = nodeHttp2.connect(origin, { createConnection: () => socket });
-    const seen: string[] = [];
-    client.on('error', (error: NodeJS.ErrnoException) => seen.push(error.code ?? ''));
-    const request = client.request({ ':path': '/' });
-    request.on('error', () => undefined);
-    await once(request, 'data');
-    // Nothing written from here on is ever done, so the reset comes first.
-    raw._write = () => undefined;
-    const [server] = await opened;
-    server.end();
-    await until(() => socket.readableEnded && socket.writableEnded);
-    assert.equal(socket.writableLength, 0);
-    raw.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
-    await until(() => client.destroyed);
-    assert.deepEqual(seen.slice(0, 1), ['ECONNRESET']);
-    await new Promise<void>((resolve) =>
-      answers.close(() => {
-        resolve();
-      }),
-    );
+    // Also where the server's TLS chooses no protocol, and HTTP/2 runs all the same.
+    for (const ALPNProtocols of [['h2'], undefined]) {
+      let server: TLSSocket | undefined;
+      const answers = createServer(
+        { ...credentials, session, ...(ALPNProtocols === undefined ? {} : { ALPNProtocols }) },
+        (socket) => {
+          server = socket;
+          const http = nodeHttp2.performServerHandshake(socket);
+          http.on('error', () => undefined);
+          http.on('stream', (stream) => {
+            stream.on('error', () => undefined);
+            stream.respond({ ':status': 200 });
+            stream.write('partial');
+          });
+        },
+      );
+      answers.listen(0, '127.0.0.1');
+      await once(answers, 'listening');
+      const { port: at } = answers.address() as AddressInfo;
+      const client = connectHttp2(`https://localhost:${String(at)}`, {
+        session,
+        ca: credentials.cert,
+      });
+      const [, socket] = (await once(client, 'connect')) as [unknown, TLSSocket];
+      const seen: string[] = [];
+      client.on('error', (error: NodeJS.ErrnoException) => seen.push(error.code ?? ''));
+      const request = client.request({ ':path': '/' });
+      request.on('error', () => undefined);
+      await once(request, 'data');
+      const raw = rawOf(socket);
+      assert.ok(raw);
+      // Nothing written from here on is ever done, so the reset comes first.
+      raw._write = () => undefined;
+      server?.end();
+      await until(() => client.destroyed || raw.readableEnded);
+      raw.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+      await until(() => client.destroyed);
+      assert.deepEqual(seen.slice(0, 1), ['ECONNRESET']);
+      await new Promise<void>((resolve) =>
+        answers.close(() => {
+          resolve();
+        }),
+      );
+    }
   });
 
   it('runs Node’s TLS over a connection of the session, both ends', async () => {
