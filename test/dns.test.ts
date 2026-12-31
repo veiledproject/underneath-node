@@ -190,6 +190,19 @@ describe('underneath/dns', () => {
     await assert.rejects(resolver.resolve6('four.test'), { code: 'ENODATA', syscall: 'queryAaaa' });
   });
 
+  it('refuses a session among the options of resolve4 and resolve6', () => {
+    const refused = { code: 'ERR_INVALID_ARG_VALUE', message: /make a Resolver with the session/ };
+    const options = { session } as object;
+    const resolver = new promises.Resolver({ session });
+    assert.throws(() => resolver.resolve4('four.test', options), refused);
+    assert.throws(() => resolver.resolve6('six.test', options), refused);
+    // The module's own functions, whose resolver has the default session.
+    assert.throws(() => promises.resolve4('four.test', options), refused);
+    assert.throws(() => {
+      dns.resolve6('six.test', options, () => undefined);
+    }, refused);
+  });
+
   it('fails with ENOTIMP for every record Tor does not look up', async () => {
     const resolver = new promises.Resolver({ session });
     await assert.rejects(resolver.resolveMx('four.test'), { code: 'ENOTIMP', syscall: 'queryMx' });

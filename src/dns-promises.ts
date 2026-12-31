@@ -340,6 +340,22 @@ async function lookupChecked(
 }
 
 /**
+ * Throws for a `session` among the options of a `resolve` function, which
+ * would otherwise look the name up through the resolver's session without a
+ * word, and so past the gate and the isolation of the one given.
+ */
+function refuseSession(options: object): void {
+  const { session } = options as { session?: unknown };
+  if (session !== undefined) {
+    throw invalidArgValue(
+      'options.session',
+      session,
+      'is not taken here: make a Resolver with the session',
+    );
+  }
+}
+
+/**
  * A resolver, as `dnsPromises.Resolver` is, bound to a session. Its
  * servers cannot be chosen: every lookup goes through Tor.
  */
@@ -422,6 +438,7 @@ export class Resolver {
   resolve4(hostname: string, options?: ResolveOptions & { ttl?: false }): Promise<string[]>;
   resolve4(hostname: string, options: ResolveOptions): Promise<string[] | RecordWithTtl[]>;
   resolve4(hostname: string, options: ResolveOptions = {}): Promise<string[] | RecordWithTtl[]> {
+    refuseSession(options);
     return this.#addresses(hostname, 4, options.ttl === true);
   }
 
@@ -430,6 +447,7 @@ export class Resolver {
   resolve6(hostname: string, options?: ResolveOptions & { ttl?: false }): Promise<string[]>;
   resolve6(hostname: string, options: ResolveOptions): Promise<string[] | RecordWithTtl[]>;
   resolve6(hostname: string, options: ResolveOptions = {}): Promise<string[] | RecordWithTtl[]> {
+    refuseSession(options);
     return this.#addresses(hostname, 6, options.ttl === true);
   }
 
