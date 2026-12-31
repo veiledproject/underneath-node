@@ -42,8 +42,8 @@ Built on Underneath 0.2.10.
 - `fetch` and `Dispatcher` fail, mostly with `UND_ERR_SOCKET`, when an HTTP/2
   connection or stream closes before the response has ended. They took what had
   come for the whole response, or waited without an end. Over HTTP/1.1 they failed
-  already. A whole response is taken where the server resets the stream right after
-  it, unless the request's body is still being sent and the response not yet read.
+  already. A whole response is taken where the server resets the stream or closes
+  the connection right after it, though one that is read slowly may still fail.
 - `blockList` and `onread` are refused with `ERR_INVALID_ARG_VALUE` in every
   module, and fail a request of `node:http` or `node:https` where the package's
   agent is given them for a new connection. `dgram` refuses `sendBlockList` and `receiveBlockList`.
