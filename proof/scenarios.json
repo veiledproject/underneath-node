@@ -26,7 +26,8 @@
     },
     {
       "name": "net",
-      "what": "underneath/net connecting by name, and writing before the connection is made, and session.metrics()"
+      "what": "underneath/net connecting by name, and writing before the connection is made, and session.metrics()",
+      "minutes": 30
     },
     {
       "name": "http",
@@ -34,7 +35,8 @@
     },
     {
       "name": "dns",
-      "what": "dns.lookup, a name that does not exist, and dns.reverse"
+      "what": "dns.lookup, a name that does not exist, and dns.reverse",
+      "minutes": 30
     },
     {
       "name": "defaults",
@@ -67,6 +69,7 @@
     {
       "name": "kept-state",
       "what": "a session that keeps its state, closed and opened again",
+      "minutes": 30,
       "keeps": {
         "applications": ["proof"],
         "files": ["tor-state", "onion-keys"]

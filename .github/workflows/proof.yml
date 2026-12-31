@@ -31,7 +31,8 @@ jobs:
     name: Proof on the live Tor network
     runs-on: ubuntu-26.04
     # The build of the addon and every scenario; each scenario is stopped
-    # after twenty minutes if it hangs, which is a guard, not its run time.
+    # after the time it may take, twenty minutes for most, if it hangs, which
+    # is a guard, not its run time.
     timeout-minutes: 180
     steps:
       # Pinned by commit, because a tag can be moved. The token is not kept
