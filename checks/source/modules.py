@@ -31,6 +31,7 @@ where `package.json` names files that git does not have:
 """
 
 import ast
+import functools
 import json
 import pathlib
 import posixpath
@@ -69,7 +70,7 @@ PYTHON_MEMBERS = {
     "os": (r"system|popen|startfile|fork|forkpty|(exec|spawn|posix_spawn)\w*", "starts programs"),
     "sys": (r"modules|meta_path|path_hooks|path|settrace|setprofile|_getframe|_current_frames",
             "gives or loads any module"),
-    "typing": (r"sys|re", "gives any module"),
+    "typing": (r"sys|re|get_type_hints|evaluate_forward_ref", "gives any module, or runs a text"),
     "concurrent.futures": (r"ProcessPoolExecutor|process", "starts programs"),
     "logging": (r"handlers|config", "connects"),
     "urllib": (r"request|robotparser", "connects"),
@@ -93,6 +94,7 @@ PYTHON_ATTRIBUTES = """
     __builtins__ __globals__ __import__ __loader__ __spec__ __subclasses__ f_builtins f_globals f_locals
 """.split()
 PYTHON_WORDS = {"exec": "runs a text", "eval": "runs a text", "compile": "makes a text a program",
+                "breakpoint": "starts what a variable names",
                 "__builtins__": "loads by a name", "__loader__": "loads by a name", "__spec__": "loads by a name",
                 **dict.fromkeys(("globals", "locals", "vars"), "gives what is not named here")}
 # What takes the name of a member as a text.
@@ -124,8 +126,15 @@ GIVES = ("=", "(", ",", ":", "[", "?", "|", "&", "=>", "...", "return", "yield",
 NODE_METHODS = {
     "loadExtension": "loads a library", "enableLoadExtension": "loads a library", "sendBeacon": "connects",
 }
+# What stands before the name of a member of a class.
+MODIFIERS = ("async", "static", "public", "private", "protected", "override", "get", "set", "abstract", "declare",
+             "readonly", "accessor")
+# What a promise has that hands on what it gives.
+PROMISED = ("then", "catch", "finally")
 # What the module of a file has that loads nothing.
 NODE_OWN = ("exports", "filename", "id", "isPreloading", "loaded", "path", "paths")
+# What Node.js gives each file in CommonJS as an argument, which a `var` at its top goes on with.
+WRAPPED = ("exports", "module", "require")
 EVERYTHING = ("globalThis", "global", "window", "self")
 # What is harmless of a module that is not: plain values, functions that only read
 # what they are given, and types, which are nothing as a program runs.
@@ -201,9 +210,15 @@ def of_python(name, packages):
     return "is not known to be harmless" if top in own else "is a package that `packages` does not list"
 
 
-def python(text, packages):
+def nothing(_level, _module, _name):
+    """Stands for a project whose other files hand nothing on."""
+    return {}
+
+
+def python(text, packages, handed=nothing):
     """Returns the line, the name and the reason of each use that is reported, and the
-    line and the name of each module that a call loads."""
+    line and the name of each module that a call loads. `handed` gives what a file of
+    the project has imported itself and so hands on: each name with its module."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError) as error:
@@ -214,8 +229,8 @@ def python(text, packages):
     takers = {name: name for name in PYTHON_TAKERS}
     # The modules that are followed only for what they have within.
     lent = set()
-    # Where an import gives each name.
-    imported = {}
+    # Where an import gives each name, and the place in the project of those of its files.
+    imported, places = {}, {}
 
     def bind(here, name):
         """Notes what a name stands for: each thing, since functions have their own."""
@@ -249,6 +264,13 @@ def python(text, packages):
         elif isinstance(node, ast.ImportFrom):
             for one in node.names:
                 name = f"{'.' * node.level}{node.module or ''}.{one.name}"
+                if given := handed(node.level, node.module or "", one.name):
+                    # Another file has imported it, and it is what it is there.
+                    for here, module in given.items():
+                        bind(one.asname or here, module)
+                    if one.name != "*":
+                        continue
+                places[name] = (node.level, ".".join(filter(None, (node.module, one.name))))
                 if one.name in PYTHON_TAKERS:
                     takers[one.asname or one.name] = one.name
                 if node.level:
@@ -326,6 +348,17 @@ def python(text, packages):
             return
         module = known(name, loaded, ".") or first
         used.add(module)
+        # What a file of the project hands on, taken of that file.
+        level, path = places.get(first, (0, first))
+        members = name[len(first) + 1:].split(".")
+        for at, member in enumerate(members if first not in PYTHON_MEMBERS else ()):
+            if given := handed(level, ".".join([path, *members[:at]]), member):
+                real, rest = given[member], members[at + 1:]
+                if real in LOADERS or not rest:
+                    found.append((node.lineno, real, HANDED))
+                else:
+                    taken(node, real, rest, real)
+                return
         taken(node, module, name[len(module) + 1:].split("."), first)
 
     def taken(node, module, members, first):
@@ -341,7 +374,16 @@ def python(text, packages):
             # Handed on, it can be used by whoever has it.
             found.append((node.lineno, module, HANDED))
 
+    # What an import within a class gives is a member of it, and of what it makes.
+    of_class = {name for name, scopes in imported.items() if any(isinstance(one, ast.ClassDef) for one in scopes)}
+
     for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in of_class and isinstance(node.ctx, ast.Load) \
+                and getattr(node.value, "id", None) not in imported:
+            for first in bound[node.attr]:
+                follow(node, first)
+        if isinstance(node, ast.keyword) and node.arg == "eval_str" and getattr(node.value, "value", None) is not False:
+            found.append((node.value.lineno, "eval_str", "runs a text"))
         if isinstance(node, ast.Attribute) and node.attr in PYTHON_METHODS:
             found.append((node.lineno, f".{node.attr}", "connects, listens, resolves a name or starts a program"))
         if isinstance(node, ast.Attribute) and node.attr in PYTHON_ATTRIBUTES:
@@ -404,9 +446,17 @@ def lines(text):
     return len(LINE.findall(text))
 
 
-def tokens(text):
+# What JSX begins with, unless it is the parameter of a function: `<T,>(a) => …`.
+TAG = re.compile(r"<(?!\s*\w+\s*(?:,|extends\b))\s*(?:([A-Za-z_$][\w$]*)[\w$.:-]*|(?=>))")
+# What is in a tag beside code: the names of its properties and their texts.
+PROPERTY = re.compile(r"[\w$.:=-]+|\"[^\"]*\"|'[^']*'")
+TAG_ENDS = re.compile(r"</[\s\w$.:-]*>")
+
+
+def tokens(text, markup=False):
     """Returns each token: its kind, its value and its line. What a template puts in
-    is code, and stands after it in brackets."""
+    is code, and stands after it in brackets, and so is what JSX does, which a file has
+    where `markup` says so."""
     found, open_, at, line = [], [], 0, 1
     # Where each token begins, by which two signs are told from one of two.
     begins = []
@@ -417,7 +467,7 @@ def tokens(text):
             return False
         kind, value, on = found[last]
         if kind == "word":
-            return value not in BEFORE or (len(found) > -last and found[last - 1][1] == ".")
+            return value not in BEFORE or (len(found) > -last and found[last - 1][1] in (".", "?."))
         if kind != "sign":
             return True
         if value == ")":
@@ -437,6 +487,38 @@ def tokens(text):
     closed = [False]
     while at < len(text):
         begins += [at] * (len(found) - len(begins))
+        within = open_[-1] if open_ else None
+        if within == "<>" and text[at] not in "{<":
+            # The text between two tags runs to the next one, or to code.
+            stop = re.compile(r"[{<]|$(?!\n)").search(text, at).start()
+            line, at = line + lines(text[at:stop]), stop
+            continue
+        if within in ("<", "<>") and text[at] == "{":
+            open_.append("{}")
+            found.append(("sign", "(", line))
+            at += 1
+            continue
+        if within == "<>" and (match := TAG_ENDS.match(text, at)) or within == "<" and (match := re.compile("/>").match(text, at)):
+            open_.pop()
+            found.append(("markup", None, line))
+            line, at = line + lines(match[0]), match.end()
+            continue
+        if within == "<" and text[at] == ">":
+            open_[-1], at = "<>", at + 1
+            continue
+        if within in ("<", "<>") or markup and text[at] == "<" and text[at - 1:at] != "<" and divides() is not True:
+            match = TAG.match(text, at)
+            if match:
+                open_.append("<")
+                if match[1] and match[1][0].isupper():
+                    found.append(("word", match[1], line))
+            else:
+                match = PROPERTY.match(text, at) if within == "<" else None
+            if match:
+                line, at = line + lines(match[0]), match.end()
+                continue
+            if within and not SPACE.match(text, at):
+                raise Unread(line, "a tag of JSX in a form that is not read here")
         space = SPACE.match(text, at)
         if space:
             line += lines(space[0])
@@ -448,6 +530,11 @@ def tokens(text):
             if not match:
                 raise Unread(line, "a string that does not end")
             found.append(("string", unescaped(match[1] if match[1] is not None else match[2]), line))
+        elif c == "}" and within == "{}":
+            open_.pop()
+            found.append(("sign", ")", line))
+            closed[0], at = False, at + 1
+            continue
         elif c == "`" or (c == "}" and open_ and open_[-1] == "${"):
             if c == "}":
                 open_.pop()
@@ -495,9 +582,11 @@ def tokens(text):
                 sign = "?"
             if sign in "([{":
                 before = found[-1][1] if found and found[-1][0] == "word" else None
+                if found[-2:-1] and found[-2][1] in (".", "?."):
+                    before = None
                 open_.append((sign, before in ("if", "while", "for", "with")))
             elif sign in (")", "]", "}"):
-                if not open_ or open_[-1] == "${" or "([{".index(open_[-1][0]) != ")]}".index(sign):
+                if not open_ or open_[-1] in ("${", "{}") or "([{".index(open_[-1][0]) != ")]}".index(sign):
                     raise Unread(line, f"a `{sign}` that closes nothing")
                 closed[0] = open_.pop()[1]
             found.append(("sign", sign, line))
@@ -531,15 +620,19 @@ def of_node(name, packages):
 class Script:
     """Reads the tokens of one file."""
 
-    def __init__(self, text, packages):
-        self.all, self.packages, self.found = tokens(text), packages, []
+    def __init__(self, text, packages, markup):
+        self.all, self.packages, self.found = tokens(text, markup), packages, []
         # What a name of the file stands for: each module as a whole, or None for one
         # that is harmless, with the block that has it and the place. "" is everywhere.
         self.bound = {"process": [("", "process", None)]}
         # The names that the file gives itself, each with the blocks that have it.
         self.own, self.skip = {}, set()
+        # Those of them that are types alone, and where `self` and `module` are given.
+        self.types, self.scopes = set(), {}
         # The files of the project that it loads, each with its line.
         self.files = []
+        # The bracket that each one that closes belongs to.
+        self.opened = {}
         self.around = self.brackets()
 
     def brackets(self):
@@ -548,7 +641,7 @@ class Script:
         for at in range(len(self.all)):
             value = self.value(at)
             if value in (")", "]", "}") and open_:
-                open_.pop()
+                self.opened[at] = open_.pop()
             found.append(open_[-1] if open_ else None)
             if value in ("(", "[", "{"):
                 open_.append(at)
@@ -557,22 +650,74 @@ class Script:
     def has_members(self, at):
         """Returns whether the brace at `at` opens a class, an object or a type, whose
         parts have names, and not a block."""
+        return self.opens(at) is not None
+
+    def opens(self, at):
+        """Returns what the brace at `at` opens: a `class`, an `interface`, a `type`, a
+        `value`, which may be a type too, or None for a block."""
         if at is None or self.value(at) != "{":
-            return False
+            return None
         before = self.value(at - 1)
         if before == ":":
             # Behind the name of a member or an argument, and not behind a label.
-            return self.value(self.around[at] or 0) == "(" or self.has_members(self.around[at])
+            return "value" if self.value(self.around[at] or 0) == "(" or self.has_members(self.around[at]) else None
+        if before == "=" and self.value(at - 3) == "type" and self.value(at - 4) not in (".", "?."):
+            return "type"
         if before in ("=", "(", ",", "[", "?", "|", "&", "<", "...", "return", "default", "yield", "await", "of", "in"):
-            return True
+            return "value"
+        if before in ("try", "else", "do", "finally", "catch", "static"):
+            return None
         place = at - 1
         while place >= 0 and self.around[place] == self.around[at] and self.value(place) not in (";", "}"):
             if self.value(place) in ("class", "interface", "type") and self.value(place - 1) != ".":
-                return True
-            if self.value(place) in (")", "=>") and self.value(place + 1) == "{":
-                return False
+                return self.value(place)
+            if self.value(place) == "=>" and self.value(place + 1) == "{":
+                return None
+            if self.value(place) == ")":
+                return "class" if self.extends(place) else None
             place -= 1
-        return False
+        return None
+
+    def extends(self, at):
+        """Returns whether the bracket that closes at `at` is of what a class extends:
+        `class A extends mixin(B)`."""
+        place = self.opened.get(at, 0) - 1
+        while place > 0 and self.value(place) != "extends":
+            # Back over `a.b<C>(d)`.
+            if self.value(place) in (")", "]"):
+                place = self.opened[place] - 1
+            elif self.value(place) == ">":
+                place = self.before_types(place)
+            elif self.is_word(place) and self.value(place - 1) in (".", "?."):
+                place -= 2
+            elif self.is_word(place) and self.value(place - 1) == "extends":
+                place -= 1
+            else:
+                return False
+        place -= 1
+        if self.value(place) == ">":
+            place = self.before_types(place)
+        return self.value(place) == "class" or self.is_word(place) and self.value(place - 1) == "class"
+
+    def before_types(self, at):
+        """Returns the place before the `<` that the `>` at `at` belongs to."""
+        deep = 0
+        while at >= 0:
+            deep += {">": 1, "<": -1}.get(self.value(at), 0)
+            at = self.opened.get(at, at) - 1
+            if not deep:
+                break
+        return at
+
+    def behind_types(self, at):
+        """Returns the place behind `<A, B>` where that begins at `at`, or else `at`."""
+        deep, place = 0, at
+        while self.value(at) == "<" and place < len(self.all):
+            deep += {"<": 1, ">": -1}.get(self.value(place), 0)
+            place = self.closing(place) + 1
+            if not deep:
+                return place
+        return at
 
     def value(self, at):
         return self.all[at][1] if 0 <= at < len(self.all) and self.all[at][0] in ("word", "sign") else None
@@ -605,7 +750,8 @@ class Script:
 
     def names(self, at):
         """Reads `{ a, b as c, type D }` or `{ a, b: c }` from `at`: each name, what it
-        is called here, and whether it is a type alone."""
+        is called here, and whether it is a type alone. The name is `...` for all the
+        rest, and None where it can't be read."""
         end, place, found = self.closing(at), at + 1, []
         while place < end:
             stop = place
@@ -614,7 +760,13 @@ class Script:
             part = [self.all[one][1] for one in range(place, stop)]
             only = len(part) > 1 and part[0] == "type" and part[1] != "as"
             part = part[1:] if only else part
-            if part:
+            if part[:1] == ["..."]:
+                found.append(("...", part[1] if len(part) > 1 else None, False))
+            elif part[:1] == ["["]:
+                close = self.closing(place)
+                name = self.text(place + 1) or None if close == place + 2 else None
+                found.append((name, self.value(close + 2), False))
+            elif part:
                 here = part[2] if len(part) > 2 and part[1] in ("as", ":") else part[0]
                 found.append((part[0], here, only))
             place = stop + 1
@@ -643,8 +795,18 @@ class Script:
         """Notes that the file gives the name `here` itself in `block`, or at its top."""
         self.own.setdefault(here, set()).add(block)
 
+    def typed(self, here, block):
+        """Notes that the file gives the name `here` to a type alone."""
+        self.types.add(here)
+        self.give(here, block)
+
     def is_own(self, at):
-        """Returns whether the name at `at` is one that a block around it gives."""
+        """Returns whether the name at `at` is one that a block around it gives. What
+        makes or calls one that is a type alone has the global of that name."""
+        if self.is_argument(at):
+            return True
+        if self.value(at) in self.types and (self.value(at - 1) == "new" or self.value(at + 1) == "("):
+            return False
         blocks, block = self.own.get(self.value(at), ()), at
         while blocks and block is not None:
             block = self.around[block]
@@ -657,6 +819,11 @@ class Script:
         innermost block around it that gives it one, with what an argument or a `var`
         may give it within that block, or else all."""
         given = self.bound.get(self.value(at), [])
+        ranges = self.known(at) if self.value(at) == "process" else ()
+        if ranges:
+            # It is what the innermost of them gives, and what is given to it there.
+            start, end = min(ranges, key=lambda one: one[1] - one[0])
+            return dict.fromkeys(module for _, module, where in given if module and where is not None and start <= where <= end)
         wide, block = [(module, where) for block, module, where in given if block == ""], at
         while block is not None:
             block = self.around[block]
@@ -677,14 +844,23 @@ class Script:
         behind = end + 1 + (self.value(end + 1) == "?.")
         return self.value(behind) != "(" and self.text(end + 1) is False
 
+    @staticmethod
+    def leads(module):
+        """Returns whether a harmless module has members that are not."""
+        return module.removeprefix("node:") in NODE_MEMBERS
+
     def taken(self, at, module, names):
         for name, here, only in names:
             if only:
                 continue
             if name == "default":
                 self.whole(at, module, here)
+                continue
+            self.give(here, self.around[at])
+            if name in ("...", None):
+                if of_node(f"{module}\0", self.packages) or self.leads(module):
+                    self.say(at, *((module.removeprefix("node:"), HANDED) if name else (UNWRITTEN, "nobody can read it here")))
             else:
-                self.give(here, self.around[at])
                 # What a call gives is read again as a name of its own.
                 if name != "getBuiltinModule" or at in self.skip:
                     self.judge(at, module, str(name))
@@ -726,14 +902,14 @@ class Script:
         module = self.text(after + 1)
         if types:
             for here in [*wholes, *(here for _, here, _ in names or ())]:
-                self.give(here, self.around[at])
+                self.typed(here, self.around[at])
             return None
         for here in wholes:
             self.whole(at, module, here)
         if names is not None:
             self.taken(at, module, names)
             for here in (here for _, here, only in names if only):
-                self.give(here, self.around[at])
+                self.typed(here, self.around[at])
         return None
 
     def exported(self, at):
@@ -749,10 +925,16 @@ class Script:
             return
         if self.value(after + 1) == "from" and self.text(after + 2) is not False:
             self.skip.update(range(at, after + 3))
-            if names is None:
-                names = [] if not types else [(None, None, True)]
-            if not types:
-                self.taken(at, self.text(after + 2), names)
+            if types:
+                return
+            module = self.text(after + 2)
+            if names is None or any(name == "default" and not only for name, _, only in names):
+                # Another file has all of it then.
+                self.say(at, module.removeprefix("node:"), HANDED) if self.leads(module) else self.judge(at, module)
+                names = [one for one in names or () if one[0] != "default"]
+                if not names:
+                    return
+            self.taken(at, module, names)
 
     def called(self, at, bracket):
         """Reads a call that loads the module in the brackets."""
@@ -769,11 +951,19 @@ class Script:
             elif self.value(end + 1) in (".", "?.") and self.value(end + 2) == "default":
                 # An import has all of a module by this name.
                 end += 2
+            elif self.value(end + 1) == "!" and self.value(end + 2) in (".", "[", "(", ")", ";", ","):
+                # TypeScript has it behind a value.
+                end += 1
+            elif self.value(at) == "import" and self.member(end) in PROMISED[1:] and self.passed(end):
+                # What follows has the module all the same.
+                end = self.passed(end)
             else:
                 break
         member, plain = self.member(end), name.removeprefix("node:")
         if member == "getBuiltinModule":
             return None
+        if member in PROMISED and self.leads(name):
+            return self.awaited(at, name, end + 3) if member == "then" else self.say(at, plain, HANDED)
         if member:
             return self.judge(at, name, member)
         if member == "" and self.value(start) == "=" and (
@@ -781,11 +971,32 @@ class Script:
             here, before = self.value(start - 1), self.value(start - 2)
             if here == "}":
                 return self.taken(at, name, self.parted(start))
+            if self.value(start - 3) == "export" and self.leads(name):
+                return self.say(at, plain, HANDED)
             if self.is_word(start - 1) and before not in (".", "?.", ":"):
                 return self.whole(at, name, here, before not in ("const", "let", "import"))
         if plain in NODE_MEMBERS and plain != "test" and (member is None or self.value(start) in GIVES):
             return self.say(at, plain, HANDED if member == "" else "gives what is not named here")
         return self.judge(at, name)
+
+    def passed(self, at):
+        """Returns where the call of the member that is taken of what is at `at` ends, or
+        None where it is not called."""
+        end = at + 2 if self.is_word(at + 2) else self.closing(at + 1 + (self.value(at + 1) == "?."))
+        end += 1 + (self.value(end + 1) == "?.")
+        return self.closing(end) if self.value(end) == "(" else None
+
+    def awaited(self, at, module, bracket):
+        """Reads `then(` behind an import: what its function calls the module, or the
+        names that it takes of it."""
+        place = bracket + 1 + (self.value(bracket + 1) == "(")
+        shut = place + (place > bracket + 1)
+        if self.value(bracket) == "(" and self.value(place) == "{" and self.value(self.closing(place) + 2) == "=>":
+            return self.taken(place, module, self.names(place)[0])
+        if self.value(bracket) == "(" and self.is_word(place) and self.value(shut + 1) == "=>":
+            self.skip.add(place)
+            return self.whole(place, module, self.value(place))
+        return self.say(at, module.removeprefix("node:"), HANDED)
 
     def parted(self, equals):
         """Returns the names in the braces before the `=` at `equals`."""
@@ -800,40 +1011,131 @@ class Script:
         return behind or (self.value(end + 1) in ("=", "!") and self.value(end + 2) == "=")
 
     def declared(self):
-        """Notes the names that the file itself gives at its top."""
-        deep = 0
+        """Notes the names that the file itself gives, each in its block. What is only
+        declared, as TypeScript has it, is given nowhere."""
         for at in range(len(self.all)):
-            value = self.value(at)
-            deep += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(value, 0)
-            if not deep and value in ("function", "class", "const", "let", "var") and self.value(at - 1) != ".":
-                name = at + 1 + (self.value(at + 1) == "*")
-                if self.is_word(name) and self.value(name) != "enum":
-                    self.give(self.value(name), None)
+            value, before, block = self.value(at), self.value(at - 1), self.around[at]
+            if value not in ("function", "class", "const", "let", "var") or before in (".", "?.", "declare", "abstract"):
+                continue
+            name = at + 1 + (self.value(at + 1) == "*")
+            if value in ("function", "class") and self.is_part(at):
+                # Its name is known within it alone.
+                if self.is_word(name) and self.value(name) != "extends":
+                    for one in self.parts(name, value):
+                        self.give(self.value(name), one)
+                continue
+            if self.value(name) == "{" and value in ("const", "let", "var"):
+                here = [one for _, one, _ in self.names(name)[0]]
+            else:
+                here = [self.value(name)] if self.is_word(name) and self.value(name) != "enum" else []
+            if value == "var" and block is None:
+                here = [one for one in here if not self.keeps(one, name)]
+            # A `var` in a block belongs to the function around it.
+            for one in here if block is None or value != "var" else ():
+                self.give(one, block)
+                if value in ("const", "let"):
+                    # Nothing that a module gives, unless that is seen where it is read.
+                    self.bound.setdefault(one, []).append((block, None, at))
+
+    def keeps(self, name, at):
+        """Returns whether a `var` at the top of the file, whose name or braces are at `at`,
+        may leave `name` what it was: it has no value, or one that is made of that name."""
+        if name in WRAPPED:
+            # A function further down may run before the value is given.
+            return True
+        start = self.closing(at)
+        end = self.ends(start + (start > at))
+        equals = next((one for one in range(start + 1, end) if self.value(one) == "=" and self.around[one] == self.around[at]), None)
+        return equals is None or any(
+            self.value(one) == name and self.value(one - 1) not in (".", "?.") and not self.defines(one)
+            for one in range(equals + 1, min(end + 1, len(self.all))))
+
+    def is_part(self, at):
+        """Returns whether the `function` or `class` at `at` is part of an expression."""
+        start = at - 1 if self.value(at - 1) == "async" else at
+        before = self.value(start - 1)
+        if self.is_word(start - 1):
+            return before in BEFORE and before not in ("default", "else", "do") and self.value(start - 2) not in (".", "?.")
+        if before == ">" and self.all[start - 1][2] < self.all[start][2] and self.is_word(self.before_types(start - 1)):
+            # A type ends the line before: `type A = B<C>`.
+            return False
+        return before is not None and before not in (";", "}", "{", ")", "]")
+
+    def parts(self, name, kind):
+        """Returns the brackets of the function or the class whose name is at `name`, in
+        which that name is known: of its arguments and its body."""
+        place, found = self.behind_types(name + 1), []
+        if kind == "function" and self.value(place) == "(":
+            found, place = [place], self.body(self.closing(place) + 1)
+        while kind == "class" and place < len(self.all) and self.value(place) != ";" and self.opens(place) != "class":
+            place = self.closing(place) + 1
+        return found + [place] if self.value(place) == "{" else found
+
+    def body(self, behind):
+        """Returns where the body of a function begins, or its `=>` stands, past the type
+        that it gives back. `behind` is the place behind its arguments."""
+        while behind < len(self.all) and self.value(behind) not in ("=>", ";", ")", "]", "}") and not (
+                self.value(behind) == "{" and self.value(behind - 1) not in (":", "|", "&")):
+            behind = self.closing(behind) + 1
+        return behind
+
+    def begins(self, at, kind):
+        """Returns whether a member begins with the name at `at`, in the braces of a `kind`:
+        behind a sign that ends one, a word that belongs to it, or a value or a type that
+        ends on the line before. Nothing else has a name right behind a value."""
+        before, typed = self.value(at - 1), kind in ("interface", "type")
+        if before in ("{", "}", ";", ",", *MODIFIERS):
+            return True
+        if at and self.all[at - 1][0] != "sign":
+            return before not in BEFORE or self.value(at - 2) in (".", "?.") or before == "void" and typed
+        # In an expression, `a > b()` compares, and there is none among types.
+        return before in (")", "]") or before == ">" and typed
+
+    def is_method(self, at):
+        """Returns whether the name at `at` is that of a method or a field that a class, an
+        object or a type gives there."""
+        kind, before = self.opens(self.around[at]), self.value(at - 1)
+        if not kind:
+            return False
+        many = before == "*" and self.value(at - 2) in ("{", "}", ";", ",", *MODIFIERS)
+        starts = many or self.begins(at, kind)
+        after = at + 1
+        if kind == "class" and starts and not many and before != "," and (
+                self.value(after) in (";", "}") or self.value(after) == "=" and self.value(after + 1) != "="):
+            return True
+        if self.value(after) == "?" and self.value(after + 1) in ("(", "<"):
+            after += 1
+        after = self.behind_types(after)
+        if self.value(after) != "(" or not (starts or before in ("*", ">")):
+            return False
+        # In a block it is a call, with another block behind it.
+        behind = self.value(self.closing(after) + 1)
+        return behind == "{" or starts and (behind == ":" or behind == ";" and kind != "value")
 
     def defines(self, at):
         """Returns whether the name at `at` is given here, and not used."""
         before, after = self.value(at - 1), self.value(at + 1)
+        if self.value(at - 2) in (".", "?.") and self.is_word(at - 1):
+            # A member of that name, with the end of a line behind it.
+            before = None
+        if before in ("type", "interface") and self.all[at - 1][2] != self.all[at][2]:
+            before = None
         if before in ("function", "class", "interface", "type", "enum") or self.asked(at) or (
                 before in ("const", "let", "var") or after == ":" and before in ("{", ",", "(")):
             return True
         if after in ("?",) and self.value(at + 2) == ":" and before in ("{", ",", ";", "("):
             return True
         # A field of an interface or a class: no value stands right behind another word.
-        behind = before in (";", "}", "]") or self.is_word(at - 1) and before not in BEFORE
-        if behind and self.has_members(self.around[at]) and (
-                after == ":" or after == "?" and self.value(at + 2) == ":"):
+        kind = self.opens(self.around[at])
+        if kind and self.begins(at, kind) and (after == ":" or after in ("?", "!") and self.value(at + 2) == ":"):
             return True
-        if after != "(" or before not in ("{", "}", ";", ",", "async", "static", "public", "private",
-                                          "protected", "override", "get", "set", "*"):
-            return False
-        # In a block it is a call, with another block behind it.
-        return self.value(self.closing(at + 1) + 1) in ("{", ":") and self.has_members(self.around[at])
+        return self.is_method(at)
 
     def read(self):
         self.unused = {}
         self.declared()
-        if "process" in self.own:
-            del self.bound["process"]
+        if None in self.own.get("process", ()):
+            self.bound["process"].pop(0)
         for at in range(len(self.all)):
             if at in self.skip or not self.is_word(at) or self.value(at - 1) in (".", "?."):
                 continue
@@ -857,20 +1159,117 @@ class Script:
 
     def gives(self, at):
         """Returns whether `self` or `module` is a name of the file's own here: it is
-        declared somewhere, or is an argument."""
-        if self.defines(at):
-            return True
+        declared in a block around it, or is an argument of a function around it."""
         name = self.value(at)
-        for place in range(len(self.all)) if name in ("self", "module") else ():
-            if self.value(place) != name:
-                continue
-            open_ = self.around[place]
-            behind = self.value(self.closing(open_) + 1) if self.value(open_ or 0) == "(" else None
-            # The brackets of a condition have a block behind them too.
-            tests = open_ is not None and self.value(open_ - 1) in ("if", "while", "for", "switch", "with")
-            if self.value(place - 1) in ("const", "let", "var") or (behind in ("=>", "{", ":") and not tests):
+        return self.defines(at) or name in ("self", "module") and self.is_argument(at)
+
+    def is_argument(self, at):
+        """Returns whether the name at `at`, one that every program has, is an argument
+        of a function around it, or is given by a `for`, a `catch` or a declaration there."""
+        name = self.value(at)
+        return (name in GLOBALS or name in EVERYTHING or name == "module") and bool(self.known(at))
+
+    def known(self, at):
+        """Returns from where to where the name at `at` is known, for each argument or
+        declaration of that name that `at` is within."""
+        name = self.value(at)
+        if name not in self.scopes:
+            places = (place for place in range(len(self.all)) if self.value(place) == name)
+            self.scopes[name] = [one for one in map(self.scope, places) if one]
+        return [(start, end) for start, end in self.scopes[name] if start <= at <= end]
+
+    def scope(self, place):
+        """Returns from where to where the name that is given at `place` is known, or
+        None where nothing gives it."""
+        before, after = self.value(place - 1), self.value(place + 1)
+        if before in (".", "?.") or after == ":" and self.value(self.around[place] or 0) == "{":
+            return None
+        if after == "=>":
+            # What a function gives back stands there too.
+            typed = before in ("|", "&", "is", "extends", "typeof") or before == ":" and self.value(place - 2) == ")"
+            return None if typed else (place, self.ends(place + 2))
+        # Out of `{ a: [module] }`, to what it is taken apart for.
+        out = place
+        while self.around[out] is not None and self.value(self.around[out]) in ("{", "[") and (
+                self.value(out - 1) in ("{", "[", ",", ":", "...")):
+            out = self.around[out]
+            if self.value(out) == "[" and self.value(self.closing(out) + 1) == ":":
+                # The name of a member that is put together: `{ [module]: a }`.
+                return None
+        open_, word = self.around[out], self.value(out - 1)
+        if word in ("const", "let", "var") and self.value(out - 2) == "declare":
+            return None
+        if word in ("const", "let", "var") and (self.value(open_ or 0) != "("):
+            while word == "var" and open_ is not None and not self.is_body(open_):
+                open_ = self.around[open_]
+            if open_ is None:
+                return None if word == "var" and self.keeps(self.value(place), out) else (0, len(self.all))
+            return open_, self.closing(open_)
+        if open_ is None or self.value(open_) != "(":
+            return None
+        behind = self.closing(open_) + 1
+        if word in ("const", "let", "var"):
+            return open_, self.ends(behind)
+        # A value that it has where none is given, or its type, is no name of its own.
+        if word not in ("(", ",", "...", "public", "private", "protected", "override", "readonly") or after not in (
+                ",", ")", "]", "}", "=", ":", "?") or not self.has_arguments(open_):
+            return None
+        behind = self.body(behind)
+        return open_, self.ends(behind + (self.value(behind) == "=>"))
+
+    def has_arguments(self, open_):
+        """Returns whether the bracket at `open_` has the arguments that a function is
+        given, and not those of a call."""
+        behind, name = self.closing(open_) + 1, open_ - 1
+        if self.value(behind) == "=>":
+            return True
+        if self.value(name) == ">":
+            name = self.before_types(name)
+        if self.value(behind) in ("{", ":"):
+            if self.value(name) == "function" or self.value(name) == "*" and self.value(name - 1) == "function":
                 return True
-        return False
+            if self.value(name) == "catch" and self.value(name - 1) not in (".", "?."):
+                return True
+            if self.is_word(name) and (self.value(name - 1) == "function" or self.is_method(name) or (
+                    self.value(name - 1) == "*" and self.value(name - 2) == "function")):
+                return True
+        if self.value(behind) != ":" or self.value(self.body(behind)) != "=>":
+            return False
+        # `(a): b => c` is a function, unless it is within `d ? (a) : b => c`.
+        place = open_ - 1
+        while place >= 0 and self.around[place] == self.around[open_] and self.value(place) not in (";", ",", "?", "case"):
+            place = self.opened.get(place, place) - 1
+        return self.value(place) not in ("?", "case") or self.around[place] != self.around[open_]
+
+    def is_body(self, at):
+        """Returns whether the brace at `at` opens the body of a function."""
+        if self.value(at - 1) == "=>":
+            return True
+        start = next((one for one in range(at - 1, -1, -1) if self.closing(one) == at - 1), 0) if self.value(at - 1) == ")" else 0
+        return bool(start) and self.value(start - 1) not in ("if", "while", "for", "switch", "with", "catch")
+
+    def ends(self, at):
+        """Returns where the block or the expression that begins at `at` ends."""
+        if self.value(at) == "{":
+            return self.closing(at)
+        while at < len(self.all) and self.value(at) not in (",", ";", ")", "]", "}"):
+            at = self.closing(at) if self.value(at) in ("(", "[", "{") else at
+            ended = self.all[at][0] != "sign" or self.value(at) in (")", "]", "}") if at < len(self.all) else True
+            if ended and (self.is_word(at + 1) or self.value(at + 1) in ("{", "}")) and self.all[at + 1][2] != self.all[at][2]:
+                return at
+            at += 1
+        return at
+
+    def is_global(self, at):
+        """Returns whether the `this` at `at` is that of a function which is called where
+        it stands, and so everything that a program has."""
+        block = self.around[at]
+        if self.value(block or 0) != "{" or self.value(block - 1) != ")":
+            return False
+        start = next((one for one in range(block - 2, -1, -1) if self.value(one) == "(" and self.closing(one) == block - 1), 0)
+        behind = self.closing(block) + 1
+        behind += self.value(behind) == ")"
+        return "function" in (self.value(start - 1), self.value(start - 2)) and self.value(behind) == "("
 
     def member(self, at):
         """Returns the name that is taken of what is at `at`, None where it can't be
@@ -916,9 +1315,12 @@ class Script:
             return None
         if dotted:
             return None
+        if name == "this" and self.is_global(at):
+            self.say(at, name, "gives what is not named here")
+            return None
         if name == "module" and not self.is_own(at) and not self.gives(at):
             member = self.member(at)
-            follows = self.is_word(at + 1) or self.text(at + 1) is not False
+            follows = (self.is_word(at + 1) or self.text(at + 1) is not False) and self.all[at + 1][2] == self.all[at][2]
             if member not in NODE_OWN and not self.asked(at) and not follows and not self.compared(at, at):
                 self.say(at, name, "loads by a name")
             return None
@@ -963,7 +1365,10 @@ class Script:
             return
         self.unused.pop((self.value(at), module), None)
         plain = module.removeprefix("node:")
-        if member:
+        if member in PROMISED and self.leads(module):
+            # It is a promise of the module, whose uses are not followed.
+            self.say(at, plain, HANDED)
+        elif member:
             if member != "getBuiltinModule":
                 self.judge(at, module, member)
         elif member == "" and self.value(at - 1) == "=" and self.value(at - 2) == "}" and (
@@ -975,9 +1380,9 @@ class Script:
             self.say(at, plain, listed[1] if listed and "`packages`" in listed[1] else why)
 
 
-def node(text, packages):
+def node(text, packages, markup=True):
     """Returns what is reported, and the files that it loads."""
-    script = Script(text.removeprefix("\ufeff") if not text.startswith("#!") else "//" + text, packages)
+    script = Script(text.removeprefix("\ufeff") if not text.startswith("#!") else "//" + text, packages, markup)
     return script.read(), script.files
 
 
@@ -1056,6 +1461,58 @@ def imported(name, text, tops, called, has):
             whole = ".".join(filter(None, (module, one)))
             all_.append((line, "." * level + whole, files, bool(level)))
     return all_
+
+
+class Handed:
+    """What the files of the project in Python import and so hand on to each other, of
+    the modules that are harmless but for some members, and of what loads others."""
+
+    def __init__(self, root, names, tops):
+        self.root, self.names, self.tops, self.read = root, names, tops, {}
+
+    def imports(self, name):
+        """Returns what the file imports outside its functions and classes: each name
+        with how far up it is from, its module and its name there."""
+        if name not in self.read:
+            found, todo = self.read.setdefault(name, []), []
+            try:
+                todo = [ast.parse((self.root / name).read_text(encoding="utf-8"))]
+            except (OSError, SyntaxError, ValueError):
+                pass  # it is reported where it is read
+            while todo:
+                node = todo.pop()
+                if isinstance(node, ast.Import):
+                    found += [(one.asname or one.name.split(".")[0], 0, one.name if one.asname else one.name.split(".")[0], "")
+                              for one in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    found += [(one.asname or one.name, node.level, node.module or "", one.name) for one in node.names]
+                elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                    todo += ast.iter_child_nodes(node)
+        return self.read[name]
+
+    def __call__(self, name, level, module, wanted, seen=()):
+        """Returns what `wanted`, or each name for `*`, of a module is that the file
+        `name` may import: a name with the module or the loader that it stands for."""
+        if level:
+            above = [posixpath.normpath(posixpath.join(posixpath.dirname(name), *[".."] * (level - 1)))]
+        else:
+            above = self.tops
+        found, path = {}, module.replace(".", "/")
+        for top in above:
+            for end in ("/__init__.py", ".py") if path else ("/__init__.py",):
+                file = posixpath.normpath(posixpath.join(top, path) + end)
+                if file not in self.names or file in seen:
+                    continue
+                for here, up, of, one in self.imports(file):
+                    if one != "*" and wanted not in (here, "*"):
+                        continue
+                    full = ".".join(filter(None, (of, one)))
+                    if not up and one != "*" and (full in PYTHON_MEMBERS or full in LOADERS or full == "importlib"):
+                        found[here] = full
+                    elif one:
+                        inner = self(file, up, of, wanted if one == "*" else one, (*seen, file))
+                        found.update(inner if one == "*" else {here: inner[one]} if one in inner else {})
+        return found
 
 
 def leaves(value):
@@ -1166,7 +1623,10 @@ def main():
     left = {pattern: 0 for pattern in tests}
     uses, seen, count = {}, set(), 0
 
-    def read(text, of):
+    within = [one.rstrip("/") for top in tops for one in (top, top + "src/")]
+    handed = Handed(root, names, within)
+
+    def read(name, text, of):
         used = set()
 
         class Listed(dict):
@@ -1174,7 +1634,11 @@ def main():
                 used.add(name) if dict.__contains__(self, name) else None
                 return dict.__contains__(self, name)
 
-        found, files = (python if of == "python" else node)(text, Listed(packages))
+        if of == "python":
+            found, files = python(text, Listed(packages), functools.partial(handed, name))
+        else:
+            # In TypeScript alone a type may stand where JSX begins.
+            found, files = node(text, Listed(packages), not name.endswith((".ts", ".mts", ".cts")))
         return found, files, used
 
     def has(path, name):
@@ -1208,7 +1672,7 @@ def main():
         count += 1
         try:
             text = path.read_text(encoding="utf-8")
-            found, files, used = read(text, of)
+            found, files, used = read(name, text, of)
         except (Unread, UnicodeDecodeError) as error:
             problems.append(f"{name}:{getattr(error, 'line', 1)}: it can't be read: {error}")
             continue
@@ -1216,7 +1680,6 @@ def main():
         for line, what, why in sorted(found):
             uses.setdefault(f"{name}: {what}", []).append((line, what, why))
         if of == "python":
-            within = [one.rstrip("/") for top in tops for one in (top, top + "src/")]
             loads += [(name, *one) for one in imported(name, text, within, files, has)]
         else:
             loads += [(name, line, given, meant(beside(name, given), names), True) for line, given in files]

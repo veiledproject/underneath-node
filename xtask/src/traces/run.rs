@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,9 @@ const SHARED_MEMORY: &str = "/dev/shm";
 
 /// The most that is kept of each stream of what a program says, in bytes.
 const LONGEST_OUTPUT: usize = 16 * 1024 * 1024;
+
+/// The most files and folders that the watched folders may hold.
+const MOST_WATCHED: usize = 1_000_000;
 
 /// The variables that say where the program keeps what it writes.
 const FOLDERS: &[&str] = &["HOME", "XDG_CACHE_HOME", "TMPDIR"];
@@ -65,8 +68,9 @@ pub(crate) struct Traced<'a> {
     pub(crate) unset: Vec<&'a str>,
     /// Where the proxy settings lead.
     pub(crate) bait: SocketAddr,
-    /// Folders watched for what the run leaves, besides its own and
-    /// `/dev/shm`. Nothing else may write there meanwhile.
+    /// Folders watched for what the run leaves at any depth, besides its own
+    /// and `/dev/shm`. Nothing else may write there meanwhile. A folder in one
+    /// that this user can't read is not looked into.
     pub(crate) watched: Vec<&'a str>,
     /// How long it may take.
     pub(crate) limit: Duration,
@@ -346,7 +350,10 @@ impl Running {
         // The folders it was given are not of its making.
         left.retain(|path| path != "cache/" && path != "tmp/");
         let now = names(&self.watched, &self.own)?;
+        // A new folder stands for all that is in it.
+        let is_new = |path: &Path| now.contains(path) && !self.before.contains(path);
         let mut new: Vec<_> = now.difference(&self.before).collect();
+        new.retain(|path| !path.parent().is_some_and(is_new));
         new.sort();
         left.extend(new.iter().map(|path| path.display().to_string()));
         Ok(Run {
@@ -607,20 +614,49 @@ fn all_under(folder: &Path, from: &str, found: &mut Vec<String>) -> Result<(), S
     Ok(())
 }
 
-/// Returns what is in each of `folders`, but for the run's own folders. One
-/// that is not there is empty.
+/// Returns what is under each of `folders`, at any depth, but for the run's own
+/// folders. Links are named, not followed. One of `folders` that is not there is
+/// empty. A folder within them that is gone by now, or is another user's and
+/// closed to this one, is named without what is in it.
 fn names(folders: &[PathBuf], own: &[PathBuf]) -> Result<HashSet<PathBuf>, String> {
     let mut found = HashSet::new();
-    for folder in folders.iter().filter(|folder| folder.exists()) {
+    let given = folders.iter().filter(|folder| folder.exists());
+    let mut open: Vec<PathBuf> = given.cloned().collect();
+    while let Some(folder) = open.pop() {
         let unread = |error| format!("could not read {}: {error}", folder.display());
-        for entry in fs::read_dir(folder).map_err(unread)? {
-            let path = entry.map_err(unread)?.path();
-            if !own.contains(&path) {
-                found.insert(path);
+        let entries = match fs::read_dir(&folder) {
+            Err(error) if is_closed(&error) && !folders.contains(&folder) => continue,
+            entries => entries.map_err(unread)?,
+        };
+        for entry in entries {
+            let entry = entry.map_err(unread)?;
+            let path = entry.path();
+            if own.contains(&path) {
+                continue;
+            }
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => open.push(path.clone()),
+                Ok(_) => {}
+                Err(error) if is_closed(&error) => {}
+                Err(error) => return Err(unread(error)),
+            }
+            found.insert(path);
+            if found.len() > MOST_WATCHED {
+                return Err(format!(
+                    "the watched folders hold more than {MOST_WATCHED} files: watch smaller ones"
+                ));
             }
         }
     }
     Ok(found)
+}
+
+/// Returns whether what was to be read is gone, or closed to this user.
+fn is_closed(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    )
 }
 
 #[cfg(test)]
@@ -657,6 +693,30 @@ mod tests {
             "/dev/shm/app",
         ]);
         assert_eq!(keeps.wrong(&stray).len(), stray.len());
+    }
+
+    #[test]
+    fn what_is_new_in_a_watched_folder_is_found_at_any_depth() {
+        let name = format!("traces-watched-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let (deep, own) = (folder.join("there/deep"), folder.join("own"));
+        for one in [&deep, &own] {
+            fs::create_dir_all(one).expect("a folder");
+        }
+        let write = |path: PathBuf| fs::write(path, "").expect("a file");
+        write(own.join("one"));
+        // It leads back to where it is.
+        std::os::unix::fs::symlink(&folder, folder.join("link")).expect("a link");
+        let gone = folder.join("none");
+        let look = || names(&[folder.clone(), gone.clone()], std::slice::from_ref(&own));
+        let before = look().expect("the names");
+        assert_eq!(before.len(), 3, "{before:?}");
+        write(deep.join("new"));
+        write(own.join("two"));
+        let now = look().expect("the names");
+        let new: Vec<_> = now.difference(&before).collect();
+        assert_eq!(new, [&deep.join("new")]);
+        fs::remove_dir_all(&folder).expect("the folder removed");
     }
 
     #[test]

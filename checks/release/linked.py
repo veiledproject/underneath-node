@@ -71,6 +71,8 @@ CALLED = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64", "armv7l": "arm
           "win32": "i686", "ia32": "i686", "ppc64le": "powerpc64", "ppc64": "powerpc64", "loong64": "loongarch64"}
 # The older names of a glibc that a wheel needs.
 MANYLINUX = {"manylinux1": "2.5", "manylinux2010": "2.12", "manylinux2014": "2.17"}
+# What of glibc has a name without a number, by the first version that has it.
+ABI = {"GLIBC_ABI_DT_RELR": "2.36"}
 MAGIC = (b"\x7fELF", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe")
 
 
@@ -99,6 +101,8 @@ class Said:
         for name, needs, most in (("glibc", found.glibc, self.glibc), ("macOS", found.macos, self.macos)):
             if most and needs and needs > number(most):
                 yield f"needs {name} {show(needs)}, and the package says {most}"
+        if self.glibc and found.unknown:
+            yield f"needs {', '.join(found.unknown)} of glibc, and nothing here says which version has it"
 
 
 def wheel(name):
@@ -164,6 +168,7 @@ class Binary:
         self.folders = []
         self.loader = None
         self.glibc = None
+        self.unknown = []
         self.macos = None
 
 
@@ -189,6 +194,8 @@ def elf(data):
     word = "Q" if wide else "I"
     headers, = read(word, 0x20 if wide else 0x1C)
     size, count = read("HH", 0x36 if wide else 0x2A)
+    if not count or size < (56 if wide else 32):
+        raise Unreadable("an ELF file that is no program or library, such as an object file")
     found, loads, dynamic = Binary("ELF", read("H", 0x12)[0]), [], None
     for at in range(headers, headers + size * count, size):
         kind, = read("I", at)
@@ -219,23 +226,31 @@ def elf(data):
         tags.append((tag, value))
     first = dict(reversed(tags))
     named = [value for tag, value in tags if tag == 1]
-    if not named:
+    if not named and not {15, 29} & set(first):
         return [found]
     strings = place(first[5])
     found.libraries = [text(data, strings + value) for value in named]
     for tag in (15, 29):  # DT_RPATH, DT_RUNPATH
         if tag in first:
-            found.folders += [f for f in text(data, strings + first[tag]).split(":") if f]
+            # An empty one among others is the folder that a person is in.
+            said = text(data, strings + first[tag])
+            found.folders += [folder or "." for folder in said.split(":")] if said else []
     # DT_VERNEED: for each library, the versions of its functions.
     at = place(first[0x6FFFFFFE]) if 0x6FFFFFFE in first else None
     while at is not None:
-        _, versions, _, aux, following = read("HHIII", at)
+        _, versions, library, aux, following = read("HHIII", at)
         mark = at + aux
-        for _ in range(versions):
+        # On some processors GCC's own library names a version GLIBC_2.0, also where the C
+        # library is musl. It says nothing of the glibc that the program needs.
+        theirs = text(data, strings + library) == "libgcc_s.so.1"
+        for _ in range(0 if theirs else versions):
             _, _, _, name, after = read("IHHII", mark)
-            of = re.fullmatch(r"GLIBC_(\d+(\.\d+)+)", text(data, strings + name))
-            if of:
-                found.glibc = max(found.glibc or (0,), number(of[1]))
+            asked = text(data, strings + name)
+            of = re.fullmatch(r"GLIBC_(\d+(\.\d+)+)", asked)
+            if of or asked in ABI:
+                found.glibc = max(found.glibc or (0,), number(of[1] if of else ABI[asked]))
+            elif asked.startswith("GLIBC_"):
+                found.unknown.append(asked)
             mark += after
         at = at + following if following else None
     return [found]
@@ -344,6 +359,8 @@ def problems(found, options):
                 [*found.libraries, *([found.loader] if found.loader else [])])
     if options.glibc and found.glibc and found.glibc > number(options.glibc):
         yield f"needs glibc {show(found.glibc)}, newer than {options.glibc}"
+    if options.glibc and found.unknown:
+        yield f"needs {', '.join(found.unknown)} of glibc, and nothing here says which version has it"
     if options.macos and found.form == "Mach-O":
         if found.macos is None:
             yield "does not say which macOS it needs"

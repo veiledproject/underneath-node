@@ -17,11 +17,14 @@ use std::net::{IpAddr, SocketAddr};
 
 /// The system calls to record, for `strace -e`: those that open sockets and
 /// files, use a socket with an address, give or copy a descriptor, start
-/// programs, and make processes and threads, which tell whose descriptors a
-/// call names. A name after `?` is a call that some processors do not have.
+/// programs, make processes and threads, and end the sharing of descriptors,
+/// which tell whose descriptors a call names. `request_key` can have the kernel
+/// look a host up. A name after `?` is a call that some processors, or an older
+/// `strace`, do not have.
 pub(crate) const TRACED: &str = "trace=socket,bind,listen,connect,sendto,sendmsg,sendmmsg,\
                                  getsockname,socketpair,?accept,accept4,?open,openat,openat2,\
-                                 io_uring_setup,execve,execveat,clone,clone3,?fork,?vfork,dup,?dup2,dup3,fcntl,?fcntl64";
+                                 io_uring_setup,execve,execveat,clone,clone3,?fork,?vfork,dup,?dup2,dup3,\
+                                 fcntl,?fcntl64,unshare,?close_range,request_key";
 
 /// The calls whose environment is recorded, for `strace -e`. Give what it
 /// writes to [`without_environment`] before it is kept or shown.
@@ -35,7 +38,10 @@ const PROXIES: &[&str] = &["http_proxy", "https_proxy", "all_proxy", "no_proxy"]
 const LONGEST_SHOWN: usize = 300;
 
 /// The errors of a connection still under way, which may yet succeed.
-const UNDER_WAY: &[&str] = &["EINPROGRESS", "EALREADY", "EINTR"];
+const UNDER_WAY: &[&str] = &["EINPROGRESS", "EALREADY", INTERRUPTED];
+
+/// The error of a call that a signal interrupted.
+const INTERRUPTED: &str = "EINTR";
 
 /// What stands for the error of a start whose result the record lacks.
 const NO_RESULT: &str = "no result";
@@ -84,6 +90,8 @@ pub(crate) enum Call {
     SendTo(SocketAddr),
     /// A message sent to a Unix socket.
     SendLocal(String),
+    /// A host that the kernel was asked to look up, by the line.
+    KernelLookup(String),
     /// The address the system reports for a socket of the program's own.
     Named(SocketAddr),
     /// The address the system reports for a socket that is listened on, once
@@ -140,8 +148,9 @@ pub(crate) struct Record {
     pub(crate) processes: usize,
     /// Whether the record holds the end of the traced program.
     pub(crate) ended: bool,
-    /// How many processes and threads have no end in the record. `strace`
-    /// waits for all of them, so a whole record has the end of each.
+    /// How many processes and threads have no end in the record, with those
+    /// that a call may have made whose return is missing too. `strace` waits for
+    /// all of them, so a whole record has the end of each.
     pub(crate) unended: usize,
 }
 
@@ -162,7 +171,7 @@ struct Socket {
 }
 
 impl Socket {
-    fn new(kind: Kind, ip: bool) -> Self {
+    fn seen(kind: Kind, ip: bool) -> Self {
         Self {
             kind,
             bound: Bound::Nowhere,
@@ -177,7 +186,7 @@ impl Socket {
     fn joined(ip: bool) -> Self {
         Self {
             joined: true,
-            ..Self::new(Kind::Other, ip)
+            ..Self::seen(Kind::Other, ip)
         }
     }
 
@@ -242,7 +251,7 @@ impl Sockets<'_> {
             Some(known) if known.ip => {}
             // Its making is not in the record, or its number was that of
             // another socket before.
-            _ => self.insert(fd?, Socket::new(Kind::Other, true)),
+            _ => self.insert(fd?, Socket::seen(Kind::Other, true)),
         }
         let socket = self.get_mut(fd)?;
         socket.named = Some(named);
@@ -285,6 +294,9 @@ struct Unreturned<'a> {
     by: &'a str,
     /// Its thread, once that has ended.
     ended: Option<Thread>,
+    /// Whether the record stops within the call, so that what it made may be
+    /// missing too.
+    cut: bool,
 }
 
 /// A line of the record, made whole.
@@ -304,7 +316,8 @@ pub(crate) fn read(log: &str) -> Record {
     for (at, line) in lines.iter().enumerate() {
         reader.line(at, line.id, &line.text);
     }
-    reader.record.unended = reader.threads.len();
+    let missing = reader.unreturned.iter().filter(|made| made.cut).count();
+    reader.record.unended = reader.threads.len() + missing;
     reader.record
 }
 
@@ -424,6 +437,7 @@ impl<'a> Reader<'a> {
                     began,
                     by,
                     ended: None,
+                    cut: call.result.is_none(),
                 }),
                 (None, Some(_)) => {}
             }
@@ -456,8 +470,7 @@ impl<'a> Reader<'a> {
             by.table
         } else {
             // A process of its own has a copy of what was open.
-            self.tables.push(self.tables[by.table].clone());
-            self.tables.len() - 1
+            self.copied(by.table)
         };
         let process = if thread {
             by.process
@@ -470,6 +483,12 @@ impl<'a> Reader<'a> {
         let made = Thread { process, table };
         self.threads.insert(id, made);
         made
+    }
+
+    /// Makes a copy of a table of descriptors, and returns its place.
+    fn copied(&mut self, table: usize) -> usize {
+        self.tables.push(self.tables[table].clone());
+        self.tables.len() - 1
     }
 
     /// Returns the thread `id` at line `at`, which may make calls, and end,
@@ -504,7 +523,9 @@ impl<'a> Reader<'a> {
         let mut makers = Vec::new();
         let mut place = 0;
         while place < self.unreturned.len() {
-            let Unreturned { began, by, ended } = self.unreturned[place];
+            let Unreturned {
+                began, by, ended, ..
+            } = self.unreturned[place];
             if began <= at {
                 let known = ended.or_else(|| self.threads.get(by).copied());
                 makers.push((place, known?));
@@ -551,7 +572,7 @@ impl<'a> Reader<'a> {
             self.record.ended |= id == self.first;
             return;
         }
-        let Thread { process, table } = self.thread(at, id);
+        let Thread { process, mut table } = self.thread(at, id);
         let Some(call) = Text::of(line) else {
             self.push(process, Call::Unread(shown(line)));
             return;
@@ -571,6 +592,10 @@ impl<'a> Reader<'a> {
                 self.add(id, Thread { process, table }, start.thread, start.shares);
             }
             return;
+        }
+        if call.ends_sharing() {
+            table = self.copied(table);
+            self.threads.insert(id, Thread { process, table });
         }
         let mut found = Vec::new();
         let mut sockets = Sockets {
@@ -704,6 +729,18 @@ impl<'a> Text<'a> {
         self.argument(0).parse().ok()
     }
 
+    /// Returns whether the thread has descriptors of its own from here on, which
+    /// it may have shared before.
+    fn ends_sharing(&self) -> bool {
+        let asks = match self.name {
+            "execve" | "execveat" => true,
+            "unshare" => has(self.argument(0), "CLONE_FILES"),
+            "close_range" => has(self.argument(2), "CLOSE_RANGE_UNSHARE"),
+            _ => false,
+        };
+        asks && self.returned() == Some(0)
+    }
+
     /// Returns whether it copies a descriptor to the number it returns.
     fn copies(&self) -> bool {
         match self.name {
@@ -714,6 +751,11 @@ impl<'a> Text<'a> {
             _ => false,
         }
     }
+}
+
+/// Returns whether `flags`, as `strace` writes them, have `flag`.
+fn has(flags: &str, flag: &str) -> bool {
+    flags.split('|').any(|given| given == flag)
 }
 
 /// Splits `text` at its commas, up to the bracket that closes it. Commas and
@@ -818,8 +860,11 @@ enum Address {
     Ip(SocketAddr),
     /// A Unix socket, with its path if it has one.
     Local(Option<String>),
-    /// The kernel, or no one: netlink, and `AF_UNSPEC`, which disconnects.
-    NoOne,
+    /// The kernel, by netlink.
+    Kernel,
+    /// One of `AF_UNSPEC`. It disconnects a socket, but Linux sends a datagram
+    /// over IPv4 to the address that the rest of it holds.
+    NoFamily,
     /// No address, which is that of the connection.
     Missing,
 }
@@ -854,7 +899,8 @@ fn address(text: &str) -> Option<Address> {
                 None => quoted(name)?,
             }),
         })),
-        "AF_NETLINK" | "AF_UNSPEC" => Some(Address::NoOne),
+        "AF_NETLINK" => Some(Address::Kernel),
+        "AF_UNSPEC" => Some(Address::NoFamily),
         _ => None,
     }
 }
@@ -897,25 +943,32 @@ fn bind(call: &Text<'_>, line: &str, sockets: &mut Sockets<'_>, found: &mut Vec<
         if let Some(socket) = socket {
             socket.bound = bound;
         } else if let Some(fd) = call.descriptor() {
-            let socket = Socket::new(Kind::Other, ip.is_some());
+            let socket = Socket::seen(Kind::Other, ip.is_some());
             sockets.insert(fd, Socket { bound, ..socket });
         }
     }
     match address {
         Some(Address::Ip(ip)) if stream && is_claim(&ip) => found.push(Call::Claim(ip)),
         Some(Address::Ip(ip)) => found.push(Call::Bind(ip)),
-        Some(Address::Local(_)) => {}
-        Some(Address::NoOne) if call.argument(1).contains("AF_NETLINK") => {}
+        Some(Address::Local(_) | Address::Kernel) => {}
         _ => found.push(Call::Unread(shown(line))),
     }
 }
 
-/// Reads a `connect`, and notes that its socket has another end.
-fn connect(call: &Text<'_>, line: &str, sockets: &mut Sockets<'_>, found: &mut Vec<Call>) {
+/// Reads a `connect`, or a message that connects its socket `to` where it goes,
+/// and notes that the socket has another end.
+fn connect(
+    call: &Text<'_>,
+    to: Option<Address>,
+    line: &str,
+    sockets: &mut Sockets<'_>,
+    found: &mut Vec<Call>,
+) {
     let unread = || Call::Unread(shown(line));
-    let failed = call.error().is_some_and(|e| !UNDER_WAY.contains(&e));
-    let unknown = call.error().is_none() && call.returned().is_none();
-    let to = address(call.argument(1));
+    let error = call.error();
+    let failed = error.is_some_and(|e| !UNDER_WAY.contains(&e));
+    // An interrupted one goes on, and its end is not in the record.
+    let unknown = error == Some(INTERRUPTED) || error.is_none() && call.returned().is_none();
     if matches!(to, Some(Address::Ip(_) | Address::Local(_)))
         && let Some(socket) = sockets.get_mut(call.descriptor())
     {
@@ -937,9 +990,31 @@ fn connect(call: &Text<'_>, line: &str, sockets: &mut Sockets<'_>, found: &mut V
             });
         }
         Some(Address::Local(Some(path))) => found.push(Call::ConnectLocal { path, failed }),
-        Some(Address::NoOne) => {}
+        Some(Address::Kernel | Address::NoFamily) => {}
         _ => found.push(unread()),
     }
+}
+
+/// Reads a message with the flags `flags`, sent to the address `to`.
+fn message(
+    call: &Text<'_>,
+    to: &str,
+    flags: &str,
+    line: &str,
+    sockets: &mut Sockets<'_>,
+    found: &mut Vec<Call>,
+) {
+    let kind = sockets.get(call.descriptor()).map(|socket| socket.kind);
+    // Over TCP, this flag connects the socket and sends the data with it. Other
+    // sockets ignore it.
+    if has(flags, "MSG_FASTOPEN")
+        && kind != Some(Kind::Other)
+        && let to @ Some(Address::Ip(_)) = address(to)
+    {
+        connect(call, to, line, sockets, found);
+        return;
+    }
+    found.extend(sent(to, line, unjoined(call, sockets)));
 }
 
 /// Adds what `call` does to `found`, and to what is known of the sockets.
@@ -961,19 +1036,23 @@ fn read_call(call: &Text<'_>, line: &str, sockets: &mut Sockets<'_>, found: &mut
                 found.extend(sockets.listened(call.descriptor()));
             }
         }
-        "connect" => connect(call, line, sockets, found),
-        "sendto" => found.extend(sent(call.argument(4), line, unjoined(call, sockets))),
+        "connect" => connect(call, address(call.argument(1)), line, sockets, found),
+        "sendto" => {
+            let (to, flags) = (call.argument(4), call.argument(3));
+            message(call, to, flags, line, sockets, found);
+        }
         "sendmsg" => {
-            let unjoined = unjoined(call, sockets);
-            found.extend(by_header(call.argument(1), line, unjoined));
+            let (to, flags) = (receiver(call.argument(1)), call.argument(2));
+            message(call, to, flags, line, sockets, found);
         }
         "sendmmsg" => match within(call.argument(1)) {
             // A long list is cut short with `...`, which is no message.
             Some(messages) if !messages.is_empty() => {
-                let unjoined = unjoined(call, sockets);
-                for message in messages {
-                    let header = within(message).and_then(|parts| field(&parts, "msg_hdr"));
-                    found.extend(by_header(header.unwrap_or(""), line, unjoined));
+                let flags = call.argument(3);
+                for one in messages {
+                    let header = within(one).and_then(|parts| field(&parts, "msg_hdr"));
+                    let to = receiver(header.unwrap_or(""));
+                    message(call, to, flags, line, sockets, found);
                 }
             }
             _ => found.push(unread()),
@@ -1009,6 +1088,15 @@ fn read_call(call: &Text<'_>, line: &str, sockets: &mut Sockets<'_>, found: &mut
                 sockets.copy(call.descriptor(), to);
             }
         }
+        // The kernel has a program look a host up for a key of this type, and
+        // strace does not see that program. Keys of other types name no host.
+        "request_key" => match quoted(call.argument(0)).as_deref() {
+            Some("dns_resolver") => found.push(Call::KernelLookup(shown(line))),
+            Some(_) => {}
+            None => found.push(unread()),
+        },
+        // What they tell of the descriptors was noted before.
+        "unshare" | "close_range" => {}
         "io_uring_setup" => found.push(Call::IoUring {
             refused: call.error().is_some(),
         }),
@@ -1041,7 +1129,7 @@ fn started(call: &Text<'_>) -> Call {
 fn made(call: &Text<'_>, line: &str, sockets: &mut Sockets<'_>) -> Option<Call> {
     let (family, of, protocol) = (call.argument(0), call.argument(1), call.argument(2));
     let ip = matches!(family, "AF_INET" | "AF_INET6");
-    let has = |flag| of.split('|').any(|given| given == flag);
+    let has = |flag| has(of, flag);
     let kind = match protocol {
         "0" | "IPPROTO_IP" | "IPPROTO_TCP" if ip && has("SOCK_STREAM") => Kind::Tcp,
         "IPPROTO_MPTCP" if ip && has("SOCK_STREAM") => Kind::Multipath,
@@ -1049,7 +1137,7 @@ fn made(call: &Text<'_>, line: &str, sockets: &mut Sockets<'_>) -> Option<Call> 
     };
     // A new socket has nothing of an earlier one with its number.
     if let Some(fd) = call.returned() {
-        sockets.insert(fd, Socket::new(kind, ip));
+        sockets.insert(fd, Socket::seen(kind, ip));
     }
     let raw = family == "AF_PACKET"
         || has("SOCK_PACKET")
@@ -1075,22 +1163,23 @@ fn unjoined(call: &Text<'_>, sockets: &Sockets<'_>) -> bool {
     call.error().is_none() && socket.is_some_and(|socket| socket.ip && !socket.joined)
 }
 
-/// Returns where a message goes, by its header.
-fn by_header(header: &str, line: &str, unjoined: bool) -> Option<Call> {
+/// Returns the address in the header of a message, or no text if it has none
+/// that can be read.
+fn receiver(header: &str) -> &str {
     let to = within(header).and_then(|parts| field(&parts, "msg_name"));
-    sent(to.unwrap_or(""), line, unjoined)
+    to.unwrap_or("")
 }
 
 /// Returns where a message goes, by the address given for it.
 fn sent(to: &str, line: &str, unjoined: bool) -> Option<Call> {
     match address(to) {
-        Some(Address::Missing | Address::NoOne) if unjoined => Some(Call::Unread(shown(line))),
+        Some(Address::Missing | Address::Kernel) if unjoined => Some(Call::Unread(shown(line))),
         Some(Address::Ip(to)) => Some(Call::SendTo(to)),
         Some(Address::Local(Some(path))) => Some(Call::SendLocal(path)),
         // The other end of the connection, which was judged when it was
         // made, the kernel, or the nameless peer of a pair.
-        Some(Address::Missing | Address::NoOne | Address::Local(None)) => None,
-        None => Some(Call::Unread(shown(line))),
+        Some(Address::Missing | Address::Kernel | Address::Local(None)) => None,
+        Some(Address::NoFamily) | None => Some(Call::Unread(shown(line))),
     }
 }
 

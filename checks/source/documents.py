@@ -2,6 +2,7 @@
 """Checks the Markdown documents of this repository, and asks no other host.
 
 Usage: python3 checks/source/documents.py [--packed LIST] [FILE...]
+       python3 checks/source/documents.py --release
 
 It reads every Markdown file that git knows here or would add, or the FILEs
 alone, and reports, each by its file and line:
@@ -22,17 +23,39 @@ With --packed, LIST is a file with the path of each file in a package, one on
 a line, or - for the standard input. Then a document in the package links by
 a path only to what is in the package too.
 
+With --release it writes: in the documents under `registry` and `released`, and in the
+commit that sets the version, a link by the repository's own address and the tag of an
+earlier version gets the tag of this one. In those under `registry` a relative link to
+a file becomes such an address too. CHANGELOG.md is left alone, since each entry links to
+its own version, and so is a picture. Then those documents are checked.
+
 The settings are in documents.json beside this file, and every one may be left
 out:
 
   repository  the repository's address on GitHub, https://github.com/<owner>/<name>
   released    patterns of documents that ship with a release, and link to its tag
+  registry    patterns of documents that a registry shows, or that a package
+              installs without the others, once there has been a release. They
+              are held to what `released` asks, and a relative link to a file is
+              a problem: crates.io reads it from the default branch. A picture
+              has a whole address, which may be that of the main branch
   version     the version whose tag, v<version>, stands for this checkout, or
               the manifest that has it, such as Cargo.toml or package.json
   except      {pattern of files: why they are not read}
   allow       {"<file>: <start of the problem>": why it is no problem}
   names       [{"in": pattern, "find": expression, "known": file}]: whatever
               the expression finds in the documents is also in the known file
+  sections    patterns of documents whose references to their own parts lead to
+              one: "Section 5.6.4" and "Appendix A" to a heading of that number,
+              and {{an-anchor}} of kramdown-rfc to an anchor or a reference.
+              One to another document, as in "[RFC9000], Section 5" and
+              "Section 5 of the guide", is not checked. "Table 3" and "Figure 5"
+              lead to a caption, a line that begins with it and a colon or a
+              full stop, where the document has such captions
+  numbered    {pattern of documents: file}: the sections, tables and figures that
+              these documents name, in code too, are those of the file, such as the
+              rendered text of a specification. There a heading begins its line, as in
+              "6.5.8.  Title"
 
 A pattern is a path, where * stands for any characters. An exception that is
 no longer needed is a problem as well. The exit code is 1 for a problem, and 2
@@ -50,8 +73,8 @@ import sys
 import unicodedata
 import urllib.parse
 
-SETTINGS = {"repository": str, "released": list, "version": str, "except": dict,
-            "allow": dict, "names": list}
+SETTINGS = {"repository": str, "released": list, "registry": list, "version": str, "except": dict,
+            "allow": dict, "names": list, "sections": list, "numbered": dict}
 LARGEST = 4 << 20
 # Stands for each character of code in a line.
 CODE = "\ue000"
@@ -77,6 +100,27 @@ LINK = re.compile(
     r"|\[((?:[^\[\]\\]|\\.)*)\])", re.S)
 SHORTCUT = re.compile(r"(?<![\\\]])(!?)\[((?:[^\[\]\\]|\\.)+)\](?![\[(:])")
 ADDRESS = re.compile(r"https?://[^\s<>\"'`]+")
+
+# The number that a heading begins with: 5.6.4, A.2 or Appendix A.
+NUMBERED = re.compile(r"(?:Appendix\s+(?=[A-Z]))?((?:\d+|[A-Z](?=\.\d|[.:]?\s|$))(?:\.\d+)*)[.:]?(?:\s|$)")
+RENDERED = re.compile(r"^(?:Appendix[ ]+(?=[A-Z]))?((?:\d+|[A-Z])(?:\.\d+)*)\.[ ]+\S", re.M)
+PART = r"(?:\d+|[A-Z])(?:\.\d+)*\b"
+SECTION = re.compile(
+    r"\b(?:Section|Appendix|Sections|Appendices)\s+(" + PART
+    + r"(?:(?:,\s+(?:and\s+|or\s+)?|\s+(?:and|or|to|through)\s+)" + PART + r")*)")
+# What stands around a reference to a part of another document.
+ANOTHERS = re.compile(r"(?:\[[A-Z][\w.-]*\]|\{\{[^{}]+\}\}|\bRFC\s?\d+|\b[Ii]ts|\b[Tt]heir),?\s+$")
+OF_ANOTHER = re.compile(r"\s+of\s+(?!this\b)")
+# A table or a figure, and the line that names it.
+SHOWN = r"(Table|Figure)s?\s+(\d+)\b"
+CAPTION = re.compile(r"^[ \t>|*_]*" + SHOWN + r"[*_]*[:.](?=[\s*_]|$)", re.M)
+SHOW = re.compile(r"\b(Table|Figure)s?\s+(\d+(?:(?:,\s+(?:and\s+|or\s+)?|\s+(?:and|or|to|through)\s+)\d+)*)\b")
+PICTURE = re.compile(r"\.(?:svg|png|jpe?g|gif|webp|avif)(?:[?#].*)?$", re.I)
+VERSION_TAG = re.compile(r"v\d+\.\d+\.\d+(?:[-+][\w.+-]*)?")
+
+# kramdown-rfc: a reference, and the anchors that it can name.
+BRACES = re.compile(r"\{\{([^{}]+)\}\}")
+ANCHOR = re.compile(r"\{:?[^{}\n]*?#([\w.:-]+)[^{}\n]*\}")
 
 
 def blank(text):
@@ -140,7 +184,7 @@ class Document:
         prose = self._without_blocks(text)
         self._headings(prose)
         # Code holds no link, and yet is a name for one.
-        prose = SPAN.sub(lambda m: re.sub(r"[^\n]", CODE, m[0]), prose)
+        self.prose = prose = SPAN.sub(lambda m: re.sub(r"[^\n]", CODE, m[0]), prose)
         self._starts = [0] + [m.end() for m in re.finditer("\n", prose)]
         self._tags(prose)
         self._read_links(prose)
@@ -223,6 +267,67 @@ class Document:
                 anchor = f"{first}-{taken[first]}"
             taken[anchor] = 0
             self.anchors.add(anchor)
+
+    def named(self, text, numbers, captions, braces=(), file=""):
+        """Yields each section, table and figure that `text` names and that is not there, or not
+        in `file`. A kind of which nothing is known is not checked."""
+        where = f" in {file}" if file else ""
+        # "of `docs/protocol.md`" is the file's own, whatever its ending.
+        own = re.compile(r"\s+of\s+\S*?\b" + re.escape(pathlib.PurePath(file).stem) + r"\.\w") if file else None
+
+        def others(match):
+            before = text[max(0, match.start() - 80):match.start()]
+            return (any(one.start() < match.start() < one.end() for one in braces)
+                    or ANOTHERS.search(before) or OF_ANOTHER.match(text, match.end())
+                    and not (own and own.match(text, match.end())))
+
+        kinds = {kind for kind, _ in captions}
+        for match in SHOW.finditer(text):
+            if match[1] not in kinds or others(match):
+                continue
+            for number in re.finditer(r"\d+", match[2]):
+                if (match[1], number[0]) not in captions:
+                    yield self._line(match.start(2) + number.start()), f"there is no {match[1]} {number[0]}{where}"
+        for match in SECTION.finditer(text if numbers else ""):
+            if others(match):
+                continue
+            for part in re.finditer(PART, match[1]):
+                if part[0] not in numbers:
+                    yield self._line(match.start(1) + part.start()), f"there is no section {part[0]}{where}"
+
+    def numbered(self, file, text):
+        """Yields each part of the rendered `text` of `file` that this document names, and
+        that is not there."""
+        numbers = {match[1] for match in RENDERED.finditer(text)}
+        if not numbers:
+            yield 1, f"{file} has no numbered heading, so nothing can be checked"
+        captions = {(match[1], match[2]) for match in CAPTION.finditer(text)}
+        yield from self.named(self.body, numbers, captions, list(BRACES.finditer(self.body)), file)
+
+    def sections(self):
+        """Yields each reference to a part of this document that is not there."""
+        numbers = {match[1] for _, _, text in self.headings if (match := NUMBERED.match(text))}
+        braces = list(BRACES.finditer(self.prose))
+        captions = {(match[1], match[2]) for match in CAPTION.finditer(self.prose)}
+        yield from self.named(self.prose, numbers, captions, braces)
+        if not numbers and not braces and not captions:
+            yield 1, "it has no numbered heading, no caption and no {{reference}}, so nothing can be checked"
+        known = {slug(re.sub(r"\s*\{[^{}]*\}$", "", text)) for _, _, text in self.headings}
+        # Those that the renderer makes.
+        known.update(f"sec-{one}-references" for one in ("combined", "normative", "informative"))
+        known.update(match[1] for match in ANCHOR.finditer(self.prose))
+        for group in re.finditer(r"^(?:normative|informative):[ \t]*\n((?:[ \t]+.*\n|\n)*)",
+                                 self.front or "", re.M):
+            depth = re.match(r"\n*([ \t]+)", group[1])
+            if depth:
+                known.update(re.findall(rf"^{depth[1]}[\"']?([\w.-]+)[\"']?:", group[1], re.M))
+        for match in braces:
+            # As in {{Section 5 of RFC9000}}, {{<an-anchor}} and {{RFC9000, Section 5}}.
+            name = re.sub(r"^.*\sof\s+", "", match[1].strip(), flags=re.S)
+            name = name.split(",")[0].split("<")[-1].split("=")[0].strip()
+            # One that begins with ?, ! or - is defined where it stands, or by a short name.
+            if name[:1] not in ("?", "!", "-") and name not in known:
+                yield self._line(match.start()), f"{match[0]} names nothing in the document"
 
     def _tags(self, prose):
         link = None
@@ -379,9 +484,12 @@ class Check:
         return f"{link} leads to no place in the file"
 
     def link(self, name, link):
-        released = self.matches(name, "released")
+        shown = self.matches(name, "registry")
+        released = self.matches(name, "released") or shown
         own = self.own and self.own.match(link)
         if own:
+            if shown and own[1] in ("main", "HEAD") and PICTURE.search(own[2]):
+                return self.target(name, own[2], link)
             tag = f"v{self.settings['version']}" if self.settings.get("version") else None
             if released and own[1] != tag:
                 where = f"the release's tag, {tag}" if tag else "a tag of the release"
@@ -404,12 +512,68 @@ class Check:
         else:
             address = posixpath.join(posixpath.dirname(name), link)
         wrong = self.target(name, address, link)
+        if wrong is None and shown and not link.startswith("#"):
+            return (f"{link} is a picture without a whole address, which a registry does not find"
+                    if PICTURE.search(link) else
+                    f"{link} is a relative link, which a registry reads from the default branch")
         if wrong is None and self.packed is not None and name in self.packed:
             path = posixpath.normpath(urllib.parse.unquote(re.split(r"[?#]", address)[0]))
             if path not in self.packed and not any(
                     other.startswith(path + "/") for other in self.packed):
                 return f"{link} is not in the package"
         return wrong
+
+    def release(self):
+        """Gives the links of the released documents this version's tag, and returns the
+        documents that it is about, with how many links it wrote."""
+        repository, version = (self.settings.get(one, "").rstrip("/") for one in ("repository", "version"))
+        if not repository or not version:
+            raise ValueError("--release needs the settings “repository” and “version”")
+        about, count = [], 0
+        for name in self.documents():
+            shown = self.matches(name, "registry")
+            if not shown and not self.matches(name, "released") or posixpath.basename(name) == "CHANGELOG.md":
+                continue
+            about.append(name)
+            document = self.document(name)
+            text = (self.root / name).read_bytes().decode("utf-8")
+            starts = [0] + [match.end() for match in re.finditer("\n", text)]
+            edits = {}
+            for line, link in document.links:
+                new = self.of_release(name, html.unescape(link), shown, repository, f"v{version}")
+                if not new:
+                    continue
+                # The line is that where the link begins, and its address may be further down.
+                for match in re.finditer(r"(?<![^\s(<\"'=:])" + re.escape(link) + r"(?![^\s)>\"',.;:!?*_|])", text[starts[line - 1]:]):
+                    at = starts[line - 1] + match.start()
+                    if at not in edits:
+                        edits[at] = (link, new)
+                        break
+            for at, (link, new) in sorted(edits.items(), reverse=True):
+                text = text[:at] + new + text[at + len(link):]
+            if edits:
+                (self.root / name).write_bytes(text.encode("utf-8"))
+                self.read.pop(name)
+                count += len(edits)
+        return about, count
+
+    def of_release(self, name, link, shown, repository, tag):
+        """Returns what a link becomes in a release, or None where it stays."""
+        own = self.own.match(link)
+        if own:
+            if own[1] == tag or not VERSION_TAG.fullmatch(own[1]):
+                return None
+            return link[:own.start(1)] + tag + link[own.end(1):]
+        if not shown or PICTURE.search(link) or re.match(r"#|//|[a-zA-Z][a-zA-Z0-9+.-]*:|$", link):
+            return None
+        path, hash_, anchor = link.partition("#")
+        path = posixpath.normpath(posixpath.join("" if path.startswith("/") else posixpath.dirname(name),
+                                                 path.lstrip("/") or "."))
+        if path.startswith(".."):
+            return None
+        plain_path = urllib.parse.unquote(path.split("?")[0])
+        kind = "tree" if plain_path in self.folders or plain_path == "." else "blob"
+        return f"{repository}/{kind}/{tag}" + ("" if path == "." else f"/{path}") + hash_ + anchor
 
     def elsewhere(self, ref, path, link):
         def git(*arguments):
@@ -461,6 +625,12 @@ class Check:
                     found.append((line, wrong))
             if re.fullmatch(r"(?:.*/)?skills/[^/]+/SKILL\.md", name):
                 found += self.skill(name, document)
+            if self.matches(name, "sections"):
+                found += document.sections()
+            for pattern, file in self.settings.get("numbered", {}).items():
+                if fnmatch.fnmatchcase(name, pattern):
+                    self.used.add(("numbered", pattern))
+                    found += document.numbered(file, (self.root / file).read_text(encoding="utf-8"))
             for rule in self.settings.get("names", ()):
                 if fnmatch.fnmatchcase(name, rule["in"]):
                     self.used.add(("names", rule["in"]))
@@ -478,7 +648,7 @@ class Check:
 
     def unused(self):
         """Yields each setting that fits nothing."""
-        for setting in ("except", "released", "allow"):
+        for setting in ("except", "released", "registry", "allow", "sections", "numbered"):
             for entry in self.settings.get(setting, ()):
                 if (setting, entry) not in self.used:
                     yield f"“{entry}” under “{setting}” is not needed any more"
@@ -518,7 +688,9 @@ def settings_of(file):
 
 def main(arguments):
     root = pathlib.Path(__file__).resolve().parents[2]
-    packed = None
+    packed, release = None, arguments == ["--release"]
+    if release:
+        arguments = []
     if arguments[:1] in (["-h"], ["--help"]):
         print(__doc__)
         return 0
@@ -533,6 +705,9 @@ def main(arguments):
     try:
         check = Check(root, settings_of(pathlib.Path(__file__).with_name("documents.json")), packed)
         names = documents = check.documents()
+        if release:
+            names, written = check.release()
+            print(f"{written} links lead to v{check.settings['version']} now")
         if arguments:
             names = [posixpath.normpath(name.replace("\\", "/")) for name in arguments]
             missing = [name for name in names if name not in documents]
@@ -550,7 +725,7 @@ def main(arguments):
     for name, line, problem in check.problems(names):
         print(f"{name}:{line}: {problem}")
         count += 1
-    if not arguments:
+    if not arguments and not release:
         for problem in check.unused():
             print(f"checks/source/documents.json: {problem}")
             count += 1

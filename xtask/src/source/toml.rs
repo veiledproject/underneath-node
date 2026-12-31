@@ -144,6 +144,7 @@ pub(crate) fn read(text: &str) -> Result<Table, String> {
     let mut reader = Reader {
         rest: text.chars().peekable(),
         line: 1,
+        depth: 0,
     };
     reader
         .file()
@@ -253,9 +254,15 @@ fn is_time(word: &str) -> bool {
     date == "0000-00-00" && of_day(time) && zone == "00:00"
 }
 
+/// How many tables and lists may lie within each other, and how many parts a key may
+/// have: far more than a manifest needs, and few enough for the stack.
+const DEEPEST: usize = 128;
+
 struct Reader<'a> {
     rest: Peekable<Chars<'a>>,
     line: usize,
+    /// How many tables and lists are around the value that is read.
+    depth: usize,
 }
 
 impl Reader<'_> {
@@ -334,7 +341,7 @@ impl Reader<'_> {
             } else {
                 let key = self.key()?;
                 self.need('=')?;
-                let value = self.value()?;
+                let value = self.value(0)?;
                 made.key(&inside, &key, &value)?;
                 root.enter(&inside)?.set(&key, value)?;
             }
@@ -359,6 +366,9 @@ impl Reader<'_> {
             if !self.take('.') {
                 return Ok(path);
             }
+            if path.len() == DEEPEST {
+                return Err(format!("a key of more than {DEEPEST} parts"));
+            }
         }
     }
 
@@ -374,7 +384,20 @@ impl Reader<'_> {
         Ok(word)
     }
 
-    fn value(&mut self) -> Result<Value, String> {
+    /// Reads a value that lies `below` so many tables and lists more.
+    fn value(&mut self, below: usize) -> Result<Value, String> {
+        self.depth += below;
+        if self.depth > DEEPEST {
+            return Err(format!(
+                "more than {DEEPEST} tables and lists in each other"
+            ));
+        }
+        let value = self.one();
+        self.depth -= below;
+        value
+    }
+
+    fn one(&mut self) -> Result<Value, String> {
         self.blank(false);
         match self.rest.peek() {
             Some('"') => self.escaped().map(Value::Text),
@@ -387,7 +410,7 @@ impl Reader<'_> {
                     if self.take(']') {
                         return Ok(Value::List(all));
                     }
-                    all.push(self.value()?);
+                    all.push(self.value(1)?);
                     self.blank(true);
                     if !self.take(',') {
                         self.need(']')?;
@@ -405,7 +428,7 @@ impl Reader<'_> {
                     }
                     let key = self.key()?;
                     self.need('=')?;
-                    let value = self.value()?;
+                    let value = self.value(key.len())?;
                     made.key(&[], &key, &value)?;
                     table.set(&key, value)?;
                     self.blank(true);
@@ -577,6 +600,27 @@ mod tests {
         // A blank that is no space of TOML's stays in the text.
         let text = read("a = \"\"\"req\\ \n \u{a0}west\"\"\"").expect("TOML");
         assert_eq!(text.get("a").and_then(Value::text), Some("req\u{a0}west"));
+    }
+
+    #[test]
+    fn what_is_nested_without_end_fails() {
+        let lists = |depth: usize| format!("a = {}{}", "[".repeat(depth), "]".repeat(depth));
+        let keys = |parts: usize| format!("{}a = 1", "a.".repeat(parts - 1));
+        for good in [lists(DEEPEST), keys(DEEPEST)] {
+            assert_eq!(read(&good).err(), None, "{good}");
+        }
+        let tables = format!("a = {}", "{ a.b.c = ".repeat(DEEPEST));
+        let header = format!("[{}a]", "a.".repeat(200_000));
+        for bad in [
+            lists(DEEPEST + 2),
+            keys(DEEPEST + 1),
+            format!("a = {}", "[".repeat(200_000)),
+            tables,
+            header,
+        ] {
+            let error = read(&bad).expect_err("too deep");
+            assert!(error.contains("more than 128"), "{error}");
+        }
     }
 
     #[test]

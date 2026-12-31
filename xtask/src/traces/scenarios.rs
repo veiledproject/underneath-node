@@ -104,8 +104,12 @@ pub(crate) struct Scenario<'a> {
 pub(crate) fn command(rules: &Value, arguments: &[String]) -> Result<(), String> {
     let asked = Asked::read(arguments)?;
     let all = scenarios(rules)?;
-    let chosen = chosen(&all, asked.name);
-    if chosen.iter().all(|one| one.caught) {
+    // What a control comes after is run with it, and is not what was asked for.
+    let is_asked = |one: &Scenario<'_>| {
+        let named = asked.name.is_none_or(|name| one.name.contains(name));
+        named && !one.caught
+    };
+    if !all.iter().any(is_asked) {
         let names: Vec<_> = all.iter().map(|one| one.name).collect();
         return Err(format!(
             "no scenario has {:?} in its name: {}",
@@ -113,6 +117,7 @@ pub(crate) fn command(rules: &Value, arguments: &[String]) -> Result<(), String>
             names.join(", ")
         ));
     }
+    let chosen = chosen(&all, asked.name);
     let relays = asked.relays(&chosen)?;
     // The home folders that a later scenario has too, by who had it first.
     let mut homes: BTreeMap<&str, Home> = BTreeMap::new();

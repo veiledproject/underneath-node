@@ -335,6 +335,17 @@ def tagged(value):
     return next(iter(value.items()))
 
 
+def uses(value, name, projected):
+    """Returns how often the parameter `name` stands in some of rustdoc's values. `projected`
+    says whether `name::Item` counts."""
+    if isinstance(value, dict):
+        if value.get("generic") == name:
+            return 1
+        return sum(uses(one, name, projected) for key, one in value.items()
+                   if projected or key != "self_type" or one != {"generic": name})
+    return sum(uses(one, name, projected) for one in value) if isinstance(value, (list, tuple)) else 0
+
+
 class Crate:
     """Reads the items of a crate from what rustdoc says of it."""
 
@@ -346,6 +357,8 @@ class Crate:
         self.others = {name.replace("-", "_") for name in chosen.get("others", [])}
         self.found, self.walked, self.used = {}, set(), set()
         self.own = None
+        # The bounds of a function's own parameters, each written where it is used.
+        self.given = {}
 
     def item(self, id_):
         return self.index.get(str(id_))
@@ -362,6 +375,12 @@ class Crate:
         if kind == "resolved_path":
             return self.path(value)
         if kind == "generic":
+            if value in self.given:
+                # Within its own bounds it has its name alone.
+                held = self.given.pop(value)
+                written = " + ".join(filter(None, map(self.bounds, held)))
+                self.given[value] = held
+                return f"impl {written}" if written else value
             return self.own if value == "Self" and self.own else value
         if kind == "primitive":
             return value
@@ -380,7 +399,9 @@ class Crate:
         if kind == "dyn_trait":
             return "dyn " + " + ".join(self.path(one["trait"]) for one in value["traits"])
         if kind == "qualified_path":
-            of = self.type(value["self_type"])
+            of = value["self_type"].get("generic")
+            # `F::Output` is written so, with what `F` is bound to at its own place.
+            of = of if of in self.given else self.type(value["self_type"])
             # rustdoc gives a trait's own associated type a trait without a name.
             if value["trait"] and value["trait"]["path"]:
                 of = f"<{of} as {self.path(value['trait'])}>"
@@ -430,27 +451,57 @@ class Crate:
                 written.append(("?" if one["modifier"] == "maybe" else "") + self.path(one["trait"]))
         return " + ".join(sorted(written))
 
-    def generics(self, generics):
-        """Returns each parameter with its bounds as `impl …`, since `T: A` and `impl A` are one."""
-        found = {}
+    def generics(self, function):
+        """Notes the bounds of each parameter that stands in one place, among the arguments,
+        which are written there as `impl …`, since `T: A` and `impl A` are one. Returns the
+        others as they are declared, since a caller chooses them or they tie two places
+        together, and what else has bounds, such as `T::Item`."""
+        self.given, generics, sig = {}, function["generics"], function["sig"]
+        arguments = [ty for _, ty in sig["inputs"]]
+        bounds, others = {}, []
         for one in generics["params"]:
             kind, value = tagged(one["kind"])
-            if kind == "type":
-                found[one["name"]] = "impl " + self.bounds(value["bounds"])
+            if kind == "type" and not value.get("is_synthetic"):
+                bounds[one["name"]] = [value["bounds"]]
         for one in generics["where_predicates"]:
             kind, value = tagged(one)
-            if kind == "bound_predicate":
-                name, more = self.type(value["type"]), self.bounds(value["bounds"])
-                before = found.get(name, "impl ")
-                found[name] = before + (" + " if before != "impl " else "") + more
-        return found
+            if kind != "bound_predicate":
+                continue
+            of, name = tagged(value["type"])
+            if of == "generic" and name in bounds:
+                bounds[name].append(value["bounds"])
+            else:
+                others.append((value["type"], value["bounds"]))
+        for name, held in bounds.items():
+            # What stands within its own bounds can only be itself.
+            within = [arguments, others, *(more for of, more in bounds.items() if of != name)]
+            # `T::Item` says whose it is where no other parameter has a name.
+            if uses(within, name, len(bounds) > 1) == 1 and not uses(sig["output"], name, len(bounds) > 1):
+                self.given[name] = held
+        declared = []
+        for one in generics["params"]:
+            name, (kind, value) = one["name"], tagged(one["kind"])
+            if name in bounds and name not in self.given:
+                written = " + ".join(filter(None, map(self.bounds, bounds[name])))
+                declared.append(f"{name}: {written}" if written else name)
+            elif kind == "const" and not re.search(rf"\b{re.escape(name)}\b", json.dumps([sig, others, list(bounds.values())])):
+                declared.append(f"const {name}: {self.type(value['type'])}")
+        # A trait asks for `Self: Sized` where only Rust can call it.
+        written = [(self.type(ty), self.bounds(bounds)) for ty, bounds in others if ty != {"generic": "Self"}]
+        return declared, sorted(f"{ty}: {bounds}" for ty, bounds in written if bounds)
 
     def signature(self, item, own):
         """Returns a function as written, and which marks it has. A marked parameter comes first,
         or after `self`, and is told by its mark alone."""
         outer, self.own = self.own, own
         function = item["inner"]["function"]
-        bounds, inputs = self.generics(function["generics"]), []
+        (declared, others), inputs = self.generics(function), []
+
+        def whole(ty):
+            """Returns a parameter without bounds as `impl `, and any other type as it is."""
+            written = self.type(ty)
+            return "impl " if ty == {"generic": written} and written in self.given else written
+
         for name, ty in function["sig"]["inputs"]:
             written = self.type(ty)
             if name == "self":
@@ -460,9 +511,9 @@ class Crate:
                 self.own = own
                 inputs.append(written)
             else:
-                inputs.append(bounds.get(written, written))
-        output = self.type(function["sig"]["output"])
-        self.own = outer
+                inputs.append(whole(ty))
+        output = whole(function["sig"]["output"])
+        self.own, self.given = outer, {}
         first = 1 if inputs and inputs[0].endswith("self") else 0
         has = {}
         for mark, ty in self.marks.items():
@@ -471,7 +522,8 @@ class Crate:
                 del inputs[first]
         words = "#[deprecated] " if item["deprecation"] else ""
         words += "".join(word for flag, word in WORDS if function["header"][flag])
-        return f"{words}fn({', '.join(inputs)}) -> {bounds.get(output, output)}", has
+        words += f"fn<{', '.join(declared)}>" if declared else "fn"
+        return f"{words}({', '.join(inputs)}) -> {output}{' where ' if others else ''}{', '.join(others)}", has
 
     # Items.
 
@@ -576,10 +628,13 @@ class Crate:
             self.used.add(crate)
             self.add(path, "re-export", source)
 
-    def walk(self, module, prefix=""):
-        if module["id"] in self.walked:
+    def walk(self, module, prefix="", within=()):
+        """Notes the items of a module, once for each path that it is given on by. One that
+        gives on what it is in would have no end, and is left there."""
+        if module["id"] in within or (module["id"], prefix) in self.walked:
             return
-        self.walked.add(module["id"])
+        self.walked.add((module["id"], prefix))
+        within = (*within, module["id"])
         for item in self.present(module["inner"]["module"]["items"]):
             kind, inner = tagged(item["inner"])
             if item["visibility"] != "public":
@@ -592,14 +647,14 @@ class Crate:
                     continue
                 if inner["is_glob"]:
                     if "module" in target["inner"]:
-                        self.walk(target, prefix)
+                        self.walk(target, prefix, within)
                     else:
                         raise Refused(f"{inner['source']}::*: only a module is read as a whole")
                     continue
                 item, (kind, inner) = target, tagged(target["inner"])
             if kind == "module":
                 self.add(path, "module")
-                self.walk(item, f"{path}::")
+                self.walk(item, f"{path}::", within)
             elif kind in ("struct", "enum", "union"):
                 self.type_items(path, kind, item)
             elif kind == "function":

@@ -222,7 +222,7 @@ def projects(root, files):
         said = tomllib.loads((root / file).read_text(encoding="utf-8"))
         if "name" not in said.get("project", {}):
             raise ValueError(f"{file} has no [project] with a name")
-        every[file] = said["project"]
+        every[file] = {**said["project"], "build": said.get("build-system", {}).get("requires", [])}
     return every
 
 
@@ -238,7 +238,11 @@ def python(every, chosen, version, sources):
             yield f"{file} is at {project.get('version')}, not {wanted}"
         if any(one.startswith("Private ::") for one in project.get("classifiers", [])):
             yield f"{file} is private"
-        needs = [*project.get("dependencies", []),
+        for key in ("dependencies", "optional-dependencies"):
+            if key in project.get("dynamic", []):
+                yield f"{file} takes its {key} from elsewhere, where nothing here can tell what they are"
+        # What builds it, it takes too.
+        needs = [*project.get("build", []), *project.get("dependencies", []),
                  *(one for more in project.get("optional-dependencies", {}).values() for one in more)]
         for need in needs:
             parts = re.match(r"\s*([\w.-]+)\s*(?:\[[^\]]*\])?\s*([^;]*)", need)
@@ -291,6 +295,39 @@ def takes_one(asked, version, exact):
     return given[:first + 1] == have[:first + 1] and given <= have
 
 
+INSTALL = re.compile(r"\b(?:cargo (?:add|install)|npm (?:i|install|add)|(?:yarn|pnpm) add|pip3? install|uv add)\b")
+# The features that a command asks for: before the name, all in quotes or one word, and
+# behind it all up to the next option.
+BEFORE_NAME = re.compile(r"(?<![\w-])(?:--features[ =]|-F[ =]?)(?:([\"'])(.*?)\1|[\"']?([\w,/-]+))")
+BEHIND_NAME = re.compile(r"(?<![\w-])(?:--features[ =]|-F[ =]?)[\"']?([\w,/ -]+?)(?=[\"'`]|\s-|\s*$)")
+
+
+def commands(line):
+    """Yields each command of a line that installs something, up to the next one or to
+    `&&`, with how much of it can name what is installed. A command in backticks names
+    it there, unless they hold no more than `cargo add`."""
+    starts = [one.start() for one in INSTALL.finditer(line)]
+    for start, end in zip(starts, [*starts[1:], len(line)]):
+        text = line[start:end].partition("&&")[0]
+        inside = text.partition("`")[0] if line.count("`", 0, start) % 2 else text
+        yield text, len(text if INSTALL.fullmatch(inside.strip()) else inside)
+
+
+def taken(line, name):
+    """Yields where a line takes `name`: the text, and its part up to the name, of a
+    command or else of a table."""
+    word, found = re.escape(name), False
+    for text, end in commands(line):
+        # A crate goes behind the address too: cargo add --git … --tag v1.2.3 a.
+        named = re.compile(rf"{INSTALL.pattern}.*?(?<![\w./@-]){word}(?![\w/-])").match(text, 0, end)
+        if named:
+            found = True
+            yield text, named, None
+    table = None if found else re.match(rf"\s*\"?{word}\"?\s*[=:]\s*(?=[\"{{])", line)
+    if table:
+        yield line, None, table
+
+
 def documents(root, files, known, least, version):
     """Yields what the documents say that is not so. `known` has the name of
     everything that is installed, with its features, or None for those that have
@@ -300,14 +337,8 @@ def documents(root, files, known, least, version):
         text = (root / file).read_text(encoding="utf-8")
         for number, line in enumerate(text.splitlines(), 1):
             where = f"{file}:{number}"
-            for name, features in known.items():
-                word = re.escape(name)
-                named = re.search(rf"\b(?:cargo (?:add|install)|npm (?:i|install|add)|(?:yarn|pnpm) add|pip3? install|uv add)\b.*?"
-                                  rf"(?<![\w./@-]){word}(?![\w/-])", line)
-                # A crate goes behind the address too: cargo add --git … --tag v1.2.3 a.
-                table = re.match(rf"\s*\"?{word}\"?\s*[=:]\s*(?=[\"{{])", line)
-                if not named and not table:
-                    continue
+            every = [(name, features, *one) for name, features in known.items() for one in taken(line, name)]
+            for name, features, line, named, table in every:
                 installs += 1
                 rest = line[(named or table).end():]
                 quote = line[:(named or table).end() - len(name)][-1:]
@@ -315,7 +346,7 @@ def documents(root, files, known, least, version):
                 asked = (quote in "\"'" and re.match(rf"(?:\[[^\]]*\])?@?([\w.^~=<>][^{quote}]*){quote}", rest)
                          or re.match(r"(?:\[[^\]]*\])?@?((?:<=?\s*\d)?[\w.^~=>-]+(?:,\s*[<>=~]+[\w.]+)*)", rest)) if named else \
                     re.match(r'"([^"]+)"', rest) or re.search(r'\bversion\s*=\s*"([^"]+)"', rest)
-                asked = asked or (re.search(r"--version[ =](?:[\"']([^\"']+)|([\w.^~=-]+))", rest) if named else None)
+                asked = asked or (re.search(r"--version[ =](?:[\"']([^\"']+)|([\w.^~=-]+))", line[named.start():]) if named else None)
                 asked = asked and next(filter(None, asked.groups()))
                 exact = bool(named) and "cargo add" not in named[0]
                 if asked and asked not in ("latest", "next") and not takes(asked, version, exact):
@@ -325,9 +356,10 @@ def documents(root, files, known, least, version):
                     tag = re.search(r"--tag[ =][\"']?([^\s\"'`]+)" if named else r"\btag\s*=\s*\"([^\"]+)\"", whole)
                     if not tag or tag[1] != f"v{version}":
                         yield f"{where} installs {name} from {'the tag ' + tag[1] if tag else 'no tag'}, not v{version}"
-                chosen = re.search(r"(?:--features[ =]|-F ?)[\"']?([\w,/ -]+?)(?:[\"'`]|\s--|\s*$)", rest) \
-                    or re.search(r"\bfeatures\s*=\s*\[([^\]]*)\]", rest)
-                for feature in re.split(r"[\s,\"]+", chosen[1]) if chosen and features is not None else []:
+                chosen = [one[2] or one[3] or "" for one in BEFORE_NAME.finditer(named[0])] if named else []
+                chosen += [one[1] for one in BEHIND_NAME.finditer(rest)]
+                chosen += re.findall(r"\bfeatures\s*=\s*\[([^\]]*)\]", rest)
+                for feature in re.split(r"[\s,\"]+", ",".join(chosen)) if features is not None else []:
                     if feature and feature not in features:
                         yield f"{where} names the feature {feature}, which {name} has not"
         for name in least:
@@ -360,7 +392,8 @@ def sections(changelog):
     for line in changelog.splitlines():
         if line.lstrip().startswith(("```", "~~~")):
             code = not code
-        heading = None if code else re.match(r"## \[?([^\]\s]+)\]?(.*)", line)
+        heading = None if code else re.match(r" {0,3}##\s+\[?([^\]\s]+)\]?(.*)", line) \
+            or re.match(r" {0,3}#+\s+\[?(unreleased)\]?\s*()$", line, re.I)
         if heading:
             found.append((heading[1], heading[2], []))
         elif found and (code or not re.match(r"\[[^\]]+\]: ", line)):
@@ -368,12 +401,27 @@ def sections(changelog):
     return [(name, rest.strip(), "\n".join(lines).strip()) for name, rest, lines in found]
 
 
+# Code, in which a comment is text, then a comment, and then one that has no end.
+COMMENT = re.compile(r"(^[ \t]*(```|~~~).*?^[ \t]*\2|`[^`\n]+`)|<!--.*?-->|^ {0,3}(?P<open><!--)", re.M | re.S)
+
+
+def shown(changelog):
+    """The changelog without its comments, which nobody sees who reads the page."""
+    return COMMENT.sub(lambda one: one[1] or one["open"] or "", changelog)
+
+
+def said(body):
+    """What a section says beside its headings and comments."""
+    return re.sub(r"(?m)^#+ .*$", "", shown(body)).strip()
+
+
 def changes(changelog, version, today):
     """Yields what is wrong with the changelog."""
-    found = sections(changelog)
+    if any(one["open"] for one in COMMENT.finditer(changelog)):
+        yield "the changelog has a comment that does not end, so all behind it is hidden"
+    found = sections(shown(changelog))
     # Wherever it stands: one below the release is as easily forgotten.
-    waiting = [body for name, _, body in found if name.lower() == "unreleased"]
-    if any(re.sub(r"(?m)^#+ .*$", "", body).strip() for body in waiting):
+    if any(said(body) for name, _, body in found if name.lower() == "unreleased"):
         yield 'the changelog still has changes under "Unreleased"'
     found = [one for one in found if one[0].lower() != "unreleased"]
     names = [name for name, _, _ in found]
@@ -394,7 +442,7 @@ def changes(changelog, version, today):
         yield f"the changelog's section has no date: ## [{version}] - YYYY-MM-DD"
     elif date > today + datetime.timedelta(days=1):  # another time zone's
         yield f"the changelog dates {version} in the future"
-    if not body:
+    if not said(body):
         yield f"the changelog says nothing of {version}"
 
 
@@ -448,7 +496,7 @@ def main(arguments):
             changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
             version = arguments[1].removeprefix("v")
             body = [body for name, _, body in sections(changelog) if name == version]
-            if not body or not body[0]:
+            if not body or not said(body[0]):
                 raise ValueError(f"the changelog says nothing of {version}")
             print(body[0])
             return 0

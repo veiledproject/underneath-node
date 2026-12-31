@@ -23,6 +23,22 @@ pub(crate) fn holds_no_source(folder: &Path, name: &str) -> bool {
             .any(|(made, manifest)| *made == name && folder.join(manifest).is_file())
 }
 
+/// Returns whether `folder`, somewhere below `root`, is in a folder `src`, where a
+/// folder `target` or `node_modules` is a module's, whatever manifest is beside it.
+fn is_in_source(root: &Path, folder: &Path) -> bool {
+    let below = folder.strip_prefix(root).unwrap_or(folder);
+    below.components().any(|part| part.as_os_str() == "src")
+}
+
+/// Returns whether the folder `name` in `folder` is one that Cargo made, by the mark that it
+/// puts into it, and not the folder of a module.
+fn is_output(folder: &Path, name: &str) -> bool {
+    let own = folder.join(name);
+    own.join("CACHEDIR.TAG").is_file()
+        && !own.join("mod.rs").exists()
+        && !folder.join(format!("{name}.rs")).exists()
+}
+
 /// Returns whether a folder `name` could be one that is not read, whatever is
 /// beside it. A system that ignores case opens `target` as `Target` too.
 pub(crate) fn may_be_unread(name: &str) -> bool {
@@ -85,7 +101,15 @@ pub(crate) fn under(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<Pat
             let kind = entry.file_type().map_err(unread)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_folder = path.is_dir();
-            if (is_folder && holds_no_source(&folder, &name)) || (!is_folder && !wanted(&name)) {
+            let left_out = if is_folder {
+                holds_no_source(&folder, &name)
+                    && (name.starts_with('.')
+                        || !is_in_source(dir, &folder)
+                        || is_output(&folder, &name))
+            } else {
+                !wanted(&name)
+            };
+            if left_out {
                 continue;
             }
             if kind.is_symlink() {
@@ -115,6 +139,17 @@ pub(crate) fn without_reason<'a>(
     empty
         .map(|(what, _)| format!("{list}: the entry for {what} has no reason"))
         .collect()
+}
+
+/// Returns what to do with an entry of a project's rules that is not what the code is:
+/// put `entry` in its place, which has the reason that was given, or take it out where
+/// the code `needs` none.
+pub(crate) fn instead(needs: bool, entry: &str) -> String {
+    if needs {
+        format!("read each, then put in its place: {entry},")
+    } else {
+        "nothing needs the entry, so take it out".to_owned()
+    }
 }
 
 /// Returns every file in Rust of the repository at `root`, each by the name
@@ -232,6 +267,9 @@ mod tests {
             // A module may have the name of the build folder.
             "src/target/mod.rs",
             "src/node_modules/mod.rs",
+            // A manifest beside it makes no build output of it.
+            "src/Cargo.toml",
+            "src/package.json",
             // A crate that is no member of the workspace.
             "left/out/src/main.rs",
             "target/debug/made.rs",
@@ -316,5 +354,23 @@ mod tests {
         ] {
             assert!(!is_read("src/target/mod.rs", unread), "{unread}");
         }
+    }
+
+    #[test]
+    fn build_output_below_a_folder_src_is_not_read() {
+        let folder = Scratch::new("output");
+        folder.write("src/Cargo.toml", b"");
+        folder.write("src/lib.rs", b"");
+        folder.write("src/target/debug/build/a/out/bindings.rs", b"");
+        let read = || rust(&folder.0).unwrap().len();
+        // Without Cargo's mark it may be a module's.
+        assert_eq!(read(), 2);
+        folder.write(
+            "src/target/CACHEDIR.TAG",
+            b"Signature: 8a477f597d28d172789f06886806bc55",
+        );
+        assert_eq!(read(), 1);
+        folder.write("src/target.rs", b"mod debug;");
+        assert_eq!(read(), 3);
     }
 }

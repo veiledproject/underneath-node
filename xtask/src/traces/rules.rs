@@ -14,13 +14,20 @@ use super::record::{Call, Record, Setting};
 /// Files that a resolver reads, and the libraries that look names up for
 /// it. `/etc/hosts` is not among them: a program may read it by itself, and
 /// a system's resolver reads these whenever it reads that one.
-const RESOLVER_FILES: &[&str] = &["resolv.conf", "host.conf", "gai.conf"];
+const RESOLVER_FILES: &[&str] = &["resolv.conf", "stub-resolv.conf", "host.conf", "gai.conf"];
 const RESOLVER_LIBRARIES: &[&str] = &["libnss_dns.", "libnss_resolve.", "libnss_mdns"];
 
 /// The folder of the sockets of systemd-resolved, and the socket of avahi,
 /// which answer lookups of hosts.
 const RESOLVER_FOLDER: &str = "/run/systemd/resolve/";
 const AVAHI: &str = "/run/avahi-daemon/socket";
+
+/// The devices that make a network interface, or are one. Packets written to them
+/// leave the machine through no socket. Android has the second.
+const TUNNELS: &[&str] = &["/dev/net/tun", "/dev/tun", "/dev/ppp"];
+
+/// How the device of an interface of the kind macvtap begins. Its number follows.
+const TAP: &str = "/dev/tap";
 
 /// The socket of the system's bus, over which both can be asked too.
 const SYSTEM_BUS: &str = "/run/dbus/system_bus_socket";
@@ -130,7 +137,9 @@ pub(crate) struct May<'a> {
     /// Files of the resolver it opens in one exact order, once.
     pub(crate) once: Vec<Once<'a>>,
     /// Files of the resolver it reads though it looks nothing up, each with
-    /// the reason.
+    /// the reason. A program that makes a network interface names its device,
+    /// such as `/dev/net/tun`, here too, as it opens it, and what it sends there
+    /// does not show.
     pub(crate) reads: Vec<(&'a str, &'a str)>,
     /// Why it may ask for an `io_uring` that the system refuses, if it may.
     /// One that the system gives is always wrong.
@@ -277,6 +286,25 @@ fn is_a_resolvers(path: &str) -> bool {
 fn is_the_resolvers(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     RESOLVER_FILES.contains(&name) || RESOLVER_LIBRARIES.iter().any(|lib| name.starts_with(lib))
+}
+
+/// Returns whether `path`, as [`plain`] spells it, is a device that takes packets.
+/// The record doesn't show where a path without its root begins, so one that may lead
+/// to such a device is taken for it.
+fn is_a_tunnel(path: &str) -> bool {
+    let is_one = |path: &str| {
+        let number = path.strip_prefix(TAP);
+        TUNNELS.contains(&path)
+            || number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if path.starts_with('/') {
+        return is_one(path);
+    }
+    let rest = path.trim_start_matches("../");
+    let folders = ["/", "/dev/", "/dev/net/"];
+    folders
+        .iter()
+        .any(|folder| is_one(&format!("{folder}{rest}")))
 }
 
 /// Returns what is wrong with a traced run, or nothing if it is in order.
@@ -449,7 +477,7 @@ impl<'a> Judge<'a> {
                 to,
                 failed,
                 unknown,
-            } => self.connect(role, may, to, !(*failed || *unknown)),
+            } => self.connection(role, may, to, !(*failed || *unknown)),
             other => self.other(may, other),
         } {
             self.say(role, &what);
@@ -558,6 +586,12 @@ impl<'a> Judge<'a> {
         if is_the_resolvers(&path) {
             return Some(format!("opened {path}, {LOOKED_UP}"));
         }
+        if is_a_tunnel(&path) {
+            return Some(format!(
+                "opened {path}, and what is sent through a network interface of its own is not in \
+                 the record"
+            ));
+        }
         let file = USER_DATABASE.iter().find(|file| **file == path)?;
         match may.users {
             Users::Often(_) => None,
@@ -601,7 +635,7 @@ impl<'a> Judge<'a> {
     }
 
     /// Judges a connection to `to`, which `went` ahead if the record shows it.
-    fn connect(
+    fn connection(
         &mut self,
         role: usize,
         may: &May<'_>,
@@ -662,6 +696,7 @@ impl<'a> Judge<'a> {
             Call::Datagram(line) => {
                 (!may.needs_datagrams()).then(|| format!("a socket that is not TCP: {line}"))
             }
+            Call::KernelLookup(line) => Some(format!("had the kernel look a host up: {line}")),
             Call::ConnectDatagram(to) => (!sends(to)).then(|| {
                 format!(
                     "connected a socket that is not TCP to {to}, which it was not asked to send to"
@@ -900,6 +935,7 @@ mod tests {
             "/etc/resolv.conf",
             "/etc/host.conf",
             "/etc/gai.conf",
+            "/run/systemd/resolve/stub-resolv.conf",
             "/etc//ssl/../resolv.conf",
             "resolv.conf",
             "/run/systemd/resolve/resolv.conf",
@@ -1658,7 +1694,8 @@ mod tests {
         let waiting = end(" <unfinished ...>");
         let restarted = end(") = ? ERESTARTSYS (To be restarted if SA_RESTART is set)");
         let refused = end(") = -1 EAGAIN (Resource temporarily unavailable)");
-        for cut in [&waiting, &restarted, &refused] {
+        let interrupted = end(") = -1 EINTR (Interrupted system call)");
+        for cut in [&waiting, &restarted, &refused, &interrupted] {
             is_said(&traced(&[TCP, cut], reaches(Tor::Must)), "never reached");
             let never = traced(&[TCP, cut], reaches(Tor::Never));
             assert!(never[1].contains("not to reach Tor"), "{never:?}");
@@ -1691,8 +1728,168 @@ mod tests {
     }
 
     #[test]
+    fn a_datagram_to_an_address_of_no_family_is_judged() {
+        let udp = "1 socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP) = 3";
+        let connect = call("connect", "10.0.0.1:69");
+        let no_family = r#"{sa_family=AF_UNSPEC, sa_data="\0\t\313\0q\5\0\0\0\0\0\0\0\0"}"#;
+        let may = || May {
+            datagrams: vec![at("10.0.0.1:69")],
+            ..May::default()
+        };
+        let sendto = format!(r#"1 sendto(3, "x", 1, 0, {no_family}, 16) = 1"#);
+        let sendmsg = format!("1 sendmsg(3, {{msg_name={no_family}, msg_namelen=16}}, 0) = 1");
+        for sent in [&sendto, &sendmsg] {
+            is_said(&traced(&[udp, &connect, sent], may()), "not let be read");
+        }
+        // It ends a connection, and reaches no one.
+        let disconnect = format!("1 connect(3, {no_family}, 16) = 0");
+        let found = traced(&[udp, &connect, &disconnect], may());
+        assert_eq!(found, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_connection_that_is_opened_with_data_is_a_connection() {
+        let there = "10.0.0.1:53";
+        let address = r#"{sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("10.0.0.1")}"#;
+        let datagrams = || May {
+            datagrams: vec![at(there)],
+            ..May::default()
+        };
+        let connections = || May {
+            connections: vec![at(there)],
+            ..May::default()
+        };
+        let flags = "MSG_NOSIGNAL|MSG_FASTOPEN";
+        let sendto = format!(r#"1 sendto(3, "x", 1, {flags}, {address}, 16) = 1"#);
+        let header = format!("{{msg_name={address}, msg_namelen=16}}");
+        let sendmsg = format!("1 sendmsg(3, {header}, {flags}) = 1");
+        let several = format!("1 sendmmsg(3, [{{msg_hdr={header}, msg_len=1}}], 1, {flags}) = 1");
+        for sent in [&sendto, &sendmsg, &several] {
+            is_said(
+                &traced(&[TCP, sent], datagrams()),
+                "connected to 10.0.0.1:53",
+            );
+            assert_eq!(traced(&[TCP, sent], connections()), Vec::<String>::new());
+            // Of a socket that the record does not have, nothing is known.
+            is_said(&traced(&[sent], connections()), "not let be read");
+            // The flag means nothing for a datagram.
+            let udp = "1 socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP) = 3";
+            assert_eq!(traced(&[udp, sent], datagrams()), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn a_process_that_a_cut_off_call_may_have_made_is_missed() {
+        let fork = "1 fork( <unfinished ...>";
+        is_said(&traced(&[fork], May::default()), "no end of 1");
+        // Its calls are there, so it is known.
+        let child = "2 +++ exited with 0 +++";
+        assert_eq!(traced(&[fork, child], May::default()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_ends_the_sharing_of_descriptors_is_followed() {
+        let relay = call("connect", RELAY).replacen('1', "2", 1);
+        let judged = |flags: &str, own: &str| {
+            let may = May {
+                tor: Tor::May,
+                datagrams: vec![at("10.0.0.1:69")],
+                no_bait: Some("a test"),
+                starts: vec![Start {
+                    program: "/t",
+                    ..Start::default()
+                }],
+                ..May::default()
+            };
+            let lines = [
+                &format!("1 clone(child_stack=NULL, flags={flags}SIGCHLD) = 2"),
+                own,
+                "2 socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP) = 3",
+                TCP,
+                &relay,
+                "2 +++ exited with 0 +++",
+            ];
+            traced(&lines, may)
+        };
+        let nothing = "2 unshare(CLONE_FS) = 0";
+        is_said(&judged("", nothing), "a socket that is not TCP");
+        assert_eq!(judged("CLONE_FILES|", nothing), Vec::<String>::new());
+        for own in [
+            r#"2 execve("/t", ["t"], []) = 0"#,
+            "2 unshare(CLONE_FS|CLONE_FILES) = 0",
+            "2 close_range(3, 4294967295, CLOSE_RANGE_UNSHARE) = 0",
+        ] {
+            is_said(&judged("CLONE_FILES|", own), "a socket that is not TCP");
+        }
+        let failed = "2 unshare(CLONE_FILES) = -1 EPERM (Operation not permitted)";
+        assert_eq!(judged("CLONE_FILES|", failed), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_reaches_out_by_no_socket_is_wrong() {
+        let key = |kind: &str| format!(r#"1 request_key("{kind}", "a.example", "", 0) = 7"#);
+        let lookup = key("dns_resolver");
+        is_said(
+            &traced(&[&lookup], May::default()),
+            "the kernel look a host up",
+        );
+        assert_eq!(
+            traced(&[&key("user")], May::default()),
+            Vec::<String>::new()
+        );
+        let cut = "1 request_key(0x7ffd, 0x7ffe, NULL, 0) = 7";
+        is_said(&traced(&[cut], May::default()), "not let be read");
+
+        let tunnel = r#"1 openat(AT_FDCWD, "/dev/net/tun", O_RDWR|O_CLOEXEC) = 3"#;
+        is_said(&traced(&[tunnel], May::default()), "a network interface");
+        let named = May {
+            reads: vec![("/dev/net/tun", "it makes an interface")],
+            ..May::default()
+        };
+        assert_eq!(traced(&[tunnel], named), Vec::<String>::new());
+    }
+
+    #[test]
     fn the_name_of_a_file_is_no_start_of_a_program() {
         let open = r#"1 openat(AT_FDCWD, "/tmp/execve(", O_RDONLY) = 3"#;
         assert_eq!(traced(&[open], May::default()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_device_that_takes_packets_is_known_by_every_path() {
+        let devices = [
+            "/dev/net/tun",
+            "/dev//net/./tun",
+            "/dev/tun",
+            "/dev/ppp",
+            "/dev/tap5",
+            "tun",
+            "./tun",
+            "net/tun",
+            "dev/net/tun",
+            "../../dev/net/tun",
+            "tap12",
+            "ppp",
+        ];
+        each_is_wrong(&May::default(), &devices.map(open));
+        let others = [
+            "/dev/net",
+            "/dev/tap",
+            "/dev/tape0",
+            "/dev/null",
+            "/home/a/tun",
+            "src/tun",
+            "tun.rs",
+            "tap",
+            "/sys/class/net/tap5",
+        ];
+        none_is_wrong(&May::default(), &others.map(open));
+        // It is named as it was opened.
+        let may = May {
+            reads: vec![("tun", "it makes an interface")],
+            ..May::default()
+        };
+        none_is_wrong(&may, &[open("/dev/net"), open("tun")]);
+        each_is_wrong(&may, &[open("/dev/net/tun")]);
     }
 }
