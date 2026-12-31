@@ -23,7 +23,8 @@ Built on Underneath 0.2.10.
 - Both work with `strict`, on every platform and with no program to install, and
   an automatic session uses them where the Tor Project gives them. The guide
   describes their lines, and what each shows to the network. A `bridgeLookup`
-  function is asked for the names in their lines too.
+  function is asked for the names in their lines too, and `bridgeAt()` sets the
+  address of either.
 
 ### Changed
 
@@ -35,6 +36,12 @@ Built on Underneath 0.2.10.
 
 ### Fixed
 
+- `net.connect` with a `path` that is present but `undefined` connects to the
+  port, as in Node.js. It failed with `ERR_UNDERNEATH_FAILED`.
+- `net.connect` takes the `highWaterMark` of its options, which it ignored.
+- `resolve4` and `resolve6` refuse a `session` among their options with
+  `ERR_INVALID_ARG_VALUE`. They ignored it, and looked the name up through the
+  session of the resolver.
 - An HTTPS request whose connection is not kept no longer fails now and then with
   `ECONNRESET` after its whole response. The same holds for any TLS connection
   that the other end has closed, once everything is read and sent, except under

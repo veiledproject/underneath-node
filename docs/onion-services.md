@@ -21,7 +21,9 @@ console.log(key.address); // the same '….onion' on every run
 `keepOnionKey(label)` makes a new key, and so a new address, the first
 time it is called with a label, and returns the same key on every later
 run. The key is sealed into the session's state: for this user on this
-machine, or for the session's `identity` wherever it runs.
+machine, or for the session's `identity` wherever it runs. Without a secret
+`identity`, whoever can read the user's files can open it and take the
+address over, as [Limitations](limitations.md#on-the-machine) says.
 
 | To                                  | Use                                              | The address lasts      |
 | ----------------------------------- | ------------------------------------------------ | ---------------------- |
@@ -231,11 +233,11 @@ const server = createServer((socket) => {
 server.listen({ port: 80, onion: { key, clientAddresses: 'circuit' } });
 ```
 
-| The address is                                                                                                         | It is not                                                                         |
-| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| an identifier of the client's circuit, in `100::/64`, the block reserved for discarding, which no code trusts as local | the client's address, or a way to reach the client                                |
-| the same for every connection on one circuit, and unrelated between circuits                                           | a client's identity: one client can open many circuits, and so get many addresses |
-| random, made when the client arrives, so nothing links it to another circuit or run                                    | a hint about the client                                                           |
+| The address is                                                                                                                                                                                                              | It is not                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| an identifier of the client's circuit, in `100::/64`, the block reserved for discarding, neither loopback nor a local network. Some checks count it as private all the same: **grant no trust by address on such a server** | the client's address, or a way to reach the client                                |
+| the same for every connection on one circuit, and unrelated between circuits                                                                                                                                                | a client's identity: one client can open many circuits, and so get many addresses |
+| random, made when the client arrives, so nothing links it to another circuit or run                                                                                                                                         | a hint about the client                                                           |
 
 It lets rate limiters, logs and sessions work per circuit. A rate
 limiter that groups IPv6 addresses by prefix must compare whole
@@ -276,15 +278,15 @@ server.on('listening', () => {
 
 On the service's side:
 
-| To                                   | Use                                                                                                      |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| Admit clients                        | `clientAuth`, with 1 to `onion.MAX_CLIENTS` (160) `ClientPublicKey`s                                     |
-| Admit those of a C Tor folder        | a key read with `onion.readKey()`, and no `clientAuth`                                                   |
-| Admit anyone                         | no `clientAuth`, and a key that carries no clients                                                       |
-| Replace the clients                  | `server.setClientAuth(clients)`: connections continue, and a new descriptor is published within a minute |
-| Hide how many there are              | `clientPadding`, [below](#how-many-clients-an-address-shows)                                             |
-| Read and write a public key as text  | `ClientPublicKey.from(text)` and `String(key)`: `descriptor:x25519:…`, which is no secret                |
-| Read and write C Tor's `.auth` files | `onion.readClientPublicKeys(dir)`, `onion.writeClientPublicKey(key, file)`                               |
+| To                                   | Use                                                                                                                          |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Admit clients                        | `clientAuth`, with 1 to `onion.MAX_CLIENTS` (160) `ClientPublicKey`s                                                         |
+| Admit those of a C Tor folder        | a key read with `onion.readKey()`, and no `clientAuth`                                                                       |
+| Admit anyone                         | no `clientAuth`, and a key that carries no clients                                                                           |
+| Replace the clients                  | `server.setClientAuth(clients)`: connections continue, and a new descriptor is published within a minute                     |
+| Hide how many there are              | `clientPadding`, [below](#how-many-clients-an-address-shows)                                                                 |
+| Read and write a public key as text  | `ClientPublicKey.from(text)` and `String(key)`: `descriptor:x25519:…`, which is no secret                                    |
+| Read and write C Tor's `.auth` files | `onion.readClientPublicKeys(dir)`, or `onion.readClientPublicKey(file)` for one, and `onion.writeClientPublicKey(key, file)` |
 
 An address that admits anyone can be limited with `setClientAuth()`, but
 not opened again: an empty list fails with `ERR_OUT_OF_RANGE`. To open it,

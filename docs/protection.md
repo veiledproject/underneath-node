@@ -200,6 +200,8 @@ server.close();
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `node:net`, `node:tls`, `node:http` | other native addons, and child processes                                                             |
 | Node's own `fetch`                  | `node:dgram` datagrams and `node:dns` lookups                                                        |
+|                                     | connections made in a worker thread: call `watch()` in each                                          |
+|                                     | an attempt that fails: a connection is reported once it is made                                      |
 |                                     | on early releases of Node.js 24, such as 24.0, the sockets of `new net.Socket()` and `tls.connect()` |
 
 It is a help in moving code over, not a guarantee; the lock is the one

@@ -79,7 +79,9 @@ The last two columns are what the session does by itself. A call of
 `direct: false` and `relays: false` alone.
 With `relays: false` or `direct: false`, kept and fetched bridges without a
 transport are left out too, since a connection to one can be recognized as
-Tor's. One you give in `prefer` is still used.
+Tor's. One you give in `prefer` is still used. `relays: true` with `direct: false`
+throws `ERR_INVALID_ARG_VALUE`. `session.way` is `null` before the session has
+started, and while it changes its way.
 
 `fetchBridges: false` also leaves out the bridges the Tor Project gave earlier.
 With `relays: false` as well, `prefer` is then the only way left: without it the
@@ -114,8 +116,8 @@ const session = new Session({
 });
 ```
 
-A bridge line is a secret: keep it out of logs. No error of the package holds
-one. A program is given like this, by its full path:
+A bridge line is a secret: keep it out of logs. No error of the package holds one,
+though one that refuses a bridge at a private address names that address. A program is given like this, by its full path:
 
 ```ts
 import { Session } from 'underneath';
@@ -228,15 +230,15 @@ A scope hears the events of a start that its own call began. If no way is left,
 the call that started the session fails with
 `ERR_UNDERNEATH_TOR_UNREACHABLE`. The last `reason` says what helps:
 
-| `reason`           | What it means                                                       | What helps                                                    |
-| ------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `'noNetwork'`      | the machine has no network                                          | connect it to one                                             |
-| `'filtered'`       | the network seems to block Tor                                      | bridges; check the clock too                                  |
-| `'torUnreachable'` | no connection is made, or it is too slow                            | bridges, or another network                                   |
-| `'clockSkewed'`    | the machine's clock is wrong                                        | set the clock                                                 |
-| `'noRelayList'`    | the list of relays cannot be had                                    | try later                                                     |
-| `'serverNotFound'` | no bridge's server could be looked up, and no address is remembered | give the address with `bridgeAt()`, or another `bridgeLookup` |
-| `'other'`          | something else                                                      | try again, then another way                                   |
+| `reason`           | What it means                                                                                                             | What helps                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `'noNetwork'`      | the machine has no network                                                                                                | connect it to one                                                                                  |
+| `'filtered'`       | the network seems to block Tor                                                                                            | bridges; check the clock too                                                                       |
+| `'torUnreachable'` | no connection is made, it is too slow, or none of the kept or fetched bridges works                                       | bridges, or another network                                                                        |
+| `'clockSkewed'`    | the machine's clock is wrong                                                                                              | set the clock                                                                                      |
+| `'noRelayList'`    | the list of relays cannot be had                                                                                          | try later                                                                                          |
+| `'serverNotFound'` | the name of a bridge's server, or of the service that gives bridges, could not be looked up, and no address is remembered | give the address with `bridgeAt()`, or with `address` of `fetchBridges`; or another `bridgeLookup` |
+| `'other'`          | something else                                                                                                            | try again, then another way                                                                        |
 
 | Step                          | Takes at most                                                         |
 | ----------------------------- | --------------------------------------------------------------------- |
@@ -252,8 +254,8 @@ the call that started the session fails with
 | The clock is wrong                                            | it tries its other ways, but asks for no bridges                                                                                                                                  |
 | The start failed                                              | nothing by itself: the next call tries again, from the first way                                                                                                                  |
 | A change of way failed                                        | the next call tries again. A session that listens on an onion address, or was offline, also tries by itself: after 30 seconds, then less and less often, down to every 10 minutes |
-| The call that started it gave up, as with a timeout           | goes on with the same way at the next call. Give the first connection at least ten seconds: shorter ones never get beyond the first way                                           |
-| It was connected, and nothing comes through for three minutes | an automatic session goes another way; any other keeps the way it has                                                                                                             |
+| The call that started it gave up, as with a timeout           | goes on with the same way at the next call. Give the first connection at least ten seconds: shorter ones, made far apart, never get beyond the first way                          |
+| It was connected, and nothing comes through for three minutes | an automatic session goes another way, if it has one and the machine has a network; any other keeps the way it has                                                                |
 
 ## Change the way while running
 
@@ -452,15 +454,16 @@ fails, and never goes directly. None of them is an exposure, so the gate does
 not report them and `strict` does not refuse them. The exceptions are a bridge
 at a private address and a transport's program, which pass the gate.
 
-| Step                                     | Who can see it                                                                                                                                                                             | How to avoid it                                               |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| Connecting to a public relay             | the network sees that this machine uses Tor                                                                                                                                                | `mode: 'bridges'`, or `direct: false`                         |
-| Connecting to an obfs4 bridge            | the network sees bytes without a pattern, and the bridge's address                                                                                                                         |                                                               |
-| Connecting to a webtunnel or meek bridge | the network sees a visit to that server, and its name                                                                                                                                      | a `servername` in a webtunnel line                            |
-| Asking a dnstt bridge's resolver         | the resolver sees this machine's address and the bridge's `domain`, and that this is a tunnel. The network sees the resolver's address and name, and with `udp` all that the resolver sees | `doh` in the line, for the network; nothing, for the resolver |
-| Asking for a snowflake volunteer         | the website that leads to the broker sees this machine's address, and the network a visit to that website. The broker learns the addresses the STUN servers saw                            |                                                               |
-| Connecting to snowflake volunteers       | each STUN server asked and each volunteer sees this machine's address. The network sees something like a call between browsers, for hours and with one stranger after another              |                                                               |
-| Looking up a bridge's server             | the resolver sees the name that is looked up; a `servername` does not hide it                                                                                                              | `bridgeAt()`, or a function of your own                       |
-| Asking for bridges openly                | the network sees a connection to the Tor Project's service, and the resolver its name                                                                                                      | `fetchBridges: false`, or `through` with `direct: false`      |
+| Step                                       | Who can see it                                                                                                                                                                             | How to avoid it                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| Connecting to a public relay               | the network sees that this machine uses Tor                                                                                                                                                | `mode: 'bridges'`, or `direct: false`                                                    |
+| Connecting to a bridge without a transport | the network can recognize Tor                                                                                                                                                              | a bridge with a transport                                                                |
+| Connecting to an obfs4 bridge              | the network sees bytes without a pattern, and the bridge's address                                                                                                                         |                                                                                          |
+| Connecting to a webtunnel or meek bridge   | the network sees a visit to that server, and its name. The website in front of a meek bridge sees this machine's address and each request                                                  | a `servername` in a webtunnel line, for the network                                      |
+| Asking a dnstt bridge's resolver           | the resolver sees this machine's address and the bridge's `domain`, and that this is a tunnel. The network sees the resolver's address and name, and with `udp` all that the resolver sees | `doh` in the line, for the network; nothing, for the resolver                            |
+| Asking for a snowflake volunteer           | the website that leads to the broker sees this machine's address, and the network a visit to that website. The broker learns the addresses the STUN servers saw                            |                                                                                          |
+| Connecting to snowflake volunteers         | each STUN server asked and each volunteer sees this machine's address. The network sees something like a call between browsers, for hours and with one stranger after another              |                                                                                          |
+| Looking up a bridge's server               | the resolver sees the name that is looked up; a `servername` does not hide it                                                                                                              | `bridgeAt()`, or a function of your own                                                  |
+| Asking for bridges openly                  | the network sees a connection to the Tor Project's service, and the resolver its name. The service sees this machine's address, the country if given, and the transports asked for         | `fetchBridges: false` and no call of `fetchBridges()`, or `through` with `direct: false` |
 
 How a session that is connected goes on is in [Sessions](sessions.md).

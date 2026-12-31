@@ -78,7 +78,7 @@ this side has finished, as [below](#how-a-socket-differs) explains.
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `host`, `port`                                  | as in `node:net`                                                                                                                                                   |
 | `path`                                          | a Unix socket or a Windows named pipe; an abstract name on Linux starts with `'\0'`                                                                                |
-| `timeout`, `allowHalfOpen`, `signal`            | as in `node:net`                                                                                                                                                   |
+| `timeout`, `allowHalfOpen`, `signal`            | as in `node:net`, as is `highWaterMark`                                                                                                                            |
 | `session`                                       | the package's own: the session to connect through, `defaultSession` if not given                                                                                   |
 | `beside`                                        | the package's own: [the same exit relay as another socket](#the-same-address-as-another-connection-beside)                                                         |
 | `early`                                         | the package's own: [write before the connection is made](#writing-before-the-connection-is-made-early)                                                             |
@@ -182,7 +182,8 @@ server.listen(0, '127.0.0.1', () => console.log(server.address()));
 
 A server never listens on every interface, since that would take
 connections from the public network around Tor. With no host, it listens
-on `localhost`.
+on `localhost`, which is `::1` where the machine has it: name `127.0.0.1`
+for clients that use IPv4.
 
 ### Who may open a named pipe: admit
 
@@ -219,29 +220,29 @@ goes on accepting.
 
 ### How a socket differs
 
-| Member                                                                         | In `node:net`                                                   | Here                                                                                                                                                                                                         |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `end()` through Tor                                                            | half-closes: the peer reads to its end, and may go on writing   | sends what was written and stops writing, but tells the peer nothing, since Tor cannot close one direction of a stream; the peer sees the end when the socket is destroyed. Replies are still read           |
-| `setNoDelay()`                                                                 | turns off Nagle's algorithm                                     | does nothing, on any connection: a stream through Tor has no Nagle's algorithm                                                                                                                               |
-| `setKeepAlive()`                                                               | turns on TCP keep-alive                                         | does nothing, on any connection: a stream through Tor has no TCP keep-alive                                                                                                                                  |
-| `resetAndDestroy()`                                                            | sends a TCP reset                                               | destroys the socket without a reset, which Tor's streams cannot send                                                                                                                                         |
-| `remoteAddress`                                                                | the peer's address                                              | through Tor, the address the session gave the name, or else the host as given, an address or a name; on an onion service, `undefined`, or the circuit's address with `clientAddresses`                       |
-| `remoteFamily`                                                                 | `'IPv4'` or `'IPv6'`                                            | through Tor, the family of an address, or of the address the session gives a name; `undefined` for a name the exit relay looks up; `'IPv6'` for a circuit's address                                          |
-| `remotePort`                                                                   | the peer's port                                                 | through Tor, the port as given                                                                                                                                                                               |
-| `localAddress`, `localPort`, `localFamily`                                     | this end's address                                              | `undefined` through Tor: only the exit relay has a socket                                                                                                                                                    |
-| `address()`                                                                    | this end's address                                              | `{}` through Tor                                                                                                                                                                                             |
-| `unref()` while connecting                                                     | lets the process exit                                           | the connection attempt keeps the event loop alive until it settles                                                                                                                                           |
-| `'lookup'`                                                                     | emitted after this machine looks the name up, before connecting | emitted immediately before `'connect'` for a name: with the address the session gave the name, and with no address where the exit relay looked it up                                                         |
-| `'lookup'` with an error                                                       | emitted when the name cannot be looked up                       | not emitted: a name that cannot be reached fails the connection with `'error'`                                                                                                                               |
-| `'connectionAttempt'` and the like                                             | emitted for each address tried in turn                          | not emitted: through Tor there is no address to try, and a direct connection tries the one address it is given                                                                                               |
-| `server.unref()` before `'listening'`                                          | lets the process exit                                           | lets the process exit while the server waits for its onion address to be published; binding itself keeps the event loop alive until it settles, as it may first wait for the session to join the Tor network |
-| `server.listen()` with no host                                                 | every interface                                                 | `localhost`                                                                                                                                                                                                  |
-| `listen({ backlog })`                                                          | the queue's length                                              | accepted and ignored: the queue is the system's                                                                                                                                                              |
-| `listen({ fd })`, `listen(handle)`                                             | listens on an open socket or handle                             | throws `ERR_INVALID_ARG_VALUE`: the gate never saw it                                                                                                                                                        |
-| `listen({ exclusive })`, `readableAll`, `writableAll`, `ipv6Only`, `reusePort` | options of the listening socket                                 | accepted, with no effect                                                                                                                                                                                     |
-| `setTimeout()` with no valid number                                            | `ERR_OUT_OF_RANGE` or `ERR_INVALID_ARG_TYPE`                    | `ERR_INVALID_ARG_VALUE`                                                                                                                                                                                      |
-| `setTypeOfService()`, `getTypeOfService()`                                     | set and read the IP type of service, on Node.js 26              | not offered                                                                                                                                                                                                  |
-| `server.address()` on an onion address                                         |                                                                 | `{ address: '….onion', family: 'onion', port }`                                                                                                                                                              |
+| Member                                                                         | In `node:net`                                                                   | Here                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `end()` through Tor                                                            | half-closes: the peer reads to its end, and may go on writing                   | sends what was written and stops writing, but tells the peer nothing, since Tor cannot close one direction of a stream; the peer sees the end when the socket is destroyed. Replies are still read                                               |
+| `setNoDelay()`                                                                 | turns off Nagle's algorithm                                                     | does nothing, on any connection: a stream through Tor has no Nagle's algorithm                                                                                                                                                                   |
+| `setKeepAlive()`                                                               | turns on TCP keep-alive                                                         | does nothing, on any connection: a stream through Tor has no TCP keep-alive                                                                                                                                                                      |
+| `resetAndDestroy()`                                                            | sends a TCP reset                                                               | destroys the socket without a reset, which Tor's streams cannot send                                                                                                                                                                             |
+| `remoteAddress`                                                                | the peer's address                                                              | through Tor, the address the session gave the name, or else the host as given, an address or a name, also before `'connect'`, where Node.js gives `undefined`; on an onion service, `undefined`, or the circuit's address with `clientAddresses` |
+| `remoteFamily`                                                                 | `'IPv4'` or `'IPv6'`                                                            | through Tor, the family of an address, or of the address the session gives a name; `undefined` for a name the exit relay looks up; `'IPv6'` for a circuit's address                                                                              |
+| `remotePort`                                                                   | the peer's port                                                                 | through Tor, the port as given                                                                                                                                                                                                                   |
+| `localAddress`, `localPort`, `localFamily`                                     | this end's address                                                              | `undefined` through Tor: only the exit relay has a socket                                                                                                                                                                                        |
+| `address()`                                                                    | this end's address                                                              | `{}` through Tor                                                                                                                                                                                                                                 |
+| `unref()` while connecting                                                     | lets the process exit                                                           | the connection attempt keeps the event loop alive until it settles                                                                                                                                                                               |
+| `'lookup'`                                                                     | emitted after this machine looks the name up, before connecting                 | emitted immediately before `'connect'` for a name: with the address the session gave the name, and with no address where the exit relay looked it up                                                                                             |
+| `'lookup'` with an error                                                       | emitted when the name cannot be looked up                                       | not emitted: a name that cannot be reached fails the connection with `'error'`                                                                                                                                                                   |
+| `'connectionAttempt'` and the like                                             | emitted for each address tried in turn                                          | not emitted: through Tor there is no address to try. A direct connection by a name with several addresses, such as `localhost`, tries each in turn, with an `'exposure'` event for each                                                          |
+| `server.unref()` before `'listening'`                                          | lets the process exit                                                           | lets the process exit while the server waits for its onion address to be published; binding itself keeps the event loop alive until it settles, as it may first wait for the session to join the Tor network                                     |
+| `server.listen()` with no host                                                 | every interface                                                                 | `localhost`, which is `::1` where the machine has it: name `127.0.0.1` for clients that use IPv4                                                                                                                                                 |
+| `listen({ backlog })`                                                          | the queue's length                                                              | accepted and ignored: the queue is the system's                                                                                                                                                                                                  |
+| `listen({ fd })`, `listen(handle)`                                             | listens on an open socket or handle                                             | throws `ERR_INVALID_ARG_VALUE`: the gate never saw it                                                                                                                                                                                            |
+| `listen({ exclusive })`, `readableAll`, `writableAll`, `ipv6Only`, `reusePort` | options of the listening socket                                                 | accepted, with no effect                                                                                                                                                                                                                         |
+| `setTimeout()` with no valid number                                            | `ERR_OUT_OF_RANGE` or `ERR_INVALID_ARG_TYPE`                                    | `ERR_INVALID_ARG_VALUE`                                                                                                                                                                                                                          |
+| `setTypeOfService()`, `getTypeOfService()`                                     | set and read the IP type of service, on recent releases of Node.js 24 and later | not offered                                                                                                                                                                                                                                      |
+| `server.address()` on an onion address                                         |                                                                                 | `{ address: '….onion', family: 'onion', port }`                                                                                                                                                                                                  |
 
 ### Ending a connection
 
@@ -271,7 +272,9 @@ other member means what it means in `node:net`.
 `connect` opens a connection through the session and runs Node's own TLS
 over it, with every option of `tls.connect` but `socket` and `lookup`,
 since the connection is always the session's, and `allowHalfOpen`, which
-has no effect. The server name for SNI and
+has no effect. The options of the connection that `net.connect` ignores or
+refuses are ignored or refused here too, and `beside` is not taken. With no
+port, it connects to 443. The server name for SNI and
 the certificate check is the host, unless it is an address or
 `servername` says otherwise:
 
@@ -287,7 +290,8 @@ socket.on('error', (error) => console.error(error.message));
 
 It returns Node's own `TLSSocket`. In the options, `session` is either
 the package's session or a TLS session to resume, a `Buffer`, as in
-`node:tls`. `early: true` sends the first message of the handshake with the
+`node:tls`. **With a `Buffer`, the connection goes through
+`defaultSession`**, whatever session made the first one. `early: true` sends the first message of the handshake with the
 request to connect, as [`net.connect`](#underneathnet) does, and is safe
 with any server: what the application writes leaves only after the server
 has answered. `createServer` returns Node's own `tls.Server`, fed the
@@ -319,6 +323,7 @@ Node.js:
 | `agent: null`                      | a request | the session's agent                                                                                                                 |
 | `createConnection`                 | a request | refused with `ERR_INVALID_ARG_VALUE`                                                                                                |
 | `lookup`, `localAddress`, `family` | a request | not used: give a name its address with the session's `hosts` or `setHost()`                                                         |
+| `session`                          | a request | the session to go through; ignored if an `agent` is given, whose session is used                                                    |
 | `session`                          | an agent  | the package's session; for an `https.Agent` also a TLS session to resume, a `Buffer`, and then it connects through `defaultSession` |
 | `proxyEnv`                         | an agent  | refused: a proxy would get the request, credentials included, at the server's end of the connection                                 |
 
@@ -329,6 +334,9 @@ import { Session } from 'underneath';
 const session = new Session({ name: 'my-app' });
 const agent = new Agent({ session, keepAlive: true, maxSockets: 4 });
 ```
+
+`agentFor(session)`, in each of the two modules, returns the pooled agent
+that `request` uses for that session.
 
 `createServer` returns Node's own `http.Server` (`https.Server`), whose
 `listen()` takes what this package's `net.Server` takes, an onion address
@@ -376,7 +384,10 @@ socket.on('message', (data) => console.log(String(data)));
 `connect` opens an HTTP/2 session over a connection through the session,
 with TLS and ALPN for `https:` and in the clear for `http:`. It returns
 Node's own `ClientHttp2Session`. A `createConnection` in the options is
-refused with `ERR_INVALID_ARG_VALUE`, as in `underneath/http`:
+refused with `ERR_INVALID_ARG_VALUE`, as in `underneath/http`, and a
+`lookup` is not taken. `session` is the package's session, or a TLS session
+to resume, a `Buffer`, and then the connection goes through
+`defaultSession`:
 
 ```ts
 import { connect } from 'underneath/http2';
@@ -445,13 +456,13 @@ console.log(statusCode, headers['content-type'], await body.text());
 await dispatcher.close();
 ```
 
-| It has              | Which                                                                                                 |
-| ------------------- | ----------------------------------------------------------------------------------------------------- |
-| Calls               | `request`, `stream`, `pipeline`, `upgrade`, `connect`, `compose` for interceptors, `close`, `destroy` |
-| Events              | `connect`, `disconnect`, `connectionError`, `drain`                                                   |
-| Figures             | `stats`                                                                                               |
-| Bodies of a request | a string, bytes, a stream, an iterable, a `FormData`, undici's included, or a `Blob`                  |
-| Errors              | undici's codes, such as `UND_ERR_HEADERS_TIMEOUT`: see [their table](errors.md#the-dispatchers-codes) |
+| It has              | Which                                                                                                             |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Calls               | `request`, `stream`, `pipeline`, `upgrade`, `connect`, `compose` for interceptors, `dispatch`, `close`, `destroy` |
+| Events              | `connect`, `disconnect`, `connectionError`, `drain`                                                               |
+| Figures             | `stats`, `closed`, `destroyed`                                                                                    |
+| Bodies of a request | a string, bytes, a stream, an iterable, a `FormData`, undici's included, or a `Blob`                              |
+| Errors              | undici's codes, such as `UND_ERR_HEADERS_TIMEOUT`: see [their table](errors.md#the-dispatchers-codes)             |
 
 Its options are those of undici's `Agent`, with the same names and
 defaults, except for these:
@@ -460,7 +471,7 @@ defaults, except for these:
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session`                                                                                                                                                                    | the package's own: the session its connections go through                                                                                                                                                                                                      |
 | `connect`                                                                                                                                                                    | the TLS options, such as `ca` or `rejectUnauthorized`; a TLS session in it is dropped, since the dispatcher keeps those it resumes, `maxCachedSessions` of them. A function that connects, and a `socketPath` in it, are refused: give the option `socketPath` |
-| `connectTimeout`                                                                                                                                                             | 10 seconds by default, through Tor and TLS together; it counts once the session has started, so joining the Tor network does not use it up                                                                                                                     |
+| `connectTimeout`                                                                                                                                                             | 10 seconds by default, through Tor and TLS together; it counts once the session has started, so joining the Tor network does not use it up. A direct connection made before then counts from when it is open                                                   |
 | `allowH2`                                                                                                                                                                    | on by default: the server's TLS chooses HTTP/2                                                                                                                                                                                                                 |
 | `h2Options: { useH2c: true }`                                                                                                                                                | HTTP/2 in the clear to `http:` origins, while `allowH2` is on; ignored outside `h2Options`                                                                                                                                                                     |
 | `connections`, `maxRequestsPerClient`, `pipelining: 0`                                                                                                                       | hold for HTTP/2 connections too, as does a request's `reset`                                                                                                                                                                                                   |
@@ -472,13 +483,14 @@ defaults, except for these:
 
 Its behaviour differs from undici's `Agent` in this:
 
-| What                          | Here                                                                                                           |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| An upgrade, a `CONNECT`       | takes a connection of its own, over HTTP/1.1                                                                   |
-| `onRequestSent`, `onBodySent` | are not called on a handler                                                                                    |
-| `responseHeaders: 'raw'`      | gives the headers as a list, `[name, value, …]`, while the declarations name the object form, as undici's do   |
-| A callback's type             | is `(error, data?)`: `data` is absent when `error` is set, so TypeScript asks for a check                      |
-| The server name TLS sends     | the request's `servername`, else the name in its `host` header, else the origin's host; none for an IP address |
+| What                                                   | Here                                                                                                           |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| An upgrade, a `CONNECT`                                | takes a connection of its own, over HTTP/1.1                                                                   |
+| `onRequestSent`, `onBodySent`                          | are not called on a handler                                                                                    |
+| `responseHeaders: 'raw'`                               | gives the headers as a list, `[name, value, …]`, while the declarations name the object form, as undici's do   |
+| `idempotent`, `blocking`, `typeOfService` of a request | are taken and not used                                                                                         |
+| A callback's type                                      | is `(error, data?)`: `data` is absent when `error` is set, so TypeScript asks for a check                      |
+| The server name TLS sends                              | the request's `servername`, else the name in its `host` header, else the origin's host; none for an IP address |
 
 The declarations of Node's global `fetch` and of undici, from
 `@types/node` and the undici package, name undici's own class, so
@@ -515,25 +527,27 @@ round trip through the Tor network.
 
 Tor looks up addresses alone, so the module offers less than `node:dns`:
 
-| Member                                                                            | Here                                                                                                             |
-| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `lookup`, `resolve4`, `resolve6`, `resolve` with `A` or `AAAA`                    | go through Tor                                                                                                   |
-| `reverse`                                                                         | goes through Tor; an address of this machine's network is answered from the hosts file alone                     |
-| `resolveMx`, `resolveTxt`, `resolveSrv`, every other record type, `lookupService` | fail with `ENOTIMP`                                                                                              |
-| `ttl: true`                                                                       | gives a `ttl` of `0`, since Tor does not pass it on: cache nothing                                               |
-| `getServers()`                                                                    | returns `[]`                                                                                                     |
-| `setServers()`, `setLocalAddress()`                                               | do nothing: no server of the application's choice is asked                                                       |
-| `hints` of `lookup`; `timeout` and `tries` of `Resolver`                          | ignored                                                                                                          |
-| `setDefaultResultOrder()`                                                         | sets the order for this package alone, which is `verbatim` until then, whatever `--dns-result-order` says        |
-| `Resolver.cancel()`                                                               | fails the pending queries with `ECANCELLED` at once; one already sent runs to its end, and its answer is dropped |
+| Member                                                                            | Here                                                                                                                                                                                                          |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookup`, `resolve4`, `resolve6`, `resolve` with `A` or `AAAA`                    | answer as described above: `localhost` and the names the session knows on this machine, every other name through Tor. Node's own `resolve` functions don't read the hosts file                                |
+| `reverse`                                                                         | a loopback address is `localhost`, and an address that `hosts`, `setHost()` or the hosts file names is answered on this machine; another private address fails with `ENOTFOUND`; every other goes through Tor |
+| Any of these for an onion address                                                 | fails with `EINVAL`: it has no IP address, so connect to it by name                                                                                                                                           |
+| `resolveMx`, `resolveTxt`, `resolveSrv`, every other record type, `lookupService` | fail with `ENOTIMP`                                                                                                                                                                                           |
+| `ttl: true`                                                                       | gives a `ttl` of `0`, since Tor does not pass it on: cache nothing                                                                                                                                            |
+| `getServers()`                                                                    | returns `[]`                                                                                                                                                                                                  |
+| `setServers()`, `setLocalAddress()`                                               | do nothing: no server of the application's choice is asked                                                                                                                                                    |
+| `hints` of `lookup`; `timeout`, `tries` and `maxTimeout` of `Resolver`            | ignored                                                                                                                                                                                                       |
+| `setDefaultResultOrder()`                                                         | sets the order for this package alone, which is `verbatim` until then, whatever `--dns-result-order` says                                                                                                     |
+| `Resolver.cancel()`                                                               | fails the pending queries with `ECANCELLED` at once; one already sent runs to its end, and its answer is dropped                                                                                              |
 
 A callback that gets an error gets the error alone. The callbacks have the
 types of `node:dns`, so code for another record type still compiles, and
 fails at run time.
 
-The module-level functions use `defaultSession`. `lookup` takes a
-`session` option, and `new Resolver({ session })` makes a resolver of
-another session.
+The module-level functions use `defaultSession`. `lookup` alone takes a
+`session` option. For the others, `new Resolver({ session })` makes a
+resolver of another session: `resolve4` and `resolve6` refuse a `session` with
+`ERR_INVALID_ARG_VALUE`, and `reverse` takes no options, as in Node.js.
 
 ## underneath/dgram
 
@@ -591,22 +605,22 @@ same. `sendBlockList` and `receiveBlockList` are refused with
 
 ### How a datagram socket differs
 
-| Member                                                                   | In `node:dgram`                        | Here                                                                                                                                                                                |
-| ------------------------------------------------------------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bind()` with no address                                                 | every interface                        | the loopback address of the socket's family, `127.0.0.1` or `::1`                                                                                                                   |
-| the first `send()` or `connect()` of an unbound socket                   | binds every interface                  | binds the local address that reaches the destination, which `address()` reports                                                                                                     |
-| `send()` to a public address or an unknown name                          | sends it                               | fails with `ERR_UNDERNEATH_UNSUPPORTED`: Tor carries no datagrams                                                                                                                   |
-| `send()` to a multicast group or `255.255.255.255`                       | sends it                               | fails with `ERR_UNDERNEATH_UNSUPPORTED`: it reaches every machine on a network or in a group                                                                                        |
-| `setBroadcast(true)`                                                     | turns broadcast on                     | fails with `ERR_UNDERNEATH_UNSUPPORTED`; `setBroadcast(false)` does nothing                                                                                                         |
-| `addMembership()`, `addSourceSpecificMembership()`                       | joins a group                          | fails with `ERR_UNDERNEATH_UNSUPPORTED`                                                                                                                                             |
-| `dropMembership()`, `dropSourceSpecificMembership()`                     | leaves a group                         | fails with `EADDRNOTAVAIL`, as for any group the socket has not joined                                                                                                              |
-| `setMulticastTTL()`, `setMulticastLoopback()`, `setMulticastInterface()` | set multicast options                  | check their arguments and do nothing                                                                                                                                                |
-| `setRecvBufferSize()`, `setSendBufferSize()`                             | set the system's buffers               | do nothing; the getters report the size last set, or `0`                                                                                                                            |
-| `reuseAddr`, `reusePort`, `ipv6Only`                                     | options of the socket                  | accepted, with no effect                                                                                                                                                            |
-| `bindSync()`, `connectSync()`                                            | bind or connect at once, on Node.js 26 | not offered                                                                                                                                                                         |
-| `bind({ fd })`                                                           | takes an open socket                   | fails with `ERR_UNDERNEATH_UNSUPPORTED`: the gate never saw it                                                                                                                      |
-| `disconnect()`                                                           | undoes the connect                     | closes the socket and binds another to the same address and port; datagrams in between are lost, and if the address cannot be bound again, the socket emits `'error'` and `'close'` |
-| `close()`                                                                | stops the socket                       | sends first what a bound socket was already given, then closes; a send still waiting for the socket to bind fails with `ERR_SOCKET_DGRAM_NOT_RUNNING`                               |
+| Member                                                                   | In `node:dgram`                                                     | Here                                                                                                                                                                                |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bind()` with no address                                                 | every interface                                                     | the loopback address of the socket's family, `127.0.0.1` or `::1`                                                                                                                   |
+| the first `send()` or `connect()` of an unbound socket                   | binds every interface                                               | binds the local address that reaches the destination, which `address()` reports                                                                                                     |
+| `send()` to a public address or an unknown name                          | sends it                                                            | fails with `ERR_UNDERNEATH_UNSUPPORTED`: Tor carries no datagrams                                                                                                                   |
+| `send()` to a multicast group or `255.255.255.255`                       | sends it                                                            | fails with `ERR_UNDERNEATH_UNSUPPORTED`: it reaches every machine on a network or in a group                                                                                        |
+| `setBroadcast(true)`                                                     | turns broadcast on                                                  | fails with `ERR_UNDERNEATH_UNSUPPORTED`; `setBroadcast(false)` does nothing                                                                                                         |
+| `addMembership()`, `addSourceSpecificMembership()`                       | joins a group                                                       | fails with `ERR_UNDERNEATH_UNSUPPORTED`                                                                                                                                             |
+| `dropMembership()`, `dropSourceSpecificMembership()`                     | leaves a group                                                      | fails with `EADDRNOTAVAIL`, as for any group the socket has not joined                                                                                                              |
+| `setMulticastTTL()`, `setMulticastLoopback()`, `setMulticastInterface()` | set multicast options                                               | check their arguments and do nothing                                                                                                                                                |
+| `setRecvBufferSize()`, `setSendBufferSize()`                             | set the system's buffers                                            | do nothing; the getters report the size last set, or `0`                                                                                                                            |
+| `reuseAddr`, `reusePort`, `ipv6Only`; `exclusive` of `bind()`            | options of the socket                                               | accepted, with no effect                                                                                                                                                            |
+| `bindSync()`, `connectSync()`                                            | bind or connect at once, on recent releases of Node.js 24 and later | not offered                                                                                                                                                                         |
+| `bind({ fd })`                                                           | takes an open socket                                                | fails with `ERR_UNDERNEATH_UNSUPPORTED`: the gate never saw it                                                                                                                      |
+| `disconnect()`                                                           | undoes the connect                                                  | closes the socket and binds another to the same address and port; datagrams in between are lost, and if the address cannot be bound again, the socket emits `'error'` and `'close'` |
+| `close()`                                                                | stops the socket                                                    | sends first what a bound socket was already given, then closes; a send still waiting for the socket to bind fails with `ERR_SOCKET_DGRAM_NOT_RUNNING`                               |
 
 `setTTL`, `getSendQueueSize` and `getSendQueueCount` mean what they mean
 in `node:dgram`. `Socket` is not a subclass of `dgram.Socket`.

@@ -101,7 +101,7 @@ and Windows, and `main` on every platform. The steps of `npm run check`:
 
 | Step                          | What it does                                                                                      |
 | ----------------------------- | ------------------------------------------------------------------------------------------------- |
-| `format:check`                | Prettier                                                                                          |
+| `format:check`                | Prettier; `npm run format` rewrites the files                                                     |
 | `build`                       | the package's JavaScript and declarations                                                         |
 | `lint`                        | ESLint with typescript-eslint's strict, type-aware rules, and the package's own                   |
 | `typecheck`, `typecheck:next` | TypeScript 6, the project's compiler, and TypeScript 7 as a second check                          |
@@ -220,6 +220,8 @@ fails on:
   it listens or connects, since it reaches nothing: Underneath binds one to
   learn whether the machine still has a connection's address;
 - an `io_uring` instance, whose operations `strace` cannot see;
+- opening a device that makes a network interface, or having the kernel look
+  a name up;
 - starting a program;
 - a call or a line the reader cannot parse, a stream socket that is not
   TCP, or an open whose path the record does not show, none of which is

@@ -147,9 +147,10 @@ console.log(response.status);
 await response.body?.cancel();
 ```
 
-The functions that connect, listen or look up take a `session` option,
-as Node's take an `agent`, and a DNS `Resolver` takes one when it is
-made. A session does nothing until it is first used. Its name keeps
+The functions that connect or listen, and `dns.lookup`, take a `session`
+option, as Node's take an `agent`. For the other lookups, such as `resolve4`
+and `reverse`, make a DNS `Resolver` with the session: the functions of the
+module use the default session. A session does nothing until it is first used. Its name keeps
 its state apart from other applications' state, so the next run of the
 same application connects faster. [Sessions](sessions.md) covers the
 options.

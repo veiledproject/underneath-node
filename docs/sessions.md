@@ -51,7 +51,9 @@ console.log(session.started); // true
 Every option has a default. An option of the wrong type or value throws
 `ERR_INVALID_ARG_TYPE` or `ERR_INVALID_ARG_VALUE` from the constructor.
 What only the Tor client can check, such as the syntax of a bridge line
-or a name in `hosts`, fails on first use.
+or a name in `hosts`, fails on first use. **An option the package does not
+know is ignored**, by the constructor and by `with()`: TypeScript reports a
+misspelled `strict`, and JavaScript does not.
 
 | Option         | What it does                                                                                                                                                                             | Default                 |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
@@ -73,12 +75,12 @@ or a name in `hosts`, fails on first use.
 
 ### The name
 
-| Rule           | Which                                                                                   |
-| -------------- | --------------------------------------------------------------------------------------- |
-| Characters     | letters, digits, `-`, `_` and `.`, at most 64 bytes, with no dot at the start or end    |
-| Refused        | names Windows reserves for a device, such as `con`, `nul` or `com1`, with any extension |
-| Upper case     | folded to lower case: `MyApp` and `myapp` are one application                           |
-| Any other name | fails on first use with `ERR_UNDERNEATH_INVALID_CONFIG`                                 |
+| Rule           | Which                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------------- |
+| Characters     | letters, digits, `-`, `_` and `.`, at most 64 bytes, with no dot at the start or end                |
+| Refused        | names Windows reserves for a device, such as `con`, `nul` or `com1`, with any extension             |
+| Upper case     | folded to lower case: `MyApp` and `myapp` are one application                                       |
+| Any other name | fails on first use with `ERR_UNDERNEATH_INVALID_CONFIG`; an empty one is refused by the constructor |
 
 Give each application a name of its own. The default session's,
 `'default'`, may be shared by any other program on the machine that uses
@@ -120,7 +122,8 @@ application takes them, the session drops some, and the `'exposure'`
 events of UDP have limits of their own, which
 [the guide to `underneath/dgram`](modules.md#how-a-datagram-socket-differs) gives.
 
-`'offline'` comes within about 20 seconds of a network going silent, and
+`'offline'` comes within about 20 seconds of a network going silent, or 40
+where the system or the program of a transport does not show it, and
 `'online'` within about a second of the first connection that works again.
 
 ```ts
@@ -358,7 +361,8 @@ two.on('error', () => two.destroy());
 `keep` suits a site that expects the requests of one login to come from
 one address. A rule is a preference: where it cannot be met, the
 connection takes the path it would otherwise take. A scope of a scope
-keeps its parent's rule.
+keeps its parent's rule, and giving it another throws
+`ERR_INVALID_ARG_VALUE`.
 
 | When                                                | What becomes of a kept path                                     |
 | --------------------------------------------------- | --------------------------------------------------------------- |
@@ -437,20 +441,20 @@ contend for the same state folder. Two copies of the package installed
 side by side, at different versions, load two copies of the addon, each
 with a registry of its own, so give their sessions different names.
 
-| What                                                               | With several `Session`s of one name                                                          |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| Options, `hosts` and `clientKeys` among them                       | must be the same, or the later one fails on first use with `ERR_UNDERNEATH_SESSION_CONFLICT` |
-| `reach`, once `setReach()` changed it                              | must be [the one in force](reaching-tor.md#change-the-way-while-running)                     |
-| `hosts`, `clientKeys`                                              | are given by the one that opened the session; a later one only checks that it names the same |
-| `setHost()`, `deleteHost()`, `addClientKey()`, `removeClientKey()` | change the session for all of them                                                           |
-| `close()`                                                          | the session stays open until the last of them closes                                         |
+| What                                                               | With several `Session`s of one name                                                                                                                     |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Options, `hosts` and `clientKeys` among them                       | must be the same, or the later one fails on first use with `ERR_UNDERNEATH_SESSION_CONFLICT`; `requireLock` may differ, since each checks it for itself |
+| `reach`, once `setReach()` changed it                              | must be [the one in force](reaching-tor.md#change-the-way-while-running)                                                                                |
+| `hosts`, `clientKeys`                                              | are given by the one that opened the session; a later one only checks that it names the same                                                            |
+| `setHost()`, `deleteHost()`, `addClientKey()`, `removeClientKey()` | change the session for all of them                                                                                                                      |
+| `close()`                                                          | the session stays open until the last of them closes                                                                                                    |
 
 ## Closing and exit
 
 `close()` closes a session: connections through Tor can no longer be
 made, and what is worth keeping is sealed into the state. Calling it again
-does nothing, and a closed session fails every call with
-`ERR_UNDERNEATH_CLOSED`. `await using` closes it at the end of a block.
+does nothing, and a closed session fails every call that needs it open with
+`ERR_UNDERNEATH_CLOSED`; `metrics()` and `started` still answer. `await using` closes it at the end of a block.
 
 | How the process ends                                                       | What becomes of an open session                              |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -540,13 +544,13 @@ After `renewCircuits()`:
 The session handles these by itself. An application needs no retries of
 its own for a connection that is slow to open.
 
-| What happens                                                 | What the session does                                                                                       |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| A connection is opened                                       | it mostly begins at once, on a circuit built ahead                                                          |
-| An exit relay fails, or does not answer within a few seconds | the connection or lookup is tried on another circuit, up to four times in all; one made with `early` is not |
-| The first relay goes silent                                  | new connections wait while it and others are tried                                                          |
-| The network is gone for a short time                         | open connections are kept for up to a minute                                                                |
-| The machine moves to another network                         | new connections go on within seconds; those open on an address the machine no longer has fail               |
+| What happens                                                 | What the session does                                                                                                                                     |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A connection is opened                                       | it mostly begins at once, on a circuit built ahead                                                                                                        |
+| An exit relay fails, or does not answer within a few seconds | the connection or lookup is tried on another circuit, up to four times in all, or eight where the circuits themselves close; one made with `early` is not |
+| The first relay goes silent                                  | new connections wait while it and others are tried                                                                                                        |
+| The network is gone for a short time                         | open connections are kept for up to a minute                                                                                                              |
+| The machine moves to another network                         | new connections go on within seconds; those open on an address the machine no longer has fail                                                             |
 
 A server may see more than one connection for one call, of which all but
 one close at once. An answer of the server's own, such as a refused
@@ -556,11 +560,14 @@ connection, ends the call at once.
 
 A session keeps what it learned of the Tor network, so the next run of
 the same application connects sooner. It is one sealed file in the user's
-cache folder, under the session's name: `~/.cache/my-app` on Linux,
+cache folder, under the session's name: `~/.cache/my-app` on Linux, or
+`$XDG_CACHE_HOME/my-app` where that is set,
 `~/Library/Caches/my-app` on macOS, `%LOCALAPPDATA%\my-app` on Windows.
 The onion keys the session keeps with `keepOnionKey()` are sealed beside
 it, in a second file; [Onion services](onion-services.md#keys) covers
-them.
+them. The seal keeps the files from being read by accident, not from someone
+who can read the user's files: [Limitations](limitations.md#on-the-machine)
+says what to do about that.
 
 | `persist`           | What is kept                                                                  |
 | ------------------- | ----------------------------------------------------------------------------- |

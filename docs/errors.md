@@ -107,48 +107,50 @@ These are the codes of Node's own modules, used with the same meaning.
 
 ### Connections
 
-| Code           | What happened                                                                                                                                        |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ECONNREFUSED` | The destination refused the connection, or the exit relay would not connect to that address or port.                                                 |
-| `ETIMEDOUT`    | The connection through Tor took too long: the destination, or the relay that connects to it, did not answer in time.                                 |
-| `ENOTFOUND`    | The name does not exist: the exit relay found no address for it. A lookup fails with it too when the name has no address of the family asked for.    |
-| `EAI_AGAIN`    | The name could not be looked up through Tor, for another reason than its not existing. Trying again may succeed.                                     |
-| `ECONNRESET`   | The connection was reset, by its destination or because its path through the Tor network closed.                                                     |
-| `EHOSTUNREACH` | This client could not build a path through the Tor network. The destination was never asked; trying again later, or on another network, may succeed. |
-| `EINVAL`       | The destination is no address to connect to, such as `0.0.0.0`, a multicast or broadcast address, or a host that is not a valid name.                |
+| Code           | What happened                                                                                                                                                                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ECONNREFUSED` | The destination refused the connection, or the exit relay would not connect to that address or port.                                                                                                                     |
+| `ETIMEDOUT`    | The connection through Tor took too long: the destination, or the relay that connects to it, did not answer in time.                                                                                                     |
+| `ENOTFOUND`    | The name does not exist: the exit relay found no address for it. A lookup fails with it too when the name has no address of the family asked for.                                                                        |
+| `EAI_AGAIN`    | The name could not be looked up through Tor, for another reason than its not existing. Trying again may succeed.                                                                                                         |
+| `ECONNRESET`   | The connection was reset, by its destination or because its path through the Tor network closed.                                                                                                                         |
+| `EHOSTUNREACH` | This client could not build a path through the Tor network. Or no exit relay allows the port, and then only another port helps. The destination was never asked; trying again later, or on another network, may succeed. |
+| `ENOTCONN`     | The socket given as `beside` is not connected.                                                                                                                                                                           |
+| `EINVAL`       | The destination is no address to connect to, such as `0.0.0.0`, a multicast or broadcast address, or a host that is not a valid name.                                                                                    |
 
 A direct connection, to a private address, a Unix socket or a named pipe,
 fails with the system's code, as in `node:net`: `ENOENT` for a Unix socket
-that does not exist, `EACCES`, `EADDRINUSE`, `EADDRNOTAVAIL`, `EPIPE` and
-so on. So do the files of the session's state: `keepOnionKey()` fails
+that does not exist, `EACCES`, `EADDRINUSE`, `EADDRNOTAVAIL`, `EPIPE`,
+`EMFILE`, `ENETUNREACH` and so on. So do the files of the session's state: `keepOnionKey()` fails
 with `EDQUOT` when 64 keys are kept already, and with `EIO`, as
 `wipeOnionKey()` does, when the kept keys cannot be opened, and `purge()` with `EACCES`
 for a folder that does not belong to the user alone.
 
 ### Lookups
 
-| Code         | What happened                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------ |
-| `ENOTFOUND`  | The name has no address.                                                                   |
-| `ENODATA`    | `resolve4` or `resolve6` found no address of that family.                                  |
-| `ENOTIMP`    | A record type other than `A` and `AAAA`, or `lookupService`: Tor looks up addresses alone. |
-| `ECANCELLED` | `resolver.cancel()` was called.                                                            |
-| `EINVAL`     | `reverse` was given something that is not an IP address.                                   |
+| Code         | What happened                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| `ENOTFOUND`  | The name has no address.                                                                               |
+| `ENODATA`    | `resolve4` or `resolve6` found no address of that family.                                              |
+| `ENOTIMP`    | A record type other than `A` and `AAAA`, or `lookupService`: Tor looks up addresses alone.             |
+| `ECANCELLED` | `resolver.cancel()` was called.                                                                        |
+| `EINVAL`     | `reverse` was given something that is not an IP address, or a lookup an onion address, which has none. |
 
 ### Arguments and state
 
-| Code                        | What happened                                                              |
-| --------------------------- | -------------------------------------------------------------------------- |
-| `ERR_INVALID_ARG_TYPE`      | An argument or option is of the wrong type.                                |
-| `ERR_INVALID_ARG_VALUE`     | An argument or option has a value that cannot be used.                     |
-| `ERR_OUT_OF_RANGE`          | A number or a list is outside the range allowed.                           |
-| `ERR_MISSING_ARGS`          | `connect()` was called with neither a port nor a path.                     |
-| `ERR_SOCKET_BAD_PORT`       | A port is not a whole number from 0 to 65535.                              |
-| `ERR_SOCKET_CONNECTING`     | `socket.connect()` was called on a socket that is connecting or connected. |
-| `ERR_SOCKET_CLOSED`         | The socket is destroyed.                                                   |
-| `ERR_SERVER_ALREADY_LISTEN` | `server.listen()` was called again without closing.                        |
-| `ERR_SERVER_NOT_RUNNING`    | `server.close()` or `setClientAuth()` on a server that does not listen.    |
-| `ABORT_ERR`                 | The `signal` given was aborted. The error's `name` is `'AbortError'`.      |
+| Code                             | What happened                                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `ERR_INVALID_ARG_TYPE`           | An argument or option is of the wrong type.                                                             |
+| `ERR_INVALID_ARG_VALUE`          | An argument or option has a value that cannot be used.                                                  |
+| `ERR_OUT_OF_RANGE`               | A number or a list is outside the range allowed.                                                        |
+| `ERR_MISSING_ARGS`               | `connect()` was called with neither a port nor a path, or a datagram call without an argument it needs. |
+| `ERR_HTTP2_UNSUPPORTED_PROTOCOL` | `http2.connect` was given a URL that is neither `http:` nor `https:`.                                   |
+| `ERR_SOCKET_BAD_PORT`            | A port is not a whole number from 0 to 65535.                                                           |
+| `ERR_SOCKET_CONNECTING`          | `socket.connect()` was called on a socket that is connecting or connected.                              |
+| `ERR_SOCKET_CLOSED`              | The socket is destroyed.                                                                                |
+| `ERR_SERVER_ALREADY_LISTEN`      | `server.listen()` was called again without closing.                                                     |
+| `ERR_SERVER_NOT_RUNNING`         | `server.close()` or `setClientAuth()` on a server that does not listen.                                 |
+| `ABORT_ERR`                      | The `signal` given was aborted. The error's `name` is `'AbortError'`.                                   |
 
 ### Datagrams
 
@@ -167,13 +169,13 @@ for a folder that does not belong to the user alone.
 | `EMSGSIZE`                       | A datagram is larger than UDP can carry.                                         |
 | `EBADF`                          | A member that needs the bound socket, such as `address()`, was called before it. |
 
-Argument errors are thrown at once, as Node.js throws them, except those
-of `listen()`'s `onion` and `admit` options, which come as the server's
-`'error'`. The others come as the call's error.
+Argument errors are thrown at once, as Node.js throws them. A function that
+returns a promise rejects with them, and those of `listen()`'s `onion` and `admit` options come as the server's `'error'`. The others come as the call's error.
 
 Under [the lock](protection.md#the-lock-chosen-at-launch), Node.js itself
-fails its own network calls with `ERR_ACCESS_DENIED`. The package's calls
-never fail with it.
+fails its own network calls with `ERR_ACCESS_DENIED`. The package's
+connections never fail with it. Importing the package needs
+`--allow-fs-read` for its folder, and fails with this code without it.
 
 ## The package's codes
 
@@ -190,7 +192,7 @@ never fail with it.
 | `ERR_UNDERNEATH_SESSION_CONFLICT` | A session of the same name is open in this process with other options.                                                                                                                                                                                                                                                              |
 | `ERR_UNDERNEATH_OBSOLETE`         | The Tor network no longer accepts this release. Connections through Tor fail until the package is updated; direct connections continue.                                                                                                                                                                                             |
 | `ERR_UNDERNEATH_LOCAL_NAME`       | The name belongs to this machine or its network, such as `printer` or `nas.local`, and neither the session's `hosts`, `setHost()` nor the hosts file gives it an address. It is never sent to a relay.                                                                                                                              |
-| `ERR_UNDERNEATH_INVALID_ADDRESS`  | The Tor client refused the destination as one it cannot reach through Tor.                                                                                                                                                                                                                                                          |
+| `ERR_UNDERNEATH_INVALID_ADDRESS`  | The Tor client refused the destination as one it cannot reach through Tor, such as an address of this machine or its network given with `beside`.                                                                                                                                                                                   |
 | `ERR_UNDERNEATH_INVALID_CONFIG`   | The session's options cannot be used, such as a name that is not a plain file name, or a table of the session is full: 64 addresses a name, 4096 names, 1024 client keys, 1024 onion addresses. The message says what is wrong.                                                                                                     |
 | `ERR_UNDERNEATH_WORKING_DIR`      | The session's working folder could not be made.                                                                                                                                                                                                                                                                                     |
 | `ERR_UNDERNEATH_INVALID_ONION`    | The name ends in `.onion` but is not a valid onion address.                                                                                                                                                                                                                                                                         |

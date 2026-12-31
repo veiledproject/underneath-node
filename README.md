@@ -138,11 +138,12 @@ in the repository at its tag.
 
 Where a connection goes:
 
-| Destination                                                                                  | Goes                              |
-| -------------------------------------------------------------------------------------------- | --------------------------------- |
-| A name or a public address                                                                   | through Tor                       |
-| An onion address                                                                             | through Tor, to the onion service |
-| `localhost`, a private address, a name the hosts file gives one, a Unix socket, a named pipe | directly, if the gate allows it   |
+| Destination                                                                                  | Goes                                    |
+| -------------------------------------------------------------------------------------------- | --------------------------------------- |
+| A name or a public address                                                                   | through Tor                             |
+| Another local name, such as `printer` or `nas.local`                                         | nowhere: it fails, and no relay sees it |
+| An onion address                                                                             | through Tor, to the onion service       |
+| `localhost`, a private address, a name the hosts file gives one, a Unix socket, a named pipe | directly, if the gate allows it         |
 
 How a session reaches Tor, set with its option `reach`:
 
@@ -171,11 +172,11 @@ has the options, events and limits, and what each way shows to the network.
 
 None is forced, and nothing changes in Node.js until the application asks:
 
-| Level                       | How                                                                                            | What goes through Tor                                                                | What still goes directly                                                                                    |
-| --------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| **The library**, by default | import the package's modules                                                                   | what uses them                                                                       | Node's own modules, and what uses them                                                                      |
-| **The defaults**            | call `useForDefaults()`                                                                        | also the global `fetch()` and `WebSocket`, and `http.get` and the like with no agent | `net`, `tls`, `http2`, `dns`, code with an agent of its own, and worker threads that have not called it     |
-| **The lock**                | start with `node --permission --allow-addons --allow-fs-read=. app.js`, on Node.js 25 or later | the package's connections                                                            | other native addons, child processes, and workers given flags of their own; Node.js refuses the rest itself |
+| Level                       | How                                                                                            | What goes through Tor                                                                | What still goes directly                                                                                                                              |
+| --------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The library**, by default | import the package's modules                                                                   | what uses them                                                                       | Node's own modules, and what uses them                                                                                                                |
+| **The defaults**            | call `useForDefaults()`                                                                        | also the global `fetch()` and `WebSocket`, and `http.get` and the like with no agent | `net`, `tls`, `http2`, `dns`, `dgram`, code with an agent of its own, worker threads that have not called it, other native addons and child processes |
+| **The lock**                | start with `node --permission --allow-addons --allow-fs-read=. app.js`, on Node.js 25 or later | the package's connections                                                            | other native addons, child processes, and workers given flags of their own; Node.js refuses the rest itself                                           |
 
 A session also reports every step of the application's outside Tor with its
 `'exposure'` event, or refuses them all with `strict: true`.
@@ -233,7 +234,7 @@ await session.close();
 
 <a id="nodejs-versions"></a>
 
-The package is tested on Node.js 22, 24 and 26. The lock needs Node.js 25 or
+The package supports Node.js 22.19 and later, and its tests run on 22, 24 and 26. The lock needs Node.js 25 or
 later, where Node's permission model covers the network.
 
 ## Limits

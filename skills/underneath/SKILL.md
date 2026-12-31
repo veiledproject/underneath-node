@@ -272,7 +272,7 @@ that matches its version:
 - `node_modules/underneath/docs/` is the guide, and
   `node_modules/underneath/examples/` holds complete programs.
 
-The same documents online describe the latest development version:
+The same documents online, for this version:
 
 | Question                                            | Read                                                                                                      |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |

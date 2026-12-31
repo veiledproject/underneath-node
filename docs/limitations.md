@@ -27,39 +27,49 @@ networking.
 
 ## What each observer sees
 
-| Who                                                         | Sees                                                                                                                           | Does not see                                |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
-| Whoever watches the machine's network, such as its provider | that the machine uses Tor, or what [a bridge shows in its place](reaching-tor.md#what-the-network-can-see); when, and how much | which servers are reached, and what is sent |
-| The first relay, or the bridge                              | the machine's address                                                                                                          | the server, and what is sent                |
-| The exit relay                                              | the server's name or address and port, and all that is sent without TLS                                                        | the machine's address                       |
-| The server                                                  | the exit relay's address, and all that the program sends                                                                       | the machine's address                       |
-| An onion service, or a client of one                        | what the other sends                                                                                                           | where the other runs                        |
-| The local network, for a connection that passes the gate    | that connection, as any other on it                                                                                            |                                             |
-| Someone who reads the machine's disk                        | that the application kept [state](sessions.md#state-between-runs), sealed, and when it was written                             | what the application connected to           |
+| Who                                                         | Sees                                                                                                                                                                                                                              | Does not see                                |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Whoever watches the machine's network, such as its provider | that the machine uses Tor, or what [a bridge shows in its place](reaching-tor.md#what-the-network-can-see); when, and how much                                                                                                    | which servers are reached, and what is sent |
+| The first relay, or the bridge                              | the machine's address                                                                                                                                                                                                             | the server, and what is sent                |
+| The exit relay                                              | the server's name or address and port, and all that is sent without TLS                                                                                                                                                           | the machine's address                       |
+| The server                                                  | the exit relay's address, and all that the program sends                                                                                                                                                                          | the machine's address                       |
+| An onion service, or a client of one                        | what the other sends                                                                                                                                                                                                              | where the other runs                        |
+| The local network, for a connection that passes the gate    | that connection, as any other on it                                                                                                                                                                                               |                                             |
+| Someone who reads the machine's disk                        | that the application kept [state](sessions.md#state-between-runs), and when. Without a secret `identity`, also what is in it: the relays it entered by, bridges the Tor Project gave, and the secret keys of kept onion addresses | what the application connected to           |
 
 Whoever watches both the machine and the server can compare times and
 amounts, and so link the two. Tor does not prevent this.
 
+**A connection through Tor can end early without an error.** An exit relay
+closes it in the same way whether the server had sent everything or had given
+up partway. A protocol that has to know it received everything states the
+length or marks the end, as HTTP and TLS do.
+
 ## What the package connects to by itself
 
-Installing, importing and creating a session connect to nothing. Once a
-session is first used, its Tor client connects to the Tor network and stays
-connected until the session closes. There is no telemetry and no check for
+Installing, importing and creating a session connect to nothing. Once a call first needs Tor, the session's Tor client connects to the Tor
+network and stays connected until the session is suspended or closed. With a
+bridge it may also ask a resolver, a website or other servers, as
+[What the network can see](reaching-tor.md#what-the-network-can-see) lists.
+`checkBridge()` and `fetchBridges()` connect when you call them. There is no telemetry and no check for
 updates: `'outdated'` comes from what the Tor network itself publishes. An
 automatic session may also ask the Tor Project for bridges, unless
 `fetchBridges` is `false`.
 
 ## What each setting gives up
 
-| Setting                                | What it gives up                                                                                                                  |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `persist: false`                       | Each start takes longer, and enters the Tor network by new relays. Over many starts, more relays get to see the machine's address |
-| `persist: 'freshGuards'`               | The same, but for the longer start                                                                                                |
-| `reach: 'automatic'`                   | It tries the public relays first and may ask openly for bridges, which the network can see                                        |
-| `transports`                           | It runs a program outside the gate, which the application has to trust                                                            |
-| `exit: { keep: true }` of a scope      | A site sees one address for longer, and can link the visits made from it                                                          |
-| `clientPadding: 0` of an onion address | Whoever knows the address can count [the clients it admits](onion-services.md#how-many-clients-an-address-shows)                  |
-| `identity`                             | Whoever has it and the file can open the kept state on another machine                                                            |
+| Setting                                          | What it gives up                                                                                                                                                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `persist: false`                                 | Each start takes longer, and enters the Tor network by new relays. Over many starts, more relays get to see the machine's address                                                           |
+| `persist: 'freshGuards'`                         | The same, but for the longer start                                                                                                                                                          |
+| `reach: 'automatic'`                             | It tries the public relays first and may ask openly for bridges, which the network can see                                                                                                  |
+| `transports`                                     | It runs a program outside the gate, which the application has to trust                                                                                                                      |
+| `exit: { keep: true }` of a scope                | A site sees one address for longer, and can link the visits made from it                                                                                                                    |
+| `clientPadding: 0` of an onion address           | Whoever knows the address can count [the clients it admits](onion-services.md#how-many-clients-an-address-shows)                                                                            |
+| `clientAddresses: 'circuit'` of an onion address | Logs can link the requests of [one visitor](onion-services.md#clients-addresses)                                                                                                            |
+| `bridgeLookup: true`, the default                | The resolver sees the name of the bridge's server                                                                                                                                           |
+| A bridge line without a transport                | The network can recognize Tor                                                                                                                                                               |
+| `identity`                                       | Nothing, if it is secret: it then protects the state better than the detected one. Whoever knows it can open the state on any machine, and without it the state and its onion keys are lost |
 
 ## What is left out
 
@@ -102,6 +112,10 @@ servers and clients produce them unchanged.
   a server of the network, such as LDAP or NIS, that lookup reaches the
   server outside Tor, and tells it that the user started a program
   that uses Tor.
+- **The seal of the kept state is no secret.** By default its key comes from
+  the user and the machine, so whoever can read the user's files can open the
+  state and the onion keys in it. Encrypt the disk, give a secret `identity`,
+  or keep nothing with `persist: false`.
 - **A killed process leaves files behind.** A process ended by
   `SIGKILL`, or a crash in native code, runs no cleanup. Where the
   system offers no folder in memory, as on macOS and Windows, the Tor
@@ -122,8 +136,8 @@ servers and clients produce them unchanged.
   also make instances of the pipe, so admit only accounts trusted as the
   server is. A key file or
   service folder written there takes the permissions of the folder it is
-  written in, and key files are not checked for being private when
-  read.
+  written in, and key files, the folder given as `stateDir` and the program of a transport are
+  not checked for being private.
 - **A transport given in `transports` is a program the application trusts.**
   It makes its own connections, outside the gate, and runs as the user with
   the process's environment. It is not stopped when the session closes,

@@ -21,11 +21,11 @@ read-only, and each script works on a copy.
       docker run --rm -v "$PWD:/src:ro" underneath-node-emulated /src/ci/emulated/run.sh s390x-unknown-linux-gnu
 
 - `glibc/`: the oldest Linux with glibc that `pipeline.yml` loads the packed
-  x64 addon on before a release, Debian 11 with the oldest Node.js the
+  x64 addon on in every run, Debian 11 with the oldest Node.js the
   package supports. It holds Node.js alone; the build mounts the packs.
 
 `platforms.json` lists the platforms the pipeline builds, each with its
 runner and how it is built and tested; `change` marks those a pull request
 runs on.
 
-`build.sh` builds the musl addons in the `musl` image for the release.
+`build.sh` builds the musl addons in the `musl` image, for CI and the release.

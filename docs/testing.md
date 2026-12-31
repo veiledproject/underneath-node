@@ -59,14 +59,17 @@ test('reads the latest version', async () => {
 
 `routes` maps where a connection goes to what handles it:
 
-| Key                                                                      | Takes                                                                                                            |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `'api.example.com:80'`                                                   | a host at a port                                                                                                 |
-| `'[::1]:80'`                                                             | an IPv6 address at a port                                                                                        |
-| `'….onion:80'`                                                           | a valid onion address at a port, and its subdomains                                                              |
-| `'/run/app.sock'`, `'./app.sock'`, `'../app.sock'`, `'\\\\.\\pipe\\app'` | a Unix socket or named pipe, matched as the file it names; on Windows, a local pipe alone                        |
-| `'*:443'`                                                                | every host at port 443 that has no route of its own                                                              |
-| `'*'`                                                                    | every host at any port that has no route of its own, an address that a server of the session listens on included |
+| Key                                                                      | Takes                                                                                     |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `'api.example.com:80'`                                                   | a host at a port                                                                          |
+| `'[::1]:80'`                                                             | an IPv6 address at a port                                                                 |
+| `'….onion:80'`                                                           | a valid onion address at a port, and its subdomains                                       |
+| `'/run/app.sock'`, `'./app.sock'`, `'../app.sock'`, `'\\\\.\\pipe\\app'` | a Unix socket or named pipe, matched as the file it names; on Windows, a local pipe alone |
+| `'*:443'`                                                                | every host at port 443 that has no route of its own                                       |
+| `'*'`                                                                    | every host at any port that has no route of its own                                       |
+
+A route with `*` also takes an address that a server of the session listens
+on.
 
 A handler is either:
 
@@ -212,11 +215,11 @@ await session.close();
 
 `bootstrap` sets how joining the Tor network goes:
 
-| `bootstrap`                              | What happens                                                                          |
-| ---------------------------------------- | ------------------------------------------------------------------------------------- |
-| `{ delay: 500 }`                         | each way the session tries takes 500 milliseconds                                     |
-| `{ fails: true }`                        | `ready()` and every connection through Tor fail with `ERR_UNDERNEATH_TOR_UNREACHABLE` |
-| `{ notReached: { relays: 'filtered' } }` | the ways named do not work, each for its reason, and the session tries the next       |
+| `bootstrap`                              | What happens                                                                                                                                                     |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ delay: 500 }`                         | each way the session tries takes 500 milliseconds                                                                                                                |
+| `{ fails: true }`                        | `ready()` and every connection through Tor fail with `ERR_UNDERNEATH_TOR_UNREACHABLE`                                                                            |
+| `{ notReached: { relays: 'filtered' } }` | the ways named do not work, each for its reason, and the session tries the next; `noNetwork` ends the start at once, and `clockSkewed` skips the fetched bridges |
 
 A test session takes `reach`, `setReach()` and `bridges` as a real one does,
 and goes through its ways in the same order. It connects to no bridge and
@@ -396,6 +399,10 @@ test('the global fetch', async () => {
   fails with `EADDRNOTAVAIL`, so a test can stand up a machine of the
   local network. A direct connection to a private address where nothing
   listens fails with `ECONNREFUSED`, whatever the network would answer.
+- **The other options of a session.** `TestSession` takes the options that
+  this page and its declarations name. In JavaScript, any other option of a
+  real session, such as `requireLock`, is ignored without an error, so a test
+  cannot show what it does.
 - **Named pipes.** `admit` is taken on Windows and admits every client,
   and `socket.clientAccount` is `undefined`.
 
