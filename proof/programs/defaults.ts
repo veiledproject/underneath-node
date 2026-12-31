@@ -7,13 +7,13 @@ import nodeHttps from 'node:https';
 
 import { restoreDefaults, Session, useForDefaults } from 'underneath';
 
-import { ONCE, passed, retried, taken } from './support.ts';
+import { ONCE, PAGE, passed, retried, taken } from './support.ts';
 
 const session = new Session({ name: 'proof', persist: false });
 useForDefaults({ session });
 
 const fetched = await retried(session, 'fetch', async () => {
-  const response = await globalThis.fetch('https://example.com/', { headers: ONCE });
+  const response = await globalThis.fetch(PAGE, { headers: ONCE });
   await response.arrayBuffer();
   return taken(response.status);
 });
@@ -25,9 +25,7 @@ const status = async (get: typeof nodeHttp.get, url: string): Promise<number | u
   return taken(response.statusCode);
 };
 const plain = await retried(session, 'http.get', () => status(nodeHttp.get, 'http://example.com/'));
-const secure = await retried(session, 'https.get', () =>
-  status(nodeHttps.get, 'https://example.com/'),
-);
+const secure = await retried(session, 'https.get', () => status(nodeHttps.get, PAGE));
 if (fetched !== 200 || plain !== 200 || secure !== 200) {
   throw new Error(`answered ${String(fetched)}, ${String(plain)} and ${String(secure)}`);
 }

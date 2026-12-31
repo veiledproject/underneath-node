@@ -46,6 +46,12 @@ export async function retried<T>(
 }
 
 /**
+ * The page the programs fetch over https: a short answer from a server of
+ * the Tor Project's, which serves every exit relay. Others may refuse them.
+ */
+export const PAGE = 'https://check.torproject.org/api/ip';
+
+/**
  * The headers of a request whose connection is not kept for the next one,
  * which would otherwise reuse it, and the exit relay it goes by.
  */

@@ -2,10 +2,10 @@
 
 import { defaultSession, fetch } from 'underneath';
 
-import { ONCE, passed, retried, taken } from './support.ts';
+import { ONCE, PAGE, passed, retried, taken } from './support.ts';
 
 const status = await retried(defaultSession, 'fetch', async () => {
-  const response = await fetch('https://example.com/', { headers: ONCE });
+  const response = await fetch(PAGE, { headers: ONCE });
   await response.arrayBuffer();
   return taken(response.status);
 });
