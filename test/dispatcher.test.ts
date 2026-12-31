@@ -28,6 +28,7 @@ import {
 import { createServer as createNetServer } from '../src/net.ts';
 import { selfSigned } from './certificate.ts';
 import { testSession, until } from './support.ts';
+import { data, FrameReader, headers, reset, settings, TYPE } from './support/frames.ts';
 
 type Request = IncomingMessage | Http2ServerRequest;
 type Response = ServerResponse | Http2ServerResponse;
@@ -363,57 +364,33 @@ describe('Dispatcher', () => {
       'tells a whole response over HTTP/2 from one cut off in the same packet',
       { timeout: 20_000 },
       async () => {
-        const [DATA, HEADERS, RESET, SETTINGS] = [0, 1, 3, 4];
-        const [END_STREAM, END_HEADERS] = [1, 4];
-        const frame = (type: number, flags: number, stream: number, payload: Buffer): Buffer => {
-          const head = Buffer.alloc(9);
-          head.writeUIntBE(payload.length, 0, 3);
-          head.writeUInt8(type, 3);
-          head.writeUInt8(flags, 4);
-          head.writeUInt32BE(stream, 5);
-          return Buffer.concat([head, payload]);
-        };
-        // The one byte is `:status: 200` in the compression of headers.
-        const ok = (id: number): Buffer => frame(HEADERS, END_HEADERS, id, Buffer.from([0x88]));
-        const data = (id: number, flags: number): Buffer =>
-          frame(DATA, flags, id, Buffer.from('some'));
-        const reset = (id: number, code: number): Buffer =>
-          frame(RESET, 0, id, Buffer.from([0, 0, 0, code]));
+        const ok = (id: number): Buffer => headers(id, [[':status', '200']]);
+        const some = (id: number, end = false): Buffer => data(id, 'some', end);
         const { NGHTTP2_NO_ERROR, NGHTTP2_CANCEL } = http2.constants;
         let answers: (id: number) => Buffer[] = () => [];
         const server = createNetServer({ session }, (socket) => {
           socket.on('error', () => undefined);
-          socket.write(frame(SETTINGS, 0, 0, Buffer.alloc(0)));
-          const preface = 24;
-          let held = Buffer.alloc(0);
-          let at = preface;
-          socket.on('data', (chunk) => {
-            held = Buffer.concat([held, chunk]);
-            while (held.length >= at + 9) {
-              const type = held.readUInt8(at + 3);
-              const id = held.readUInt32BE(at + 5);
-              at += 9 + held.readUIntBE(at, 3);
-              if (type === HEADERS) {
-                socket.write(Buffer.concat(answers(id)));
+          socket.write(settings());
+          const reader = new FrameReader({ preface: true });
+          socket.on('data', (chunk: Buffer) => {
+            for (const { type, stream } of reader.read(chunk)) {
+              if (type === TYPE.HEADERS) {
+                socket.write(Buffer.concat(answers(stream)));
               }
             }
           });
         });
         const origin = `http://127.0.0.1:${String(await listening(server))}`;
         const cases: [string, (id: number) => Buffer[], boolean][] = [
-          [
-            'whole, then reset',
-            (id) => [ok(id), data(id, END_STREAM), reset(id, NGHTTP2_CANCEL)],
-            true,
-          ],
-          ['cut off', (id) => [ok(id), data(id, 0), reset(id, NGHTTP2_CANCEL)], false],
-          ['cut off, no error', (id) => [ok(id), data(id, 0), reset(id, NGHTTP2_NO_ERROR)], false],
+          ['whole, then reset', (id) => [ok(id), some(id, true), reset(id, NGHTTP2_CANCEL)], true],
+          ['cut off', (id) => [ok(id), some(id), reset(id, NGHTTP2_CANCEL)], false],
+          ['cut off, no error', (id) => [ok(id), some(id), reset(id, NGHTTP2_NO_ERROR)], false],
           ['no response', (id) => [reset(id, NGHTTP2_NO_ERROR)], false],
         ];
         try {
           // A handler that pauses and resumes within a callback hears of the
           // next chunk only once that callback has returned.
-          answers = (id) => [ok(id), data(id, 0), data(id, 0), data(id, END_STREAM)];
+          answers = (id) => [ok(id), some(id), some(id), some(id, true)];
           const paced = make({ h2Options: { useH2c: true } });
           const heard: string[] = [];
           const callback = (name: string, controller: DispatchController): void => {

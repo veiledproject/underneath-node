@@ -18,6 +18,7 @@ import { connect as connectSocket, createServer as createNetServer, Socket } fro
 import { TestSession } from '../src/testing.ts';
 import { selfSigned } from './certificate.ts';
 import { resetsAllowed, testSession, until } from './support.ts';
+import { ping, PREFACE, settings } from './support/frames.ts';
 
 async function body(response: nodeHttp.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -349,11 +350,6 @@ describe('connections to a Unix socket', { skip: process.platform === 'win32' },
   });
 });
 
-// HTTP/2 frames, for peers that send a few and end their side at once.
-const H2_PREFACE = Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n');
-const H2_SETTINGS = Buffer.from([0, 0, 0, 4, 0, 0, 0, 0, 0]);
-const H2_PING = Buffer.from([0, 0, 8, 6, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
-
 describe('underneath/http2', () => {
   const credentials = selfSigned();
   let session: Session;
@@ -474,7 +470,7 @@ describe('underneath/http2', () => {
       const socket = connectSocket({ port, host: '127.0.0.1', session });
       socket.on('error', () => undefined);
       socket.resume();
-      socket.end(Buffer.concat([H2_PREFACE, H2_SETTINGS, H2_PING]));
+      socket.end(Buffer.concat([PREFACE, settings(), ping()]));
       await once(socket, 'close');
     }
     // Each session closes with its connection.
@@ -487,7 +483,7 @@ describe('underneath/http2', () => {
     const server = createNetServer({ session }, (socket) => {
       socket.on('error', () => undefined);
       socket.resume();
-      socket.end(Buffer.concat([H2_SETTINGS, H2_PING]));
+      socket.end(Buffer.concat([settings(), ping()]));
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
