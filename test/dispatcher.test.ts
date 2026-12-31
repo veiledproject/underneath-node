@@ -19,6 +19,7 @@ import {
   BodyReadable,
   Dispatcher,
   type DispatcherOptions,
+  type DispatchController,
   type DispatchHandler,
   type LegacyDispatchHandler,
   fetch,
@@ -410,6 +411,40 @@ describe('Dispatcher', () => {
           ['no response', (id) => [reset(id, NGHTTP2_NO_ERROR)], false],
         ];
         try {
+          // A handler that pauses and resumes within a callback hears of the
+          // next chunk only once that callback has returned.
+          answers = (id) => [ok(id), data(id, 0), data(id, 0), data(id, END_STREAM)];
+          const paced = make({ h2Options: { useH2c: true } });
+          const heard: string[] = [];
+          const callback = (name: string, controller: DispatchController): void => {
+            heard.push(`${name} {`);
+            controller.pause();
+            controller.resume();
+            heard.push('}');
+          };
+          await new Promise<void>((resolve, reject) => {
+            paced.dispatch(
+              { origin, path: '/', method: 'GET' },
+              {
+                onRequestStart: () => undefined,
+                onResponseStart: (controller) => {
+                  callback('start', controller);
+                },
+                onResponseData: (controller) => {
+                  callback('data', controller);
+                },
+                onResponseEnd: () => {
+                  resolve();
+                },
+                onResponseError: (_controller, error) => {
+                  reject(error);
+                },
+              },
+            );
+          });
+          const each = ['data {', '}'];
+          assert.deepEqual(heard, ['start {', '}', ...each, ...each, ...each]);
+          await paced.destroy();
           for (const [name, frames, whole] of cases) {
             answers = frames;
             for (const how of ['fetch', 'request', 'request with an open body']) {

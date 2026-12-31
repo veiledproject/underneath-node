@@ -1102,6 +1102,8 @@ export class Engine implements Watcher {
     let failed = false;
     /** Whether the handler has heard of the response in this turn. */
     let fresh = false;
+    /** Whether a callback of the handler that `flush` must not run within is running. */
+    let calling = false;
     /** Data that came before the handler could take it. */
     const early: Buffer[] = [];
     const fail = (error: Error): void => {
@@ -1140,6 +1142,12 @@ export class Engine implements Watcher {
     };
     /** Hands on what came early, and the end once nothing is left before it. */
     const flush = (): void => {
+      if (calling) {
+        // The handler resumed from within a callback: the next one waits
+        // until that has returned.
+        return;
+      }
+      calling = true;
       while (responded && !failed && !controller.paused) {
         const chunk = early.shift();
         if (chunk === undefined) {
@@ -1147,6 +1155,7 @@ export class Engine implements Watcher {
         }
         give(chunk);
       }
+      calling = false;
       if (ended && !failed && !sink.done && early.length === 0) {
         limits.clear();
         release();
@@ -1192,7 +1201,9 @@ export class Engine implements Watcher {
         setImmediate(() => {
           fresh = false;
         });
+        calling = true;
         sink.response(Number(response[':status']), list, '');
+        calling = false;
         flush();
         if (controller.paused) {
           stream.pause();
