@@ -37,7 +37,11 @@ Built on Underneath 0.2.10.
 
 - An HTTPS request whose connection is not kept no longer fails now and then with
   `ECONNRESET` after its whole response. The same holds for any TLS connection
-  that the other end has closed, once everything is read and sent.
+  that the other end has closed, once everything is read and sent, except under
+  HTTP/2, whose session reports the reset.
+- `fetch` and `Dispatcher` fail with `UND_ERR_SOCKET` when an HTTP/2 connection
+  or stream closes before the response has ended. They took what had come for the
+  whole response. Over HTTP/1.1 they failed already.
 - `blockList` and `onread` are refused with `ERR_INVALID_ARG_VALUE` in every
   module, and fail a request of `node:http` or `node:https` where the package's
   agent is given them for a new connection. `dgram` refuses `sendBlockList` and `receiveBlockList`.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import * as nodeHttp2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import * as nodeTls from 'node:tls';
@@ -11,6 +12,7 @@ import { after, before, describe, it } from 'node:test';
 
 import type { Session } from '../src/index.ts';
 import { createServer as createHttpServer } from '../src/http.ts';
+import { createSecureServer } from '../src/http2.ts';
 import { createServer as createNetServer } from '../src/net.ts';
 import tls, { connect, createServer } from '../src/tls.ts';
 import { authority, type Credentials, issue, selfSigned } from './certificate.ts';
@@ -133,6 +135,50 @@ describe('underneath/tls', () => {
       // Node's TLS adds an error of its own for the write that was cut off.
       assert.deepEqual(seen.slice(0, 1), unsent ? ['ECONNRESET'] : []);
     }
+    await new Promise<void>((resolve) =>
+      answers.close(() => {
+        resolve();
+      }),
+    );
+  });
+
+  it('passes a reset on to an HTTP/2 session whose requests are open', async () => {
+    const answers = createSecureServer({ ...credentials, session });
+    const opened = once(answers, 'secureConnection') as Promise<[TLSSocket]>;
+    answers.on('sessionError', () => undefined);
+    answers.on('stream', (stream) => {
+      stream.on('error', () => undefined);
+      stream.respond({ ':status': 200 });
+      stream.write('partial');
+    });
+    answers.listen(0, '127.0.0.1');
+    await once(answers, 'listening');
+    const origin = `https://localhost:${String((answers.address() as AddressInfo).port)}`;
+    const socket = connect({
+      host: 'localhost',
+      port: (answers.address() as AddressInfo).port,
+      session,
+      ca: credentials.cert,
+      ALPNProtocols: ['h2'],
+    });
+    const raw = (socket as unknown as { _handle: { _parentWrap: { stream: Duplex } } })._handle
+      ._parentWrap.stream;
+    await once(socket, 'secureConnect');
+    const client = nodeHttp2.connect(origin, { createConnection: () => socket });
+    const seen: string[] = [];
+    client.on('error', (error: NodeJS.ErrnoException) => seen.push(error.code ?? ''));
+    const request = client.request({ ':path': '/' });
+    request.on('error', () => undefined);
+    await once(request, 'data');
+    // Nothing written from here on is ever done, so the reset comes first.
+    raw._write = () => undefined;
+    const [server] = await opened;
+    server.end();
+    await until(() => socket.readableEnded && socket.writableEnded);
+    assert.equal(socket.writableLength, 0);
+    raw.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+    await until(() => client.destroyed);
+    assert.deepEqual(seen.slice(0, 1), ['ECONNRESET']);
     await new Promise<void>((resolve) =>
       answers.close(() => {
         resolve();

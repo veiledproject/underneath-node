@@ -142,11 +142,16 @@ export function bridge(tls: nodeTls.TLSSocket, raw: Socket): void {
 
 /**
  * Whether nothing but TLS's closing message is left of `tls`: the other end
- * has closed TLS, the application has read everything up to there, and all
- * that it wrote has been sent.
+ * has ended, the application has read everything up to there, and all that
+ * it wrote has been handed to the connection.
+ *
+ * Never so under HTTP/2, which reads and writes through the handle of `tls`:
+ * the state of `tls` then says nothing of the requests that are still open.
  */
 function onlyClosing(tls: nodeTls.TLSSocket): boolean {
-  return tls.readableEnded && tls.writableEnded && tls.writableLength === 0;
+  return (
+    tls.alpnProtocol !== 'h2' && tls.readableEnded && tls.writableEnded && tls.writableLength === 0
+  );
 }
 
 /**
