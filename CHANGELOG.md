@@ -7,15 +7,7 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
-## [Unreleased]
-
-### Fixed
-
-- An HTTPS request whose connection is not kept no longer fails now and then with
-  `ECONNRESET` after its whole response. The same holds for any TLS connection
-  that the other end has closed, once everything is read and sent.
-
-## [0.2.10] - 2026-12-30
+## [0.2.10] - 2026-12-31
 
 Built on Underneath 0.2.10.
 
@@ -43,6 +35,9 @@ Built on Underneath 0.2.10.
 
 ### Fixed
 
+- An HTTPS request whose connection is not kept no longer fails now and then with
+  `ECONNRESET` after its whole response. The same holds for any TLS connection
+  that the other end has closed, once everything is read and sent.
 - `blockList` and `onread` are refused with `ERR_INVALID_ARG_VALUE` in every
   module, and fail a request of `node:http` or `node:https` where the package's
   agent is given them for a new connection. `dgram` refuses `sendBlockList` and `receiveBlockList`.
