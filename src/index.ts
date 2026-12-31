@@ -3,7 +3,7 @@
  * by default.
  *
  * **Using a coding agent?** Point it to the
- * [Underneath skill](https://github.com/veiledproject/underneath-node/blob/main/skills/underneath/SKILL.md),
+ * [Underneath skill](https://github.com/veiledproject/underneath-node/blob/v0.2.10/skills/underneath/SKILL.md),
  * in this package at `skills/underneath/SKILL.md`: what to know to write
  * correct, leak-free code with this package.
  *

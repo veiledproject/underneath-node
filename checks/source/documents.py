@@ -23,7 +23,7 @@ With --packed, LIST is a file with the path of each file in a package, one on
 a line, or - for the standard input. Then a document in the package links by
 a path only to what is in the package too.
 
-With --release it writes: in the documents under `registry` and `released`, and in the
+With --release it writes: in the documents under `registry`, `released` and `sources`, and in the
 commit that sets the version, a link by the repository's own address and the tag of an
 earlier version gets the tag of this one. In those under `registry` a relative link to
 a file becomes such an address too. CHANGELOG.md is left alone, since each entry links to
@@ -39,6 +39,9 @@ out:
               are held to what `released` asks, and a relative link to a file is
               a problem: crates.io reads it from the default branch. A picture
               has a whole address, which may be that of the main branch
+  sources     patterns of files of code that ship with a release: a link in them by
+              the repository's own address, as in the documentation of an item, is
+              held to its tag and written by --release, and nothing else is read
   version     the version whose tag, v<version>, stands for this checkout, or
               the manifest that has it, such as Cargo.toml or package.json
   except      {pattern of files: why they are not read}
@@ -73,7 +76,7 @@ import sys
 import unicodedata
 import urllib.parse
 
-SETTINGS = {"repository": str, "released": list, "registry": list, "version": str, "except": dict,
+SETTINGS = {"repository": str, "released": list, "registry": list, "sources": list, "version": str, "except": dict,
             "allow": dict, "names": list, "sections": list, "numbered": dict}
 LARGEST = 4 << 20
 # Stands for each character of code in a line.
@@ -401,12 +404,22 @@ class Document:
                 self.problems.append((line, f"the link to {target} has no name"))
 
 
+class Source:
+    """The links by a whole address in a file of code."""
+
+    def __init__(self, text):
+        self.links = [(number, match[0].rstrip(".,;:!?)]}*"))
+                      for number, line in enumerate(text.split("\n"), 1) for match in ADDRESS.finditer(line)]
+        self.problems, self.anchors, self.body = [], set(), text
+
+
 class Check:
     def __init__(self, root, settings, packed=None):
         self.root = root
         self.settings = settings
         self.packed = packed
         self.used = set()
+        self.code = None
         listed = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
              "--exclude-standard"], capture_output=True, check=True)
@@ -432,7 +445,8 @@ class Check:
             data = (self.root / name).read_bytes()
             if len(data) > LARGEST:
                 raise ValueError(f"{name} is larger than {LARGEST} bytes")
-            self.read[name] = Document(data.decode("utf-8"))
+            kind = Source if name in self.sources() else Document
+            self.read[name] = kind(data.decode("utf-8"))
         return self.read[name]
 
     def matches(self, name, setting):
@@ -443,7 +457,14 @@ class Check:
 
     def documents(self):
         names = [n for n in sorted(self.files) if n.lower().endswith((".md", ".markdown"))]
-        return [n for n in names if not self.matches(n, "except")]
+        return [n for n in names if not self.matches(n, "except")] + self.sources()
+
+    def sources(self):
+        """Returns the files under `sources`, and which they are is found once."""
+        if self.code is None:
+            self.code = [n for n in sorted(self.files) if not n.lower().endswith((".md", ".markdown"))
+                         and self.matches(n, "sources")]
+        return self.code
 
     def target(self, name, address, link):
         """Returns what is wrong with a link to `address`, a path with what
@@ -485,7 +506,7 @@ class Check:
 
     def link(self, name, link):
         shown = self.matches(name, "registry")
-        released = self.matches(name, "released") or shown
+        released = self.matches(name, "released") or shown or name in self.sources()
         own = self.own and self.own.match(link)
         if own:
             if shown and own[1] in ("main", "HEAD") and PICTURE.search(own[2]):
@@ -532,7 +553,7 @@ class Check:
         about, count = [], 0
         for name in self.documents():
             shown = self.matches(name, "registry")
-            if not shown and not self.matches(name, "released") or posixpath.basename(name) == "CHANGELOG.md":
+            if not (shown or self.matches(name, "released") or name in self.sources()) or posixpath.basename(name) == "CHANGELOG.md":
                 continue
             about.append(name)
             document = self.document(name)
@@ -648,7 +669,7 @@ class Check:
 
     def unused(self):
         """Yields each setting that fits nothing."""
-        for setting in ("except", "released", "registry", "allow", "sections", "numbered"):
+        for setting in ("except", "released", "registry", "sources", "allow", "sections", "numbered"):
             for entry in self.settings.get(setting, ()):
                 if (setting, entry) not in self.used:
                     yield f"“{entry}” under “{setting}” is not needed any more"

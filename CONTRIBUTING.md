@@ -302,7 +302,7 @@ underneath.core` shows it before installing;
   checks the tag, the versions, the changelog's date and the dependencies;
 - the GitHub release's title names it.
 
-**The links of the documents** in the package, the README's among them, lead
+**The links of the documents** in the package, and of the comments in `src/`, lead
 to the tag of the version, so a reader of a release sees the files of that
 release. The commit that sets the version writes them:
 

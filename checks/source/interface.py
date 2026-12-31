@@ -423,7 +423,10 @@ class Crate:
             return ""
         kind, held = tagged(given)
         if kind == "parenthesized":
-            output = f" -> {self.type(held['output'])}" if held["output"] else ""
+            output = self.type(held["output"]) if held["output"] else ""
+            # Without them, a `+` after it could be a bound of the output or of the function.
+            output = f"({output})" if re.match(r"(&(mut )?|\*(const|mut) )*(impl|dyn) ", output) else output
+            output = f" -> {output}" if output else ""
             return f"({', '.join(map(self.type, held['inputs']))}){output}"
         if kind != "angle_bracketed":
             raise Refused(f"rustdoc has arguments that this check does not know: {kind}")

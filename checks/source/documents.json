@@ -3,6 +3,7 @@
   "version": "package.json",
   "registry": ["README.md", "npm/*"],
   "released": ["docs/*", "examples/*", "skills/*"],
+  "sources": ["src/*"],
   "names": [
     {
       "in": "skills/*",
