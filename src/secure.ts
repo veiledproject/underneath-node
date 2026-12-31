@@ -83,12 +83,16 @@ export function bridge(tls: nodeTls.TLSSocket, raw: Socket): void {
       : { address: raw.remoteAddress, port: raw.remotePort, family: raw.remoteFamily };
   // Node's TLS hears of `raw`'s errors through the wrapper it runs over,
   // and passes them on as its own even once destroyed, where an HTTP client
-  // done with the socket no longer listens for them. Over a socket of its
-  // own, Node's TLS meets neither of two: an error after the TLS socket is
-  // destroyed, since destroying it closes the socket under it, as `raw` is
-  // closed here; and TLS's closing message failing as a write after end,
-  // written in the moment after `raw` ended its own side because the other
-  // end ended. Every other error passes on.
+  // done with the socket no longer listens for them. Three are dropped,
+  // and every other error passes on:
+  // - an error after the TLS socket is destroyed, since destroying it closes
+  //   the socket under it, as `raw` is closed here;
+  // - TLS's closing message failing as a write after end, written in the
+  //   moment after `raw` ended its own side because the other end ended;
+  // - a reset once only TLS's closing message is left, as `onlyClosing`
+  //   says. A server that closes right after its last answer meets that
+  //   message with a reset. Node's own socket is mostly closed before the
+  //   reset arrives; `raw` hears later that its write is done.
   //
   // `raw` allows half-open connections from here on, whatever it was made
   // with. Otherwise it would end its own side as soon as the other end
@@ -102,7 +106,11 @@ export function bridge(tls: nodeTls.TLSSocket, raw: Socket): void {
   const passOn = raw.listeners('error') as ((error: Error) => void)[];
   raw.removeAllListeners('error');
   raw.on('error', (error: Error & { code?: string }) => {
-    if (tls.destroyed || (error.code === 'ERR_STREAM_WRITE_AFTER_END' && raw.writableEnded)) {
+    if (
+      tls.destroyed ||
+      (error.code === 'ERR_STREAM_WRITE_AFTER_END' && raw.writableEnded) ||
+      ((error.code === 'ECONNRESET' || error.code === 'EPIPE') && onlyClosing(tls))
+    ) {
       return;
     }
     for (const listener of passOn) {
@@ -130,6 +138,15 @@ export function bridge(tls: nodeTls.TLSSocket, raw: Socket): void {
       },
     },
   });
+}
+
+/**
+ * Whether nothing but TLS's closing message is left of `tls`: the other end
+ * has closed TLS, the application has read everything up to there, and all
+ * that it wrote has been sent.
+ */
+function onlyClosing(tls: nodeTls.TLSSocket): boolean {
+  return tls.readableEnded && tls.writableEnded && tls.writableLength === 0;
 }
 
 /**

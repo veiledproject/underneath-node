@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 import * as nodeTls from 'node:tls';
 import type { TLSSocket } from 'node:tls';
 import { tmpdir } from 'node:os';
@@ -95,6 +96,48 @@ describe('underneath/tls', () => {
     raw.emit('error', Object.assign(new Error('reset'), { code: 'ECONNRESET' }));
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(seen, []);
+  });
+
+  it('closes without an error on a reset once only its closing message is left, and fails before', async () => {
+    const answers = createServer({ ...credentials, session }, (socket) => {
+      resetsAllowed(socket);
+      socket.end('answer');
+    });
+    answers.listen(0, '127.0.0.1');
+    await once(answers, 'listening');
+    for (const unsent of [false, true]) {
+      const socket = connect({
+        host: 'localhost',
+        port: (answers.address() as AddressInfo).port,
+        session,
+        ca: credentials.cert,
+      });
+      await once(socket, 'secureConnect');
+      const raw = (socket as unknown as { _handle: { _parentWrap: { stream: Duplex } } })._handle
+        ._parentWrap.stream;
+      // Nothing written from here on is ever done, so the reset comes first.
+      raw._write = () => undefined;
+      const seen: string[] = [];
+      socket.on('error', (error: NodeJS.ErrnoException) => seen.push(error.code ?? ''));
+      const closed = new Promise((resolve) => socket.once('close', resolve));
+      if (unsent) {
+        socket.write('unsent');
+      }
+      // Not `readAll`, which destroys the socket once it has read everything.
+      socket.resume();
+      await once(socket, 'end');
+      await until(() => socket.writableEnded);
+      assert.equal(socket.destroyed, false);
+      raw.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+      assert.equal(await closed, unsent);
+      // Node's TLS adds an error of its own for the write that was cut off.
+      assert.deepEqual(seen.slice(0, 1), unsent ? ['ECONNRESET'] : []);
+    }
+    await new Promise<void>((resolve) =>
+      answers.close(() => {
+        resolve();
+      }),
+    );
   });
 
   it('runs Node’s TLS over a connection of the session, both ends', async () => {

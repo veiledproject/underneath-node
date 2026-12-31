@@ -121,7 +121,7 @@
       "why": "reads process.permission, to tell whether the network is locked"
     },
     "src/secure.ts: tls.TLSSocket": {
-      "times": 5,
+      "times": 6,
       "why": "a type in a signature"
     },
     "src/secure.ts: tls.connect": {
