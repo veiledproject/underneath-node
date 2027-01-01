@@ -74,7 +74,8 @@ goes on from here, and shows how to check that a connection went through Tor.
 
 `npm install underneath`, `pnpm add underneath` and `yarn add underneath`
 work the same way, and Yarn's Plug'n'Play needs no extra setting. The
-package needs Node.js 22.19 or later on the 22 line, or 24 or later. It is
+latest LTS release of Node.js is recommended, and
+[older ones are supported](#nodejs-versions) back to 22.19. The package is
 ES modules with TypeScript declarations, and CommonJS loads it with
 `require()`.
 
@@ -234,8 +235,11 @@ await session.close();
 
 <a id="nodejs-versions"></a>
 
-The package supports Node.js 22.19 and later, and its tests run on 22, 24 and 26. The lock needs Node.js 25 or
-later, where Node's permission model covers the network.
+The package is developed on the latest LTS release of Node.js, which is the
+one to choose. Newer releases are supported too, and older ones back to 22.19,
+except the 23 line. The tests run on 22, 24 and 26. On armv7, use Node.js 22,
+the last line published for it. The lock needs Node.js 25 or later, where
+Node's permission model covers the network.
 
 ## Limits
 

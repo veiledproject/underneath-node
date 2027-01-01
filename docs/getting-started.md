@@ -1,8 +1,9 @@
 # Getting started
 
-You need Node.js 22.19 or later on the 22 line, or 24 or later, on one of the
+You need Node.js, best in its latest LTS release, on one of the
 [platforms supported](limitations.md#platforms), and a project with a
-`package.json`. At the end, a program of yours has fetched a page through Tor.
+`package.json`. Older releases of Node.js are supported back to 22.19, except
+the 23 line. At the end, a program of yours has fetched a page through Tor.
 
 **If the use of Tor may put your users at risk,** read
 [Choose how to connect](reaching-tor.md#choose-how-to-connect) first. By

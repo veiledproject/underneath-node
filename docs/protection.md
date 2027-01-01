@@ -6,11 +6,11 @@ application chooses how far that reaches, at three levels. Each says
 exactly what it covers. [Hardening an application](hardening.md) takes
 them step by step, with the session's gate, in one entry point.
 
-| Level                                       | How                                         | Node.js        |
-| ------------------------------------------- | ------------------------------------------- | -------------- |
-| [The library](#the-library-by-default)      | imports of the package's modules            | 22.19 or later |
-| [The defaults](#the-defaults-with-one-call) | one call, `useForDefaults()`                | 22.19 or later |
-| [The lock](#the-lock-chosen-at-launch)      | launch flags, `--permission --allow-addons` | 25 or later    |
+| Level                                       | How                                         | Node.js       |
+| ------------------------------------------- | ------------------------------------------- | ------------- |
+| [The library](#the-library-by-default)      | imports of the package's modules            | any supported |
+| [The defaults](#the-defaults-with-one-call) | one call, `useForDefaults()`                | any supported |
+| [The lock](#the-lock-chosen-at-launch)      | launch flags, `--permission --allow-addons` | 25 or later   |
 
 What becomes of a connection at each level:
 
