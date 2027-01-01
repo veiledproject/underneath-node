@@ -328,6 +328,29 @@ def taken(line, name):
         yield line, None, table
 
 
+# The oldest version in words: "supported back to 1.92", "versions back to 1.92 work too",
+# "1.92 is the oldest supported", "the oldest version is 1.92".
+NUMBER = r"[*_`]*v?(\d+(?:\.\d+)*)[*_`]*"
+OLDEST = re.compile(rf"\b(?:supported|versions?|releases?)\s+(?:\w+\s+){{0,3}}?back\s+to\s+(?:[A-Z][\w.]*\s+)?{NUMBER}"
+                    rf"|(?<![\w.]){NUMBER}\s+is\s+the\s+oldest\b"
+                    rf"|\boldest\b(?:\s+[*_`]*[\w.]+[*_`]*){{0,4}}?\s+is\s+{NUMBER}", re.I)
+LANGUAGES = {"Rust": r"\bRust\b", "Node.js": r"\bNode(?:\.js)?\b", "Python": r"\bPython\b"}
+
+
+def oldest_said(text):
+    """Yields each oldest version that a document gives in words, with its language and
+    where it stands. The language is the last one named before it in its paragraph,
+    or else the first one after it there."""
+    for paragraph in re.finditer(r"(?:[^\n]*\S[^\n]*(?:\n|$))+", text):
+        named = sorted((one.start(), name) for name, word in LANGUAGES.items() for one in re.finditer(word, paragraph[0]))
+        for one in OLDEST.finditer(paragraph[0]):
+            group = one.lastindex
+            before = [name for start, name in named if start < one.start(group)]
+            after = [name for start, name in named if start > one.start(group)]
+            if before or after:
+                yield before[-1] if before else after[0], one[group], paragraph.start() + one.start(group)
+
+
 def documents(root, files, known, least, version):
     """Yields what the documents say that is not so. `known` has the name of
     everything that is installed, with its features, or None for those that have
@@ -362,6 +385,13 @@ def documents(root, files, known, least, version):
                 for feature in re.split(r"[\s,\"]+", ",".join(chosen)) if features is not None else []:
                     if feature and feature not in features:
                         yield f"{where} names the feature {feature}, which {name} has not"
+        for name, oldest, start in oldest_said(text):
+            # Rust's has two parts at least, and one of a single number is of something else.
+            if name in least and (name != "Rust" or "." in oldest):
+                said[name].add(oldest)
+                if name == "Rust" and short(oldest) not in map(short, least[name]):
+                    line = text.count("\n", 0, start) + 1
+                    yield f"{file}:{line} says that {oldest} is the oldest Rust, not {' or '.join(sorted(least[name]))}"
         for name in least:
             word = {"Node.js": r"Node(?:\.js)?"}.get(name, name)
             for one in re.finditer(rf"\b{word}\s+v?(\d+(?:\.\d+)*)(\s+(?:or|and)\s+(?:later|newer|up)|\+)?", text):
