@@ -22,6 +22,9 @@ const RESOLVER_LIBRARIES: &[&str] = &["libnss_dns.", "libnss_resolve.", "libnss_
 const RESOLVER_FOLDER: &str = "/run/systemd/resolve/";
 const AVAHI: &str = "/run/avahi-daemon/socket";
 
+/// The sockets over which Android's programs have hosts looked up.
+const ANDROIDS: &[&str] = &["/dev/socket/dnsproxyd", "/dev/socket/mdnsd"];
+
 /// The devices that make a network interface, or are one. Packets written to them
 /// leave the machine through no socket. Android has the second.
 const TUNNELS: &[&str] = &["/dev/net/tun", "/dev/tun", "/dev/ppp"];
@@ -279,7 +282,7 @@ fn is_nscds(path: &str) -> bool {
 /// Returns whether the Unix socket at `path`, as [`in_run`] spells it, looks
 /// up hosts.
 fn is_a_resolvers(path: &str) -> bool {
-    path.starts_with(RESOLVER_FOLDER) || path == AVAHI || is_nscds(path)
+    path.starts_with(RESOLVER_FOLDER) || path == AVAHI || ANDROIDS.contains(&path) || is_nscds(path)
 }
 
 /// Returns whether opening `path` means that a host is looked up.
@@ -914,6 +917,11 @@ mod tests {
             local("//run/nscd/socket", false),
             local("/run/avahi-daemon/socket", false),
             local("/var/run/avahi-daemon/socket", false),
+            local("/dev/socket/dnsproxyd", false),
+            local("/dev/socket/dnsproxyd", true),
+            local("/dev//socket/./dnsproxyd", false),
+            local("/dev/socket/mdnsd", false),
+            Call::SendLocal("/dev/socket/dnsproxyd".to_owned()),
             local("/run/dbus/system_bus_socket", false),
             local("/var/run/dbus/system_bus_socket", false),
             local("nscd/socket", false),

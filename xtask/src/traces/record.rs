@@ -12,7 +12,7 @@
 //! record shows an IP socket and no connection of it. What is written with
 //! `write` is never in the record.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 
 /// The system calls to record, for `strace -e`: those that open sockets and
@@ -25,6 +25,14 @@ pub(crate) const TRACED: &str = "trace=socket,bind,listen,connect,sendto,sendmsg
                                  getsockname,socketpair,?accept,accept4,?open,openat,openat2,\
                                  io_uring_setup,execve,execveat,clone,clone3,?fork,?vfork,dup,?dup2,dup3,\
                                  fcntl,?fcntl64,unshare,?close_range,request_key";
+
+/// [`TRACED`] for a `strace` that is older than version 5.6, such as the 4.25 of Android. It
+/// has no name for the newest calls, so these are given by their numbers, which all
+/// processors share. One that is made is found as a call that can't be read.
+pub(crate) const TRACED_BY_NUMBER: &str = "trace=socket,bind,listen,connect,sendto,sendmsg,sendmmsg,\
+     getsockname,socketpair,?accept,accept4,?open,openat,437,\
+     425,execve,execveat,clone,435,?fork,?vfork,dup,?dup2,dup3,\
+     fcntl,?fcntl64,unshare,436,request_key";
 
 /// The calls whose environment is recorded, for `strace -e`. Give what it
 /// writes to [`without_environment`] before it is kept or shown.
@@ -313,8 +321,11 @@ struct Line<'a> {
 pub(crate) fn read(log: &str) -> Record {
     let lines = whole(log);
     let mut reader = Reader::new(&lines);
+    let killed = killed_at_a_call(&lines);
     for (at, line) in lines.iter().enumerate() {
-        reader.line(at, line.id, &line.text);
+        if !killed.contains(&at) {
+            reader.line(at, line.id, &line.text);
+        }
     }
     let missing = reader.unreturned.iter().filter(|made| made.cut).count();
     reader.record.unended = reader.threads.len() + missing;
@@ -566,8 +577,7 @@ impl<'a> Reader<'a> {
             self.threads.insert(id, thread);
             return;
         }
-        let ends = ["+++ exited with ", "+++ killed by "];
-        if ends.iter().any(|end| line.starts_with(end)) && line.ends_with(" +++") {
+        if is_end(line) {
             self.end(at, id);
             self.record.ended |= id == self.first;
             return;
@@ -616,6 +626,44 @@ fn superseded_by(line: &str) -> Option<&str> {
     let other = other.strip_suffix(" +++")?;
     let is_id = !other.is_empty() && other.bytes().all(|byte| byte.is_ascii_digit());
     is_id.then_some(other)
+}
+
+/// Returns whether the line is the end of a thread.
+fn is_end(line: &str) -> bool {
+    let ends = ["+++ exited with ", "+++ killed by "];
+    ends.iter().any(|end| line.starts_with(end)) && line.ends_with(" +++")
+}
+
+/// Returns where the lines are of a call that a thread was killed at, before the system
+/// did anything of it.
+///
+/// `strace` stops a thread as it enters a call, and then asks which call it is. The
+/// thread leaves that stop by itself only where it is killed, as each other thread is
+/// when one ends the process, and the system then skips the call. `strace` has no answer
+/// and writes `???(`. That is so only where the thread's end is all that follows.
+fn killed_at_a_call(lines: &[Line<'_>]) -> HashSet<usize> {
+    let mut ending = HashSet::new();
+    let mut killed = HashSet::new();
+    for (at, line) in lines.iter().enumerate().rev() {
+        if is_end(&line.text) {
+            ending.insert(line.id);
+        } else if ending.remove(line.id) && is_unknown(&line.text) {
+            killed.insert(at);
+        }
+    }
+    killed
+}
+
+/// Returns whether the line is a call of which `strace` learnt nothing, `???() = ?`.
+fn is_unknown(line: &str) -> bool {
+    line.strip_prefix("???(").is_some_and(|rest| {
+        let rest = rest.trim();
+        rest.is_empty()
+            || rest.strip_prefix(')').is_some_and(|result| {
+                let result = result.trim_start().strip_prefix('=');
+                result.is_some_and(|result| result.trim() == "?")
+            })
+    })
 }
 
 /// Returns each call of the record as one line, after the id of the thread
@@ -1625,6 +1673,35 @@ mod tests {
     }
 
     #[test]
+    fn a_call_that_its_thread_was_killed_at_is_none() {
+        let start = "1 fork() = 2\n2 ???( <unfinished ...>\n1 dup(0) = 3\n";
+        let end = "2 +++ exited with 0 +++\n";
+        let resumed = "2 <... ??? resumed>)                = ?\n";
+        for killed in [
+            format!("{start}{resumed}{end}"),
+            format!("{start}{end}"),
+            format!("{start}{resumed}2 +++ killed by SIGKILL +++\n"),
+        ] {
+            assert_eq!(who(&killed), [(0, Call::Fork(1))], "{killed}");
+        }
+        // It went on, it did something, or its end is not there.
+        let open = "2 openat(AT_FDCWD, \"/a\", O_RDONLY) = 3\n";
+        for lives in [
+            format!("{start}{resumed}{open}{end}"),
+            format!("{start}{resumed}"),
+            start.to_owned(),
+            format!("{start}2 <... ??? resumed>) = 0\n{end}"),
+            format!("{start}2 <... ??? resumed>5) = ?\n{end}"),
+            format!("{start}{resumed}1 +++ exited with 0 +++\n"),
+            format!("{start}{resumed}2 --- SIGSEGV {{}} ---\n{end}"),
+        ] {
+            let read = who(&lives);
+            let unread = |(_, call): &(usize, Call)| matches!(call, Call::Unread(_));
+            assert!(read.iter().any(unread), "{lives}: {read:?}");
+        }
+    }
+
+    #[test]
     fn a_maker_is_named_only_where_the_record_leaves_one() {
         let open = "9 openat(AT_FDCWD, \"/a\", O_RDONLY) = 3\n";
         // It ended first, and is still known.
@@ -1652,6 +1729,25 @@ mod tests {
         let two = "1 fork() = 2\n1 fork( <unfinished ...>\n2 fork( <unfinished ...>\n";
         let read = who(&format!("{two}{open}"));
         assert!(matches!(read[1], (0, Call::Unread(_))), "{read:?}");
+    }
+
+    #[test]
+    fn an_older_strace_records_the_same_calls() {
+        let numbers = [
+            ("openat2", "437"),
+            ("io_uring_setup", "425"),
+            ("clone3", "435"),
+            ("?close_range", "436"),
+        ];
+        let named = |call: &str| {
+            let found = numbers.iter().find(|(name, _)| *name == call);
+            found.map_or(call, |(_, number)| number).to_owned()
+        };
+        let list = TRACED.strip_prefix("trace=").expect("a list");
+        let list: Vec<_> = list.split(',').map(named).collect();
+        assert_eq!(format!("trace={}", list.join(",")), TRACED_BY_NUMBER);
+        let all = calls("7 syscall_0x1b5(0xffffff9c, 0x7ffc, 0x7ffd, 0x18, 0, 0) = 3\n");
+        assert!(unread(&all) && all.len() == 1, "{all:?}");
     }
 
     #[test]
