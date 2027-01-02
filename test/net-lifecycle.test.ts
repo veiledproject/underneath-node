@@ -35,6 +35,7 @@ describe('a socket that connects again', () => {
     socket.destroy();
     await once(socket, 'close');
     socket.connect({ session: fast, host: 'two.example.com', port: 80 });
+    await once(socket, 'connect');
     await wait(140);
     assert.deepEqual(peers, ['two.example.com']);
     assert.equal(socket.destroyed, false);
