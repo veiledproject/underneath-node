@@ -104,7 +104,8 @@ function build({ platform, target }: Platform): void {
     ...['--workdir', '/src', image('base', 'build')],
     ...['node_modules/.bin/napi', 'build', '--manifest-path', 'native/Cargo.toml', '--platform'],
     ...['--release', '--target', exact, '--cross-compile', '--output-dir', '/out', '--no-js'],
-    ...['--dts', '/target/napi.d.ts', '--', '--locked'],
+    // napi takes this path from the output folder, where it would stay as root's.
+    ...['--dts', '../target/napi.d.ts', '--', '--locked'],
   );
 }
 
