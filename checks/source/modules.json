@@ -166,7 +166,7 @@
     "@veiledproject/underneath-win32-arm64-msvc": "the addon for one platform",
     "@veiledproject/underneath-win32-x64-msvc": "the addon for one platform"
   },
-  "tests": ["scripts/", "proof/", "eslint.config.js"],
+  "tests": ["scripts/", "ci/", "proof/", "eslint.config.js"],
   "built": {
     "dist/": "src/"
   }

@@ -21,7 +21,7 @@ import {
 } from '../src/index.ts';
 import { connect, createServer, type Socket } from '../src/net.ts';
 import { TestSession } from '../src/testing.ts';
-import { testSession, until } from './support.ts';
+import { patiently, testSession, until } from './support.ts';
 
 const PRINT = '4352E58420E68F5E40BF7C74FADDCCD9D1349413';
 const WEBTUNNEL = `webtunnel [2001:db8::1]:443 ${PRINT} url=https://bridge.example.com/path`;
@@ -432,13 +432,9 @@ describe('bridgeLookup', () => {
 
   const locked = isNetworkLocked() ? 'the lock refuses child processes and workers' : false;
 
-  // The emulated runs cannot start a child: its node is a foreign binary.
-  const childless =
-    locked || (process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1' && 'no child processes');
-
-  it('does not keep a process that exits', { skip: childless }, () => {
+  it('does not keep a process that exits', { skip: locked }, () => {
     const said = execFileSync(process.execPath, ['--input-type=module', '-e', program], {
-      timeout: 30_000,
+      timeout: patiently(30_000),
       cwd: fileURLToPath(new URL('..', import.meta.url)),
     });
     assert.equal(said.toString().trim(), 'asked');

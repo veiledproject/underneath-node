@@ -318,7 +318,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 105
     permissions:
-      contents: read # to check out the image of musl
+      contents: read # to check out the images of musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -375,8 +375,9 @@ jobs:
       - name: Install and load with musl
         if: runner.os == 'Linux'
         run: | # zizmor: ignore[adhoc-packages]
-          docker build --quiet --target node --tag underneath-node-alpine ci/musl
-          docker run --rm --env VERSION="${TAG#v}" underneath-node-alpine sh -euc '
+          platform="linux-$(node -p process.arch)-musl"
+          image=$(node ci/linux.ts image "$platform" node26 | tail -n 1)
+          docker run --rm --env VERSION="${TAG#v}" "$image" sh -euc '
             mkdir /app && cd /app && npm init --yes > /dev/null
             npm install --ignore-scripts "underneath@$VERSION"
             node --input-type=module -e "

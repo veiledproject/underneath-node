@@ -91,6 +91,7 @@ What to run after a change, before the full check:
 | The interface                           | `npm run build`, `npm run api`, `npm run coverage`                                  | seconds                               |
 | A document, an example or a doc comment | `npm run documents`, `npm run build`, `npm run doctest`, `npm run docs`             | under a minute                        |
 | `native/`                               | its [Cargo commands](#the-addon-and-xtask), `npm run build:native`, then `npm test` | minutes, for the build                |
+| `ci/`, or what a Linux platform runs    | `npm run linux build` and `npm run linux test` for it, [as below](#linux-platforms) | minutes, longer where it is emulated  |
 | `xtask/`, `native/deny.toml`            | [the commands for them](#the-addon-and-xtask)                                       | seconds, once built                   |
 | How a session connects, or `proof/`     | `npm run proof` for the scenarios it touches                                        | minutes, through the live Tor network |
 
@@ -139,6 +140,22 @@ these, on Linux or macOS:
 cargo run --manifest-path xtask/Cargo.toml -- crates   # the addon bans every crate that could go around Underneath
 cargo test --manifest-path xtask/Cargo.toml            # its tests, the reader of the proof's record among them
 ```
+
+### Linux platforms
+
+The addon for every Linux platform is built and tested in containers, the same
+way on any machine with Docker as in CI, a processor that the machine does not
+have included:
+
+```sh
+npm run linux                            # the platforms, and what each is tested on
+npm run linux build linux-s390x-gnu      # the addon
+npm run pack:platform linux-s390x-gnu    # its package
+npm run linux test linux-s390x-gnu       # the tests of the package, on each line of Node.js
+```
+
+[ci/README.md](ci/README.md) describes the images, and how to add a platform or
+update one.
 
 ## The coverage of the core's interface
 
@@ -198,7 +215,7 @@ The proof shows at run time that a Node.js program using the package
 reaches nothing outside Tor. It needs Docker and the network, and it is
 the one check that reaches the live Tor network: CI runs it nightly, on
 demand and before every release, and `npm run check` never does. It runs
-in a Linux container (`proof/Dockerfile`), with the checkout mounted
+in a Linux container (the stage `proof` of `ci/base/Dockerfile`), with the checkout mounted
 read-only: the addon and the package are built, packed with `npm pack`,
 and installed into a scratch project as npm installs them, the addon in
 its platform package. Before a release, it installs the packs the release

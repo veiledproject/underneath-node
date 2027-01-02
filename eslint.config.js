@@ -73,7 +73,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['test/**/*.ts', 'scripts/**/*.ts', 'examples/**/*.ts', 'proof/**/*.ts'],
+    files: ['test/**/*.ts', 'scripts/**/*.ts', 'ci/**/*.ts', 'examples/**/*.ts', 'proof/**/*.ts'],
     rules: {
       // Tests, scripts and the proof may connect where they need it, and use
       // Node's test runner's promises without awaiting describe(). They are

@@ -17,7 +17,7 @@ import { createServer as createNetServer } from '../src/net.ts';
 import { rawOf } from '../src/secure.ts';
 import tls, { connect, createServer } from '../src/tls.ts';
 import { authority, type Credentials, issue, selfSigned } from './certificate.ts';
-import { readAll, resetsAllowed, testSession, until } from './support.ts';
+import { patiently, readAll, resetsAllowed, testSession, until } from './support.ts';
 
 describe('underneath/tls', () => {
   const credentials = selfSigned();
@@ -487,10 +487,9 @@ describe('underneath/tls', () => {
   it(
     'lets the process exit with an unreferenced TLS connection open',
     {
-      // The emulated runs cannot start a child: its node is a foreign binary.
       skip:
         (process as { permission?: { has(scope: string): boolean } }).permission?.has('child') ===
-          false || process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1',
+        false,
     },
     () => {
       const certificate = new URL('certificate.ts', import.meta.url).href;
@@ -520,7 +519,7 @@ describe('underneath/tls', () => {
           '-e',
           script,
         ],
-        { encoding: 'utf8', timeout: 20_000 },
+        { encoding: 'utf8', timeout: patiently(20_000) },
       );
       assert.equal(child.status, 0, child.stderr);
       assert.equal(child.stdout.trim(), '');

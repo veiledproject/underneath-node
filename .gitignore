@@ -1,6 +1,7 @@
 target/
 node_modules/
 dist/
+packs/
 coverage/
 *.node
 .DS_Store

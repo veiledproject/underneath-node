@@ -14,7 +14,7 @@ import { getSystemErrorMap } from 'node:util';
 import dgram, { createSocket, type RemoteInfo, Socket, type SocketEventMap } from '../src/dgram.ts';
 import { type ExposureEvent, isNetworkLocked, type Session } from '../src/index.ts';
 import { TestSession } from '../src/testing.ts';
-import { hostsFile, testSession, until } from './support.ts';
+import { hostsFile, patiently, testSession, until } from './support.ts';
 
 const locked = isNetworkLocked() ? 'Node’s own networking is locked' : false;
 
@@ -182,7 +182,7 @@ async function runChild(args: string[]): Promise<ChildRun> {
     }
     child.kill('SIGKILL');
   };
-  let timer = setTimeout(() => void stop(), 20_000);
+  let timer = setTimeout(() => void stop(), patiently(20_000));
   let bound = false;
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
@@ -190,7 +190,7 @@ async function runChild(args: string[]): Promise<ChildRun> {
     if (!bound && stderr.includes('bound@')) {
       bound = true;
       clearTimeout(timer);
-      timer = setTimeout(() => void stop(), 10_000);
+      timer = setTimeout(() => void stop(), patiently(10_000));
     }
   });
   const [status, signal] = (await once(child, 'close')) as [number | null, string | null];
@@ -595,11 +595,10 @@ describe('underneath/dgram', () => {
     socket.close();
   });
 
-  // The emulated runs cannot start a child: its node is a foreign binary.
   it(
     'goes on after an exception in the application’s callback or listener',
     {
-      skip: locked || (process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1' && 'no child processes'),
+      skip: locked,
     },
     () => {
       // In a process of its own, which outlives its uncaught exceptions.
@@ -626,7 +625,7 @@ describe('underneath/dgram', () => {
     `;
       const run = spawnSync(process.execPath, ['--input-type=module', '--eval', program], {
         encoding: 'utf8',
-        timeout: 20_000,
+        timeout: patiently(20_000),
       });
       assert.deepEqual(
         run.stdout.trim().split('\n').sort(),
@@ -1003,13 +1002,12 @@ describe('underneath/dgram', () => {
   });
 
   // The child imports the modules by URL, since a Windows path such as
-  // C:\\… is no module specifier. Under QEMU's user mode, which the emulated
-  // targets run in, a child process cannot start, and the test is skipped.
+  // C:\\… is no module specifier.
   it(
     'keeps the process running while bound, unless unreferenced',
     {
-      skip: locked || (process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1' && 'no child processes'),
-      timeout: 55_000,
+      skip: locked,
+      timeout: patiently(55_000),
     },
     async () => {
       const dgramPath = new URL('../src/dgram.ts', import.meta.url).href;

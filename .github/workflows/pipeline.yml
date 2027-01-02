@@ -1,7 +1,8 @@
 # Builds the addon for each of the eleven platforms once, as the release
 # builds it, packs it into its platform package, and tests that very
-# package, installed as npm installs it, on the runner that built it
-# wherever that runner can run it. Then it packs the root package and
+# package, installed as npm installs it. A Linux platform is built and tested
+# in the images of ci/, by the one command that also runs on any machine with
+# Docker; macOS and Windows on the runner itself. Then it packs the root package and
 # loads every pack where a user would. Its artifact `packs` holds the files
 # a release publishes: those built and tested here, and nothing rebuilt.
 #
@@ -133,12 +134,7 @@ jobs:
     env:
       PLATFORM: ${{ matrix.platform }}
       TARGET: ${{ matrix.target }}
-      # Neither has a manifest Dependabot reads; check both at each release.
-      ZIG_VERSION: 0.17.1
-      ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
-      CARGO_ZIGBUILD_VERSION: 0.25.1
-      # Where the build's output is kept between runs, and where the
-      # containers build: the same folder, so one cache serves both.
+      # Where the build's output is kept between runs, in a container too.
       CARGO_TARGET_DIR: ${{ github.workspace }}/native/target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,11 +145,11 @@ jobs:
           node-version: 26
           # No cache in a release: one poisoned by a branch would reach npm.
           package-manager-cache: ${{ inputs.kind != 'release' }}
-      # The jobs that build an image from Docker Hub's.
       - uses: $/.github/actions/docker-mirror
-        if: matrix.test == 'musl' || matrix.test == 'qemu'
+        if: runner.os == 'Linux'
       # The downloaded crates, which the Rust checks saved, and this
-      # target's build from an earlier run on main; in a release, neither.
+      # target's build from an earlier run on main, by the same build image;
+      # in a release, neither.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: inputs.kind != 'release'
         with:
@@ -167,84 +163,40 @@ jobs:
         if: inputs.kind != 'release'
         with:
           path: native/target
-          key: build-${{ matrix.target }}-${{ hashFiles('native/Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          key: build-${{ matrix.target }}-${{ hashFiles('ci/base/Dockerfile') }}-${{ hashFiles('native/Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
           restore-keys: |
-            build-${{ matrix.target }}-${{ hashFiles('native/Cargo.lock', 'rust-toolchain.toml') }}-
-            build-${{ matrix.target }}-
+            build-${{ matrix.target }}-${{ hashFiles('ci/base/Dockerfile') }}-${{ hashFiles('native/Cargo.lock', 'rust-toolchain.toml') }}-
+            build-${{ matrix.target }}-${{ hashFiles('ci/base/Dockerfile') }}-
       - run: npm ci
 
-      # The build, with the toolchain the release uses for this target.
-      - name: Build natively
-        if: matrix.build == 'native'
-        shell: bash
-        run: npx napi build --manifest-path native/Cargo.toml --platform --release --target "$TARGET" --output-dir dist/native --no-js
-      - name: Zig and cargo-zigbuild
-        if: matrix.build == 'zig'
-        run: |
-          rustup target add "$TARGET"
-          curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" \
-            "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
-          echo "$ZIG_SHA256  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/zig"
-          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components 1
-          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
-          cargo install --locked "cargo-zigbuild@$CARGO_ZIGBUILD_VERSION"
-      # x86_64 with glibc, against glibc 2.17 through Zig: napi-rs's cross
-      # toolchain's GCC 4.8 cannot compile liblzma's CLMUL code for it. The
-      # declarations the build writes serve the type tests of the binding.
-      - name: Build against glibc 2.17 with Zig
-        if: matrix.build == 'zig'
-        run: >-
-          npx napi build --manifest-path native/Cargo.toml --platform --release
-          --target "$TARGET.2.17" -x --output-dir dist/native --no-js
-          --dts ../../native/target/napi.d.ts
-      - name: Build against glibc 2.17 with napi-rs's cross toolchain
-        if: matrix.build == 'cross'
-        run: |
-          rustup target add "$TARGET"
-          npx napi build --manifest-path native/Cargo.toml --platform --release \
-            --target "$TARGET" --use-napi-cross --output-dir dist/native --no-js
-      - name: Build in Alpine
-        if: matrix.build == 'musl'
-        run: |
-          docker build --quiet --tag underneath-node-musl ci/musl
-          mkdir -p dist/native "$CARGO_TARGET_DIR" "$HOME/.cargo/registry"
-          docker run --rm --volume "$PWD:/src:ro" --volume "$PWD/dist/native:/out" \
-            --volume "$CARGO_TARGET_DIR:/target" --env CARGO_TARGET_DIR=/target \
-            --volume "$HOME/.cargo/registry:/usr/local/cargo/registry" \
-            underneath-node-musl /src/ci/build.sh "$TARGET"
-
-      # The platform package as the release publishes it: the addon, the
-      # licence, and the licences of every crate the addon is built from.
+      - name: Build on macOS and Windows
+        if: runner.os != 'Linux'
+        run: npm run build:native -- --target "$TARGET"
+      - name: Build in the image for Linux
+        if: runner.os == 'Linux'
+        run: npm run linux build "$PLATFORM"
       - name: Pack the platform package
-        shell: bash
-        run: |
-          folder="npm/$PLATFORM"
-          file=$(node -p "require('./$folder/package.json').main")
-          cp "dist/native/$file" LICENSE "$folder/"
-          node scripts/licences.ts "$PLATFORM" "$folder/THIRD-PARTY-LICENCES.md"
-          mkdir -p packs
-          (cd "$folder" && npm pack --ignore-scripts --pack-destination ../../packs)
-          ls -l packs
+        run: npm run pack:platform "$PLATFORM"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pack-${{ matrix.platform }}
           path: packs/*.tgz
           if-no-files-found: error
           retention-days: ${{ inputs.kind == 'release' && 90 || 14 }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.build == 'zig'
-        with:
-          name: declarations
-          path: native/target/napi.d.ts
-          if-no-files-found: error
-          retention-days: 14
 
-      # The tests, of the pack itself: it is installed where npm installs a
-      # platform package, and the package loads its addon from there.
+      # The tests, of the pack itself. On Linux, in Node's official images of
+      # the platform, with no network.
+      - name: The emulators of the processor
+        if: inputs.kind != 'build' && matrix.emulated
+        run: npm run linux emulators
+      - name: The tests on each line of Node.js, on Linux
+        if: inputs.kind != 'build' && runner.os == 'Linux'
+        run: npm run linux test "$PLATFORM"
+
+      # On macOS and Windows, and for the checks below, the pack is installed
+      # where npm installs it, and the package loads its addon from there.
       - name: Install the pack as npm does
-        if: inputs.kind != 'build' && matrix.test == 'here'
-        shell: bash
+        if: inputs.kind != 'build' && (runner.os != 'Linux' || matrix.platform == 'linux-x64-gnu')
         run: |
           rm -rf dist/native
           dest="node_modules/@veiledproject/underneath-$PLATFORM"
@@ -254,47 +206,42 @@ jobs:
       # seconds or more, so a test that hangs there shows its stacks; it
       # runs until the job ends, and its record is printed if the job fails.
       - name: Watch for stuck tests
-        if: runner.os == 'macOS' && inputs.kind != 'build' && matrix.test == 'here'
+        if: runner.os == 'macOS' && inputs.kind != 'build'
         run: checks/host/stuck.sh node 45 "$RUNNER_TEMP/stuck.txt" > /dev/null 2>&1 &
       - name: The tests on Node.js 26, and under the lock
-        if: inputs.kind != 'build' && matrix.test == 'here'
+        if: inputs.kind != 'build' && runner.os != 'Linux'
         run: |
           npm test
           npm run test:locked
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: inputs.kind != 'build' && matrix.test == 'here'
+        if: inputs.kind != 'build' && runner.os != 'Linux'
         with:
           node-version: 24
           package-manager-cache: false
       - name: The tests on Node.js 24
-        if: inputs.kind != 'build' && matrix.test == 'here'
+        if: inputs.kind != 'build' && runner.os != 'Linux'
         run: npm test
       # The oldest Node.js the package supports, exactly.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: inputs.kind != 'build' && matrix.test == 'here'
+        if: inputs.kind != 'build' && runner.os != 'Linux'
         with:
           node-version: 22.19.0
           package-manager-cache: false
       - name: The tests on Node.js 22.19.0
-        if: inputs.kind != 'build' && matrix.test == 'here'
+        if: inputs.kind != 'build' && runner.os != 'Linux'
         run: npm test
       - name: The stacks of stuck tests
-        if: failure() && runner.os == 'macOS' && inputs.kind != 'build' && matrix.test == 'here'
+        if: failure() && runner.os == 'macOS' && inputs.kind != 'build'
         run: cat "$RUNNER_TEMP/stuck.txt" || true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: inputs.kind != 'build' && matrix.test == 'here'
+        if: inputs.kind != 'build' && runner.os != 'Linux'
         with:
           node-version: 26
           package-manager-cache: false
 
-      # On x64 Linux, once: the tests where the machine has loopback alone,
-      # so one that would start the Tor client or reach any other host
-      # fails, and every check that is JavaScript alone. The type tests with
-      # the types of Node.js 24 and 26 come last, since npm install removes
-      # the installed pack.
-      - name: The tests with no network
-        if: inputs.kind != 'build' && matrix.platform == 'linux-x64-gnu'
-        run: checks/networks/offline.sh env UNDERNEATH_TEST_OFFLINE=1 npm test
+      # On x64 Linux, once: every check that is JavaScript alone. The type tests
+      # with the types of Node.js 24 and 26 come last, since npm install
+      # removes the installed pack.
       - name: Every check that is JavaScript alone
         if: inputs.kind != 'build' && matrix.platform == 'linux-x64-gnu'
         run: npm run check:static
@@ -305,22 +252,6 @@ jobs:
           npm run typecheck:types
           npm install --no-save @types/node@26
           npm run typecheck:types
-
-      # musl in Alpine, and armv7, ppc64le and s390x under QEMU: the tests
-      # in the container, of the pack.
-      - name: The tests in Alpine, of the pack
-        if: inputs.kind != 'build' && matrix.test == 'musl'
-        run: |
-          docker run --rm --volume "$PWD:/src:ro" \
-            --env PACK="/src/$(ls packs/veiledproject-underneath-"$PLATFORM"-*.tgz)" --env PLATFORM \
-            underneath-node-musl /src/ci/musl/run.sh
-      - name: The tests under QEMU, of the pack
-        if: inputs.kind != 'build' && matrix.test == 'qemu'
-        run: |
-          docker build --quiet --tag underneath-node-emulated ci/emulated
-          docker run --rm --volume "$PWD:/src:ro" \
-            --env PACK="/src/$(ls packs/veiledproject-underneath-"$PLATFORM"-*.tgz)" --env PLATFORM \
-            underneath-node-emulated /src/ci/emulated/run.sh "$TARGET"
 
       # This target's build, for the next run on main: without what the
       # next build does not read, which would only fill the cache.
@@ -336,48 +267,7 @@ jobs:
         if: inputs.kind != 'release' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           path: native/target
-          key: build-${{ matrix.target }}-${{ hashFiles('native/Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
-
-  # Linux on arm64 with glibc: its glibc 2.17 toolchain builds on x64, so
-  # its pack is tested here, on an arm64 runner, as uploaded.
-  arm64-gnu:
-    name: linux-arm64-gnu (tests)
-    needs: platform
-    if: inputs.kind != 'build' && inputs.kind != 'change'
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          package-manager-cache: ${{ inputs.kind != 'release' }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pack-linux-arm64-gnu
-          path: packs
-      - run: npm ci
-      - name: Install the pack as npm does
-        run: |
-          dest=node_modules/@veiledproject/underneath-linux-arm64-gnu
-          mkdir -p "$dest"
-          tar -xzf packs/veiledproject-underneath-linux-arm64-gnu-*.tgz -C "$dest" --strip-components 1
-      - name: The tests on Node.js 26, and under the lock
-        run: |
-          npm test
-          npm run test:locked
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - run: npm test
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22.19.0
-          package-manager-cache: false
-      - run: npm test
+          key: build-${{ matrix.target }}-${{ hashFiles('ci/base/Dockerfile') }}-${{ hashFiles('native/Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
 
   # The root package, with the eleven platform packages as its optional
   # dependencies at exactly this version; every pack loaded where a user
@@ -404,8 +294,10 @@ jobs:
       # Each addon is for the system, processor and C library that its package
       # names, needs only libraries that every such machine has, and, with
       # glibc, needs glibc 2.17 at most. It reads the files of every system.
+      # libc.so is musl, by the name that its loader finds itself under on every
+      # system; in a package for glibc it is refused all the same.
       - name: The addons need only the system's libraries
-        run: python3 checks/release/linked.py --glibc 2.17 packs/veiledproject-underneath-*.tgz
+        run: python3 checks/release/linked.py --glibc 2.17 --allow libc.so packs/veiledproject-underneath-*.tgz
       - run: npm ci
       - run: npm run build
       - run: npm run add-platforms
@@ -426,12 +318,12 @@ jobs:
         run: |
           load='import { loadNative, version } from "underneath"; loadNative(); console.log(JSON.stringify(version));'
           root=$(ls packs/underneath-[0-9]*.tgz)
-          docker build --quiet --tag underneath-node-glibc ci/glibc
-          python3 checks/release/installs.py --image underneath-node-glibc --libc 2.31 --engines \
+          image=$(npm run --silent linux image linux-x64-gnu node22 | tail -n 1)
+          python3 checks/release/installs.py --image "$image" --libc 2.31 --engines \
             --load "$load" "$root" packs/veiledproject-underneath-linux-x64-gnu-*.tgz
           if [ "$KIND" != change ]; then
-            docker build --quiet --target node --tag underneath-node-alpine ci/musl
-            python3 checks/release/installs.py --image underneath-node-alpine --libc musl --engines \
+            image=$(npm run --silent linux image linux-x64-musl node26 | tail -n 1)
+            python3 checks/release/installs.py --image "$image" --libc musl --engines \
               --load "$load" "$root" packs/veiledproject-underneath-linux-x64-musl-*.tgz
           fi
         env:

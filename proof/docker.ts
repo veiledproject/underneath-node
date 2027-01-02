@@ -37,7 +37,7 @@ if (only !== undefined && !names.some((name) => name.includes(only))) {
   throw new Error(`no scenario's name contains '${only}': ${names.join(', ')}`);
 }
 const proved =
-  docker(['build', '--tag', IMAGE, 'proof']) &&
+  docker(['build', '--target', 'proof', '--tag', IMAGE, 'ci/base']) &&
   docker([
     'run',
     '--rm',

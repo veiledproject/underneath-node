@@ -1,4 +1,5 @@
 dist/
+packs/
 native/target/
 npm/
 coverage/

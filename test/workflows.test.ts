@@ -81,6 +81,9 @@ describe('the platforms the pipeline builds', () => {
   const root = join(import.meta.dirname, '..');
   const platforms = JSON.parse(readFileSync(join(root, 'ci/platforms.json'), 'utf8')) as {
     platform: string;
+    target: string;
+    runner: string;
+    emulated: boolean;
     change: boolean;
   }[];
 
@@ -89,6 +92,10 @@ describe('the platforms the pipeline builds', () => {
       platforms.map(({ platform }) => platform).sort(),
       readdirSync(join(root, 'npm')).sort(),
     );
+    const { napi } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+      napi: { targets: string[] };
+    };
+    assert.deepEqual(platforms.map(({ target }) => target).sort(), napi.targets.sort());
   });
 
   it('are one for each system in a pull request, x64 Linux among them', () => {
@@ -100,6 +107,92 @@ describe('the platforms the pipeline builds', () => {
     ]);
     // Its job alone runs the checks that are the same everywhere.
     assert.ok(change.includes('linux-x64-gnu'));
+  });
+});
+
+describe('the images of the Linux platforms', () => {
+  const root = join(import.meta.dirname, '..');
+  const read = (path: string): string => readFileSync(join(root, path), 'utf8');
+  const listed = JSON.parse(read('ci/platforms.json')) as {
+    platform: string;
+    runner: string;
+    emulated: boolean;
+  }[];
+  const platforms = listed.filter(({ platform }) => platform.startsWith('linux-'));
+  // Docker's name for each processor that a package is for.
+  const processors: Readonly<Record<string, string>> = {
+    x64: 'linux/amd64',
+    arm64: 'linux/arm64',
+    arm: 'linux/arm/v7',
+    ppc64: 'linux/ppc64le',
+    s390x: 'linux/s390x',
+  };
+  // Every platform is tested on each of these, but for armv7, which has no
+  // build of a later one.
+  const lines = ['22', '24', '26'];
+
+  /** Returns the images of a folder, one for each `FROM`. */
+  const images = (
+    folder: string,
+  ): { runs: string; version: string; system: string; stage: string }[] =>
+    [...read(`ci/${folder}/Dockerfile`).matchAll(/^FROM (.*)$/gm)].map(([from, rest = '']) => {
+      const [, runs, version, system, stage] =
+        /^--platform=(\S+) node:([\d.]+)-([\w-]+)@\S+ AS (node\d+)$/.exec(rest) ?? [];
+      assert.ok(
+        runs !== undefined && version !== undefined && system !== undefined && stage !== undefined,
+        `ci/${folder}/Dockerfile: ${from}`,
+      );
+      return { runs, version, system, stage };
+    });
+
+  it('are in a folder for each package, beside the one they share', () => {
+    const folders = readdirSync(join(root, 'ci'), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    assert.deepEqual(folders.sort(), ['base', ...platforms.map(({ platform }) => platform)].sort());
+  });
+
+  it('have the same form, and nothing but Node’s official images', () => {
+    for (const { platform, runner, emulated } of platforms) {
+      const { cpu, libc } = JSON.parse(read(`npm/${platform}/package.json`)) as {
+        cpu: [string];
+        libc?: [string];
+      };
+      const found = images(platform);
+      const wanted = cpu[0] === 'arm' ? lines.slice(0, 1) : lines;
+      assert.deepEqual(
+        found.map(({ stage }) => stage),
+        wanted.map((line) => `node${line}`),
+        platform,
+      );
+      for (const { runs, version, system, stage } of found) {
+        assert.equal(runs, processors[cpu[0]], platform);
+        assert.ok(version.startsWith(`${stage.slice('node'.length)}.`), `${platform}: ${version}`);
+        assert.equal(system === 'alpine', libc?.[0] === 'musl', `${platform}: ${system}`);
+      }
+      const native = runner.endsWith('-arm') ? 'arm64' : 'x64';
+      assert.equal(emulated, cpu[0] !== native, `${platform} on ${runner}`);
+      const words = read(`ci/${platform}/Dockerfile`).split('\n');
+      assert.ok(
+        words.every((line) => line === '' || line.startsWith('#') || line.startsWith('FROM ')),
+        `ci/${platform}/Dockerfile changes its images`,
+      );
+    }
+  });
+
+  it('have one release of each line, the same on every platform and in the shared image', () => {
+    const releases = new Map<string, Set<string>>();
+    for (const { platform } of platforms) {
+      for (const { stage, version } of images(platform)) {
+        releases.set(stage, (releases.get(stage) ?? new Set()).add(version));
+      }
+    }
+    const shared = /^FROM node:([\d.]+)-\S+ AS node$/m.exec(read('ci/base/Dockerfile'))?.[1];
+    assert.ok(shared !== undefined);
+    releases.get('node26')?.add(shared);
+    for (const [line, found] of releases) {
+      assert.equal(found.size, 1, `${line}: ${[...found].join(', ')}`);
+    }
   });
 });
 
@@ -116,9 +209,13 @@ describe('the versions the workflows and images name', () => {
           (found) => `${name}: ${found[1] ?? ''}`,
         ),
       ),
-      ...[...read('ci/glibc/Dockerfile').matchAll(/^FROM\s+node:(22[\d.]*)/gm)].map(
-        (found) => `ci/glibc/Dockerfile: ${found[1] ?? ''}`,
-      ),
+      ...readdirSync(join(root, 'ci'), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .flatMap(({ name }) =>
+          [...read(`ci/${name}/Dockerfile`).matchAll(/^FROM\s.*\bnode:(22[\d.]*)/gm)].map(
+            (found) => `ci/${name}/Dockerfile: ${found[1] ?? ''}`,
+          ),
+        ),
     ];
     assert.ok(named.length >= 2, named.join(', '));
     for (const entry of named) {

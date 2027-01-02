@@ -8,6 +8,15 @@ import { Session, type SessionOptions } from '../src/index.ts';
 import { createServer, type Server, type Socket } from '../src/net.ts';
 
 /** The hosts file of the tests. */
+/**
+ * Returns how long something may take that needs `ms` milliseconds on a
+ * machine's own processor: longer where ci/linux.ts says that it is emulated,
+ * which slows the start of a process most.
+ */
+export function patiently(ms: number): number {
+  return process.env['UNDERNEATH_TEST_EMULATED'] === '1' ? ms * 6 : ms;
+}
+
 export const hostsFile: string = fileURLToPath(new URL('fixtures/hosts', import.meta.url));
 
 let made = 0;
@@ -70,7 +79,7 @@ export async function readAll(socket: Socket): Promise<string> {
  * addon delivers from its own thread, which may take more than one turn of
  * the event loop when the machine is busy.
  */
-export async function until(check: () => boolean, ms = 2000): Promise<void> {
+export async function until(check: () => boolean, ms: number = patiently(2000)): Promise<void> {
   const deadline = Date.now() + ms;
   while (!check() && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 5));

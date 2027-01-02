@@ -13,6 +13,7 @@
     "src/testing.ts",
     "test/**/*.test.ts",
     "scripts/*.ts",
+    "ci/*.ts",
     "examples/*.ts",
     "proof/programs/*.ts"
   ],
@@ -20,13 +21,13 @@
     "src/**/*.ts",
     "test/**/*.ts",
     "scripts/**/*.ts",
+    "ci/**/*.ts",
     "examples/**/*.ts",
     "proof/**/*.ts"
   ],
   "ignoreExportsUsedInFile": true,
   "ignoreDependencies": [
     "@hono/node-server",
-    "@napi-rs/cross-toolchain",
     "@types/express",
     "@types/koa",
     "express",

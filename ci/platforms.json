@@ -3,88 +3,77 @@
     "platform": "darwin-arm64",
     "target": "aarch64-apple-darwin",
     "runner": "macos-26",
-    "build": "native",
-    "test": "here",
+    "emulated": false,
     "change": true
   },
   {
     "platform": "darwin-x64",
     "target": "x86_64-apple-darwin",
     "runner": "macos-26-intel",
-    "build": "native",
-    "test": "here",
+    "emulated": false,
     "change": false
   },
   {
     "platform": "win32-x64-msvc",
     "target": "x86_64-pc-windows-msvc",
     "runner": "windows-2025",
-    "build": "native",
-    "test": "here",
+    "emulated": false,
     "change": true
   },
   {
     "platform": "win32-arm64-msvc",
     "target": "aarch64-pc-windows-msvc",
     "runner": "windows-11-arm",
-    "build": "native",
-    "test": "here",
+    "emulated": false,
     "change": false
   },
   {
     "platform": "linux-x64-gnu",
     "target": "x86_64-unknown-linux-gnu",
     "runner": "ubuntu-26.04",
-    "build": "zig",
-    "test": "here",
+    "emulated": false,
     "change": true
   },
   {
     "platform": "linux-arm64-gnu",
     "target": "aarch64-unknown-linux-gnu",
-    "runner": "ubuntu-26.04",
-    "build": "cross",
-    "test": "arm",
+    "runner": "ubuntu-26.04-arm",
+    "emulated": false,
     "change": false
   },
   {
     "platform": "linux-arm-gnueabihf",
     "target": "armv7-unknown-linux-gnueabihf",
     "runner": "ubuntu-26.04",
-    "build": "cross",
-    "test": "qemu",
+    "emulated": true,
     "change": false
   },
   {
     "platform": "linux-ppc64-gnu",
     "target": "powerpc64le-unknown-linux-gnu",
     "runner": "ubuntu-26.04",
-    "build": "cross",
-    "test": "qemu",
+    "emulated": true,
     "change": false
   },
   {
     "platform": "linux-s390x-gnu",
     "target": "s390x-unknown-linux-gnu",
     "runner": "ubuntu-26.04",
-    "build": "cross",
-    "test": "qemu",
+    "emulated": true,
     "change": false
   },
   {
     "platform": "linux-x64-musl",
     "target": "x86_64-unknown-linux-musl",
     "runner": "ubuntu-26.04",
-    "build": "musl",
-    "test": "musl",
+    "emulated": false,
     "change": false
   },
   {
     "platform": "linux-arm64-musl",
     "target": "aarch64-unknown-linux-musl",
     "runner": "ubuntu-26.04-arm",
-    "build": "musl",
-    "test": "musl",
+    "emulated": false,
     "change": false
   }
 ]

@@ -40,24 +40,13 @@ interface Metadata {
   resolve: { root: string; nodes: Node[] };
 }
 
-// The Rust target each platform package's addon is built for.
-const TARGETS: Readonly<Record<string, string>> = {
-  'darwin-arm64': 'aarch64-apple-darwin',
-  'darwin-x64': 'x86_64-apple-darwin',
-  'linux-x64-gnu': 'x86_64-unknown-linux-gnu',
-  'linux-arm64-gnu': 'aarch64-unknown-linux-gnu',
-  'linux-x64-musl': 'x86_64-unknown-linux-musl',
-  'linux-arm64-musl': 'aarch64-unknown-linux-musl',
-  'linux-arm-gnueabihf': 'armv7-unknown-linux-gnueabihf',
-  'linux-ppc64-gnu': 'powerpc64le-unknown-linux-gnu',
-  'linux-s390x-gnu': 's390x-unknown-linux-gnu',
-  'win32-x64-msvc': 'x86_64-pc-windows-msvc',
-  'win32-arm64-msvc': 'aarch64-pc-windows-msvc',
-};
-
 const [platform, output] = process.argv.slice(2);
-const target = platform === undefined ? undefined : TARGETS[platform];
-if (target === undefined || output === undefined) {
+// The Rust target each platform package's addon is built for.
+const platforms = JSON.parse(
+  readFileSync(join(import.meta.dirname, '..', 'ci', 'platforms.json'), 'utf8'),
+) as { platform: string; target: string }[];
+const target = platforms.find((one) => one.platform === platform)?.target;
+if (platform === undefined || target === undefined || output === undefined) {
   console.error('usage: node scripts/licences.ts <platform> <file>, for a platform of npm/');
   process.exit(2);
 }

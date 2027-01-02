@@ -1,8 +1,7 @@
 # Builds the addon for every platform the package ships for, once each, as
 # the release builds it, and runs every check and the tests of those very
-# builds (see pipeline.yml): natively on each system and architecture
-# GitHub runs, with musl in Alpine, and on armv7, ppc64le and s390x under
-# QEMU. A pull request builds and tests one platform for each system, and
+# builds (see pipeline.yml): on macOS and Windows on the runner itself, and
+# on Linux in the images of ci/, which emulate armv7, ppc64le and s390x. A pull request builds and tests one platform for each system, and
 # main, every week and on demand, all of them; a branch runs with its pull
 # request, not twice. Nothing here reaches the Tor network. A release
 # publishes the packs that this workflow's run on main built and tested

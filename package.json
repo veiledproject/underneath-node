@@ -129,6 +129,8 @@
     "api:check": "node scripts/api-report.ts --check",
     "coverage": "python3 checks/source/interface.py binding api/coverage.json crate:underneath:native/Cargo.toml --names api/report.md native/src/error.rs native/src/onion.rs",
     "link:native": "node scripts/link-native.ts",
+    "pack:platform": "node scripts/pack-platform.ts",
+    "linux": "node ci/linux.ts",
     "release-check": "node scripts/release-check.ts",
     "add-platforms": "node scripts/add-platforms.ts",
     "proof": "node proof/docker.ts"
@@ -138,7 +140,6 @@
     "@eslint/js": "^10.0.1",
     "@hono/node-server": "^2.2.0",
     "@napi-rs/cli": "^3.13.0",
-    "@napi-rs/cross-toolchain": "^1.0.5",
     "@types/express": "^5.0.6",
     "@types/koa": "^3.0.6",
     "@types/node": "^22.20.8",

@@ -21,7 +21,7 @@
     "skipLibCheck": false,
     "noEmit": true
   },
-  "include": ["src", "test", "scripts", "proof"],
+  "include": ["src", "test", "scripts", "ci", "proof"],
   "exclude": [
     "test/types.ts",
     "test/types-migration.ts",

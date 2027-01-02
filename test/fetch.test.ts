@@ -15,7 +15,7 @@ import https from '../src/https.ts';
 import { Dispatcher, fetch, type Session } from '../src/index.ts';
 import { TestSession } from '../src/testing.ts';
 import { selfSigned } from './certificate.ts';
-import { resetsAllowed, testSession } from './support.ts';
+import { patiently, resetsAllowed, testSession } from './support.ts';
 
 describe('fetch', () => {
   const credentials = selfSigned();
@@ -286,10 +286,7 @@ describe('importing the package', () => {
   it(
     'leaves the global dispatcher of earlier undici releases as it was',
     {
-      // The emulated runs cannot start a child: its node is a foreign binary.
-      skip:
-        (children !== undefined && !children.has('child')) ||
-        process.env['UNDERNEATH_TEST_NO_CHILDREN'] === '1',
+      skip: children !== undefined && !children.has('child'),
     },
     () => {
       // Node's own fetch is set up first, as an application's use of it
@@ -310,7 +307,7 @@ describe('importing the package', () => {
           '-e',
           script,
         ],
-        { encoding: 'utf8', timeout: 20_000 },
+        { encoding: 'utf8', timeout: patiently(20_000) },
       );
       assert.equal(child.status, 0, child.stderr);
       assert.equal(child.stdout.trim(), 'true');
