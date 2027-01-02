@@ -7,7 +7,7 @@ its interface, as
 [CONTRIBUTING.md](CONTRIBUTING.md#versions) sets out. Each entry opens
 with the version of Underneath the release is built on.
 
-## [0.2.10] - 2026-12-31
+## [0.2.10] - Unreleased
 
 Built on Underneath 0.2.10.
 
@@ -25,6 +25,8 @@ Built on Underneath 0.2.10.
   describes their lines, and what each shows to the network. A `bridgeLookup`
   function is asked for the names in their lines too, and `bridgeAt()` sets the
   address of either.
+- The guide has a page for when something does not work, which goes from what you
+  see to its cause and what to do.
 
 ### Changed
 
