@@ -93,18 +93,24 @@ function build({ platform, target }: Platform): void {
   const without =
     'CARGO_TARGET_POWERPC64LE_UNKNOWN_LINUX_GNU_RUSTFLAGS=' +
     '-Clink-arg=-Wl,--wrap=__cxa_thread_atexit_impl';
+  // As whoever runs this, so that nothing of root's stays in the folders that
+  // are mounted, where it could be neither changed nor removed.
+  const user = process.getuid?.();
   docker(
-    ...['run', '--rm', '--init', '--volume', checkout, '--volume', `${output}:/out`],
-    ...['--volume', `${own ?? 'underneath-node-build-target'}:/target`],
+    ...['run', '--rm', '--init', '--volume', `${root}:/work/src:ro`],
+    ...['--volume', `${output}:/work/out`],
+    ...(user === undefined ? [] : ['--user', `${String(user)}:${String(process.getgid?.())}`]),
+    ...['--env', 'HOME=/tmp'],
+    ...['--volume', `${own ?? 'underneath-node-build-target'}:/work/target`],
     ...[
       '--volume',
       `${own === undefined ? 'underneath-node-build-registry' : registry}:/usr/local/cargo/registry`,
     ],
-    ...['--env', 'CARGO_TARGET_DIR=/target', ...(ppc64 ? ['--env', without] : [])],
-    ...['--workdir', '/src', image('base', 'build')],
+    ...['--env', 'CARGO_TARGET_DIR=/work/target', ...(ppc64 ? ['--env', without] : [])],
+    ...['--workdir', '/work/src', image('base', 'build')],
     ...['node_modules/.bin/napi', 'build', '--manifest-path', 'native/Cargo.toml', '--platform'],
-    ...['--release', '--target', exact, '--cross-compile', '--output-dir', '/out', '--no-js'],
-    // napi takes this path from the output folder, where it would stay as root's.
+    ...['--release', '--target', exact, '--cross-compile', '--output-dir', '/work/out', '--no-js'],
+    // napi takes this path from the output folder.
     ...['--dts', '../target/napi.d.ts', '--', '--locked'],
   );
 }

@@ -259,9 +259,8 @@ jobs:
         if: inputs.kind != 'release' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: bash
         run: |
-          sudo=; if [ "$RUNNER_OS" = Linux ]; then sudo=sudo; fi
-          $sudo find native/target -type d -name incremental -prune -exec rm -rf {} +
-          $sudo find native/target -maxdepth 3 -type f \
+          find native/target -type d -name incremental -prune -exec rm -rf {} +
+          find native/target -maxdepth 3 -type f \
             \( -name '*.node' -o -name '*underneath_node*' \) -delete
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: inputs.kind != 'release' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

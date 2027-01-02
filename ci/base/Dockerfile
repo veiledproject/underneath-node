@@ -28,7 +28,9 @@ ADD --checksum=sha256:a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3
     https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz /aarch64.tar.xz
 
 # Zig holds the C libraries of every target, glibc in each of its versions, so
-# one image builds all of them, on any machine.
+# one image builds all of them, on any machine. It runs as whoever starts it,
+# who has to be able to write where Cargo does, and in the folder around the
+# checkout, where napi keeps its locks.
 FROM base AS build
 RUN --mount=from=zig,target=/zig \
     mkdir /opt/zig \
@@ -42,7 +44,9 @@ RUN --mount=from=zig,target=/zig \
       powerpc64le-unknown-linux-gnu \
       s390x-unknown-linux-gnu \
       x86_64-unknown-linux-musl \
-      aarch64-unknown-linux-musl
+      aarch64-unknown-linux-musl \
+ && mkdir -p /work/target \
+ && chmod -R a+rwX /work "$CARGO_HOME"
 
 # The distribution's strace is whatever is current when the image is built; its
 # version is printed, so a change shows in the build log. The proof's runner
